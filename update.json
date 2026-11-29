@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "version": "0.3.5",
+  "tag": "v0.3.5",
+  "filename": "LevelUp-NX-v0.3.5.nro",
+  "size": 20946601,
+  "sha256": "3e2340eaf2f5cc9f924facc2a2a51cd68dca93f5aeb9e6101e46bf81c8d979f7",
+  "published_at": "2026-11-29T05:49:37Z",
+  "changelog": "- 大厅游戏收藏功能：\n- 分类栏新增「我的收藏」分区，游戏详情弹窗支持按 X 或点击按钮「加入收藏 / 取消收藏」，按当前登录账号（及访客）独立持久化至 favorites_<userId>.json。\n- 程序内在线升级（OTA 自更新）：\n- 启动进入大厅自动检查新版（可在设置中关闭）并弹窗提示，顶栏显示可点击的「更新 vX.Y.Z」角标，设置中心与右上角快捷菜单均支持手动检查更新。\n- 优先从 Cloudflare CDN（levelup.niujuyan.de5.net）拉取 zstd 压缩包（约 41% 体积，支持流式解压并同步计算 SHA-256），主节点异常或低速时自动切换至 GitHub 加速镜像兜底。\n- 下载先写入隐藏临时文件 .part 并校验 SHA-256、文件大小、NRO0 魔数与 NACP 版本号，绝不覆盖正在运行的 .nro；未开流时支持 envSetNextLoad 一键热重启进入新版，重启进入新版后自动清理旧版 .nro（回滚运行旧版时拒绝误删）。",
+  "mirrors": [
+    {
+      "name": "Cloudflare CDN (主节点 · 压缩)",
+      "url": "https://levelup.niujuyan.de5.net/releases/v0.3.5/LevelUp-NX-v0.3.5.nro.zst",
+      "encoding": "zstd",
+      "download_size": 8704568
+    },
+    {
+      "name": "GitHub 加速节点 1 (gh-proxy)",
+      "url": "https://gh-proxy.com/https://github.com/John-L-CN/levelup-switch/releases/download/v0.3.5/LevelUp-NX-v0.3.5.nro",
+      "encoding": "raw",
+      "download_size": 20946601
+    },
+    {
+      "name": "GitHub 加速节点 2 (ghproxy.net)",
+      "url": "https://ghproxy.net/https://github.com/John-L-CN/levelup-switch/releases/download/v0.3.5/LevelUp-NX-v0.3.5.nro",
+      "encoding": "raw",
+      "download_size": 20946601
+    },
+    {
+      "name": "GitHub 官方直连",
+      "url": "https://github.com/John-L-CN/levelup-switch/releases/download/v0.3.5/LevelUp-NX-v0.3.5.nro",
+      "encoding": "raw",
+      "download_size": 20946601
+    }
+  ]
+}

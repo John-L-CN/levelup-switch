@@ -7,6 +7,7 @@
 #include "levelup/ui/levelup_stream_view.hpp"
 #include "levelup/ytcx_client.hpp"
 
+#include <Settings.hpp>
 #include <borealis/core/touch/tap_gesture.hpp>
 #include <stb_image.h>
 
@@ -344,6 +345,7 @@ LevelUpLobbyActivity::LevelUpLobbyActivity() = default;
 LevelUpLobbyActivity::~LevelUpLobbyActivity() {
     m_alive->store(false);
     m_qrCancel.store(true);
+    m_updateCancel.store(true);
     if (m_prewarmCancel) {
         m_prewarmCancel->store(true);
     }
@@ -358,6 +360,12 @@ LevelUpLobbyActivity::~LevelUpLobbyActivity() {
     stopCoverWorker();
     if (m_qrThread.joinable()) {
         m_qrThread.join();
+    }
+    if (m_updateCheckThread.joinable()) {
+        m_updateCheckThread.join();
+    }
+    if (m_updateDownloadThread.joinable()) {
+        m_updateDownloadThread.join();
     }
     if (m_netThread.joinable()) {
         m_netThread.join();
@@ -376,6 +384,7 @@ brls::View* LevelUpLobbyActivity::createContentView() {
     }
     m_library = m_store.loadLibrary();
     m_recent = m_store.loadRecent(m_cfg.cred.userId);
+    m_favorites = m_store.loadFavorites(m_cfg.cred.userId);
 
     m_isDarkTheme = syncSystemDarkTheme();
     const LobbyPalette& pal = currentLobbyPalette(m_isDarkTheme);
@@ -441,10 +450,43 @@ brls::View* LevelUpLobbyActivity::createContentView() {
     m_modeBadgeBox->addView(m_modeBadge);
     leftGroup->addView(m_modeBadgeBox);
 
+    m_updateBadgeBox = new StyledSurfaceBox(brls::Axis::ROW);
+    m_updateBadgeBox->setHeight(28.0f);
+    m_updateBadgeBox->setPadding(0.0f, 10.0f, 0.0f, 10.0f);
+    m_updateBadgeBox->setAlignItems(brls::AlignItems::CENTER);
+    m_updateBadgeBox->setSurfaceRadius(14.0f);
+    m_updateBadgeBox->setSurfaceBorderWidth(1.0f);
+    m_updateBadgeBox->setHighlightCornerRadius(14.0f);
+    m_updateBadgeBox->setHighlightPadding(2.0f);
+    m_updateBadgeBox->setHideHighlightBackground(true);
+    m_updateBadgeBox->setMarginRight(10.0f);
+    m_updateBadgeBox->setFocusable(true);
+    m_updateBadgeBox->setVisibility(brls::Visibility::GONE);
+    m_updateBadgeBox->registerClickAction([this](brls::View*) {
+        if (m_availableUpdate.has_value()) {
+            openUpdateModal(*m_availableUpdate);
+        } else {
+            checkForUpdatesAsync(true);
+        }
+        return true;
+    });
+    m_updateBadgeBox->addGestureRecognizer(new brls::TapGestureRecognizer(m_updateBadgeBox));
+
+    m_updateBadgeIcon = new VectorIconView(VectorIconKind::Download, 14.0f, pal.accent);
+    m_updateBadgeIcon->setMarginRight(5.0f);
+    m_updateBadgeBox->addView(m_updateBadgeIcon);
+
+    m_updateBadgeLabel = new brls::Label();
+    m_updateBadgeLabel->setText("发现新版本");
+    m_updateBadgeLabel->setFontSize(12.5f);
+    m_updateBadgeLabel->setSingleLine(true);
+    m_updateBadgeBox->addView(m_updateBadgeLabel);
+    leftGroup->addView(m_updateBadgeBox);
+
     m_searchBox = new StyledSurfaceBox(brls::Axis::ROW);
     m_searchBox->setHeight(38.0f);
-    m_searchBox->setMinWidth(176.0f);
-    m_searchBox->setMaxWidth(260.0f);
+    m_searchBox->setMinWidth(156.0f);
+    m_searchBox->setMaxWidth(240.0f);
     m_searchBox->setPadding(0.0f, 14.0f, 0.0f, 14.0f);
     m_searchBox->setSurfaceRadius(19.0f);
     m_searchBox->setSurfaceBorderWidth(1.0f);
@@ -746,6 +788,9 @@ void LevelUpLobbyActivity::onContentAvailable() {
     if (!m_cfg.cred.sessionKey.empty()) {
         refreshOnlineDataAsync(false);
     }
+    if (m_cfg.autoCheckUpdate) {
+        checkForUpdatesAsync(false);
+    }
     startDialPrewarm();
 }
 
@@ -818,6 +863,16 @@ void LevelUpLobbyActivity::applyChromeTheme() {
     if (m_modeBadge) {
         m_modeBadge->setTextColor(pal.modeBadgeText);
     }
+    if (m_updateBadgeBox) {
+        m_updateBadgeBox->setSurfaceColors(
+            pal.accentSoftBg, pal.cardBorderFocused, pal.accent);
+    }
+    if (m_updateBadgeIcon) {
+        m_updateBadgeIcon->setColor(pal.accent);
+    }
+    if (m_updateBadgeLabel) {
+        m_updateBadgeLabel->setTextColor(pal.accentText);
+    }
     if (m_menuBox) {
         m_menuBox->setSurfaceColors(pal.surfacePill, pal.surfacePillBorder, pal.cardBorderFocused);
         m_menuBox->setSurfaceShadow(
@@ -850,6 +905,7 @@ void LevelUpLobbyActivity::onResume() {
     // 手柄 style 变化时误写的满幅，都会让手柄在大厅里一直震。
     input::zeroAllVibrationDevices("lobby-resume");
     m_recent = m_store.loadRecent(m_cfg.cred.userId);
+    m_favorites = m_store.loadFavorites(m_cfg.cred.userId);
     const bool prevDark = m_isDarkTheme;
     const bool nowDark = syncSystemDarkTheme();
     const bool themeChanged = (nowDark != prevDark);
@@ -859,7 +915,8 @@ void LevelUpLobbyActivity::onResume() {
         m_needsGridRebuild = true;
     }
     updateHeaderUi();
-    if (m_selectedCategory == "__RECENT__" || m_needsGridRebuild || themeChanged) {
+    if (m_selectedCategory == "__RECENT__" || m_selectedCategory == "__FAVORITES__" ||
+        m_needsGridRebuild || themeChanged) {
         m_needsGridRebuild = false;
         std::shared_ptr<std::atomic<bool>> alive = m_alive;
         brls::sync([this, alive]() {
@@ -1020,6 +1077,23 @@ void LevelUpLobbyActivity::updateHeaderUi() {
         m_modeBadgeBox->setSurfaceColors(pal.modeBadgeBg, nvgRGBA(0, 0, 0, 0));
     }
 
+    if (m_updateBadgeBox) {
+        if (m_availableUpdate.has_value()) {
+            if (m_updateBadgeLabel) {
+                m_updateBadgeLabel->setText("更新 v" + m_availableUpdate->version);
+                m_updateBadgeLabel->setTextColor(pal.accentText);
+            }
+            if (m_updateBadgeIcon) {
+                m_updateBadgeIcon->setColor(pal.accent);
+            }
+            m_updateBadgeBox->setSurfaceColors(
+                pal.accentSoftBg, pal.cardBorderFocused, pal.accent);
+            m_updateBadgeBox->setVisibility(brls::Visibility::VISIBLE);
+        } else {
+            m_updateBadgeBox->setVisibility(brls::Visibility::GONE);
+        }
+    }
+
     if (m_searchChip) {
         if (m_searchQuery.empty()) {
             m_searchChip->setText("搜索游戏 (Y)");
@@ -1138,6 +1212,7 @@ void LevelUpLobbyActivity::rebuildCategoryStrip() {
     std::vector<PillDef> pills;
     pills.push_back({"__ALL__", "全部"});
     pills.push_back({"__RECENT__", "最近"});
+    pills.push_back({"__FAVORITES__", "我的收藏"});
     for (const auto& cat : m_library.categories) {
         if (!cat.name.empty()) {
             pills.push_back({cat.name, cat.name});
@@ -1209,6 +1284,22 @@ std::vector<GameEntry> LevelUpLobbyActivity::currentFilteredGames() const {
         return out;
     }
 
+    if (m_selectedCategory == "__FAVORITES__") {
+        std::unordered_map<std::string, const GameEntry*> byId;
+        byId.reserve(m_library.games.size());
+        for (const auto& g : m_library.games) {
+            byId[g.gameId] = &g;
+        }
+        std::vector<GameEntry> out;
+        for (const auto& favId : m_favorites) {
+            auto it = byId.find(favId);
+            if (it != byId.end()) {
+                out.push_back(*it->second);
+            }
+        }
+        return out;
+    }
+
     std::vector<GameEntry> out;
     for (const auto& g : m_library.games) {
         if (std::find(g.categories.begin(), g.categories.end(), m_selectedCategory) !=
@@ -1217,6 +1308,16 @@ std::vector<GameEntry> LevelUpLobbyActivity::currentFilteredGames() const {
         }
     }
     return out;
+}
+
+bool LevelUpLobbyActivity::isFavoriteGame(std::string_view gameId) const {
+    return std::find(m_favorites.begin(), m_favorites.end(), gameId) != m_favorites.end();
+}
+
+bool LevelUpLobbyActivity::toggleFavoriteGame(const GameEntry& game) {
+    const bool added = m_store.toggleFavorite(m_cfg.cred.userId, game.gameId, m_favorites);
+    m_needsGridRebuild = true;
+    return added;
 }
 
 void LevelUpLobbyActivity::rebuildGameGrid() {
@@ -1276,6 +1377,8 @@ void LevelUpLobbyActivity::rebuildGameGrid() {
             emptyLabel->setText("未找到与 \"" + m_searchQuery + "\" 匹配的游戏（按 - 键清除搜索）");
         } else if (m_selectedCategory == "__RECENT__") {
             emptyLabel->setText("暂无最近游玩记录，请先启动一款游戏！");
+        } else if (m_selectedCategory == "__FAVORITES__") {
+            emptyLabel->setText("暂无收藏游戏，打开游戏详情可点击加入收藏！");
         } else {
             emptyLabel->setText("当前分类暂无游戏，可按 - 键刷新在线目录");
         }
@@ -1383,7 +1486,12 @@ void LevelUpLobbyActivity::rebuildGameGrid() {
                 info->addView(title);
 
                 auto* tag = new brls::Label();
-                tag->setText(joinGameCategories(game.categories));
+                const std::string catText = joinGameCategories(game.categories);
+                if (isFavoriteGame(game.gameId)) {
+                    tag->setText(catText.empty() ? "已收藏" : ("已收藏 · " + catText));
+                } else {
+                    tag->setText(catText);
+                }
                 tag->setFontSize(12.5f);
                 tag->setSingleLine(true);
                 tag->setTextColor(pal.inkTertiary);
@@ -1490,6 +1598,7 @@ void LevelUpLobbyActivity::cycleCategory(int delta) {
     std::vector<std::string> ids;
     ids.push_back("__ALL__");
     ids.push_back("__RECENT__");
+    ids.push_back("__FAVORITES__");
     for (const auto& c : m_library.categories) {
         if (!c.name.empty()) {
             ids.push_back(c.name);
@@ -1655,11 +1764,29 @@ void LevelUpLobbyActivity::openGameDetailModal(const GameEntry& game) {
     auto* btnRow = new brls::Box(brls::Axis::ROW);
     btnRow->setJustifyContent(brls::JustifyContent::FLEX_END);
 
+    auto* favBtn = new brls::Button();
+    favBtn->setStyle(&brls::BUTTONSTYLE_DEFAULT);
+    favBtn->setText(isFavoriteGame(game.gameId) ? "取消收藏 (X)" : "加入收藏 (X)");
+    favBtn->setHeight(48.0f);
+    favBtn->setMinWidth(150.0f);
+    favBtn->setMarginRight(12.0f);
+    auto doToggleFav = [this, game, favBtn]() {
+        const bool nowFav = toggleFavoriteGame(game);
+        favBtn->setText(nowFav ? "取消收藏 (X)" : "加入收藏 (X)");
+        const std::string displayName = game.name.empty() ? game.fullName : game.name;
+        brls::Application::notify(nowFav ? ("已收藏：" + displayName) : ("已取消收藏：" + displayName));
+    };
+    favBtn->registerClickAction([doToggleFav](brls::View*) {
+        doToggleFav();
+        return true;
+    });
+    btnRow->addView(favBtn);
+
     auto* backBtn = new brls::Button();
     backBtn->setStyle(&brls::BUTTONSTYLE_DEFAULT);
     backBtn->setText("返回");
     backBtn->setHeight(48.0f);
-    backBtn->setMinWidth(130.0f);
+    backBtn->setMinWidth(120.0f);
     backBtn->setMarginRight(12.0f);
     backBtn->registerClickAction([closeModal](brls::View*) {
         closeModal();
@@ -1695,6 +1822,10 @@ void LevelUpLobbyActivity::openGameDetailModal(const GameEntry& game) {
 
     backdrop->registerAction("关闭", brls::BUTTON_B, [closeModal](brls::View*) {
         closeModal();
+        return true;
+    });
+    backdrop->registerAction("收藏/取消", brls::BUTTON_X, [doToggleFav](brls::View*) {
+        doToggleFav();
         return true;
     });
 
@@ -1892,6 +2023,7 @@ void LevelUpLobbyActivity::openQrLoginModal() {
                     }
                     m_store.saveConfig(m_cfg);
                     m_recent = m_store.loadRecent(m_cfg.cred.userId);
+                    m_favorites = m_store.loadFavorites(m_cfg.cred.userId);
                     updateHeaderUi();
                     rebuildGameGrid();
 
@@ -2046,6 +2178,7 @@ void LevelUpLobbyActivity::openAccountModal() {
             m_userInfo = {};
             m_store.saveConfig(m_cfg);
             m_recent = m_store.loadRecent(0);
+            m_favorites = m_store.loadFavorites(0);
             updateHeaderUi();
             rebuildGameGrid();
             brls::Application::notify("已安全退出登录");
@@ -2221,6 +2354,26 @@ void LevelUpLobbyActivity::openQuickMenuModal() {
             }
         });
     });
+
+    const std::string updateHint = m_availableUpdate.has_value()
+                                       ? ("新版本 v" + m_availableUpdate->version)
+                                       : (std::string("v") + APP_VERSION);
+    addItem(VectorIconKind::Download,
+            m_availableUpdate.has_value() ? pal.accent : pal.inkSecondary,
+            m_availableUpdate.has_value() ? "更新到最新版" : "检查程序更新",
+            updateHint,
+            [this, alive, closeMenu]() {
+                closeMenu([this, alive]() {
+                    if (!alive->load()) {
+                        return;
+                    }
+                    if (m_availableUpdate.has_value()) {
+                        openUpdateModal(*m_availableUpdate);
+                    } else {
+                        checkForUpdatesAsync(true);
+                    }
+                });
+            });
 
     addItem(VectorIconKind::Trash, pal.inkSecondary, "清除本地封面缓存", "清理", [this, alive, closeMenu]() {
         closeMenu([this, alive]() {
@@ -2616,6 +2769,7 @@ void LevelUpLobbyActivity::openSettingsModal() {
                 m_userInfo = {};
                 m_store.saveConfig(m_cfg);
                 m_recent = m_store.loadRecent(0);
+                m_favorites = m_store.loadFavorites(0);
                 updateHeaderUi();
                 rebuildGameGrid();
                 brls::Application::notify("已安全退出登录");
@@ -2626,7 +2780,7 @@ void LevelUpLobbyActivity::openSettingsModal() {
     }
 
     auto* guideHeader = new brls::Header();
-    guideHeader->setTitle("使用帮助");
+    guideHeader->setTitle("使用帮助与更新");
     list->addView(guideHeader);
 
     auto* guideCell = new brls::DetailCell();
@@ -2638,6 +2792,37 @@ void LevelUpLobbyActivity::openSettingsModal() {
         return true;
     });
     list->addView(guideCell);
+
+    auto* checkUpdateCell = new brls::DetailCell();
+    checkUpdateCell->setText("检查程序更新");
+    if (m_availableUpdate.has_value()) {
+        checkUpdateCell->setDetailText("发现新版本 v" + m_availableUpdate->version + " (按 A 立即更新)");
+        checkUpdateCell->setDetailTextColor(pal.accentText);
+    } else {
+        checkUpdateCell->setDetailText(std::string("当前版本 v") + APP_VERSION + " (按 A 检查)");
+        checkUpdateCell->setDetailTextColor(pal.inkSecondary);
+    }
+    checkUpdateCell->registerClickAction([this, alive, closeModal](brls::View*) {
+        closeModal([this, alive]() {
+            if (!alive->load()) {
+                return;
+            }
+            if (m_availableUpdate.has_value()) {
+                openUpdateModal(*m_availableUpdate);
+            } else {
+                checkForUpdatesAsync(true);
+            }
+        });
+        return true;
+    });
+    list->addView(checkUpdateCell);
+
+    auto* autoUpdateCell = new brls::BooleanCell();
+    autoUpdateCell->init("启动时自动检查更新", m_cfg.autoCheckUpdate, [this](bool on) {
+        m_cfg.autoCheckUpdate = on;
+        m_store.saveConfig(m_cfg);
+    });
+    list->addView(autoUpdateCell);
 
     auto* streamHeader = new brls::Header();
     streamHeader->setTitle("串流与控制设置");
@@ -2806,6 +2991,7 @@ void LevelUpLobbyActivity::openSettingsModal() {
                 m_userInfo = {};
                 m_store.saveConfig(m_cfg);
                 m_recent = m_store.loadRecent(0);
+                m_favorites = m_store.loadFavorites(0);
                 updateHeaderUi();
                 rebuildGameGrid();
                 brls::Application::notify("已退出登录");
@@ -2914,6 +3100,7 @@ void LevelUpLobbyActivity::refreshOnlineDataAsync(bool notifyResult) {
                 m_store.saveConfig(m_cfg);
                 if (uidChanged) {
                     m_recent = m_store.loadRecent(m_cfg.cred.userId);
+                    m_favorites = m_store.loadFavorites(m_cfg.cred.userId);
                 }
             }
 
@@ -2941,6 +3128,514 @@ void LevelUpLobbyActivity::refreshOnlineDataAsync(bool notifyResult) {
             }
         });
     });
+}
+
+void LevelUpLobbyActivity::checkForUpdatesAsync(bool userInitiated) {
+    if (m_updateCheckBusy.exchange(true)) {
+        if (userInitiated) {
+            brls::Application::notify("正在检查更新，请稍候...");
+        }
+        return;
+    }
+    if (m_updateCheckThread.joinable()) {
+        m_updateCheckThread.join();
+    }
+    if (userInitiated) {
+        brls::Application::notify("正在检查新版本...");
+    }
+
+    std::shared_ptr<std::atomic<bool>> alive = m_alive;
+    const std::string dataDir = m_store.rootDir();
+
+    m_updateCheckThread = std::thread([this, alive, dataDir, userInitiated]() {
+        updater::UpdateManifest manifest;
+        bool hasUpdate = false;
+        std::string err;
+        const bool ok =
+            updater::checkForUpdate(APP_VERSION, manifest, hasUpdate, &err, dataDir, &m_updateCancel);
+
+        brls::sync([this, alive, ok, hasUpdate, manifest = std::move(manifest), err, userInitiated]() {
+            m_updateCheckBusy.store(false);
+            if (!alive->load()) {
+                return;
+            }
+            if (!ok) {
+                if (userInitiated) {
+                    brls::Application::notify("检查更新失败：" + err);
+                }
+                return;
+            }
+            if (!hasUpdate) {
+                m_availableUpdate.reset();
+                updateHeaderUi();
+                if (userInitiated) {
+                    brls::Application::notify(std::string("当前已是最新版本 (v") + APP_VERSION + ")");
+                }
+                return;
+            }
+
+            m_availableUpdate = manifest;
+            updateHeaderUi();
+
+            if (userInitiated) {
+                openUpdateModal(*m_availableUpdate);
+                return;
+            }
+
+            if (manifest.version != m_cfg.ignoredUpdateVersion && !m_updatePromptShown) {
+                m_updatePromptShown = true;
+                if (isForegroundActivity()) {
+                    openUpdateModal(*m_availableUpdate);
+                } else {
+                    brls::Application::notify("发现新版本 v" + manifest.version + "，可点击顶栏角标更新");
+                }
+            }
+        });
+    });
+}
+
+void LevelUpLobbyActivity::openUpdateModal(const updater::UpdateManifest& manifest) {
+    const bool isDarkSnapshot = m_isDarkTheme;
+    const LobbyPalette& pal = currentLobbyPalette(isDarkSnapshot);
+
+    auto formatMiB = [](uint64_t bytes) -> std::string {
+        char buf[32];
+        const double mib = static_cast<double>(bytes) / (1024.0 * 1024.0);
+        std::snprintf(buf, sizeof(buf), "%.1f MB", mib);
+        return std::string(buf);
+    };
+
+    auto formatSpeed = [](double bps) -> std::string {
+        char buf[32];
+        if (bps >= 1024.0 * 1024.0) {
+            std::snprintf(buf, sizeof(buf), "%.1f MB/s", bps / (1024.0 * 1024.0));
+        } else if (bps >= 1024.0) {
+            std::snprintf(buf, sizeof(buf), "%.0f KB/s", bps / 1024.0);
+        } else {
+            std::snprintf(buf, sizeof(buf), "%.0f B/s", bps);
+        }
+        return std::string(buf);
+    };
+
+    auto* backdrop = new brls::Box(brls::Axis::COLUMN);
+    backdrop->setJustifyContent(brls::JustifyContent::CENTER);
+    backdrop->setAlignItems(brls::AlignItems::CENTER);
+    backdrop->setBackgroundColor(pal.modalBackdrop);
+
+    auto* panel = new StyledSurfaceBox(brls::Axis::COLUMN);
+    panel->setWidth(620.0f);
+    panel->setPadding(24.0f);
+    panel->setSurfaceRadius(20.0f);
+    panel->setSurfaceColors(pal.modalBg, pal.modalBorder);
+    panel->setSurfaceBorderWidth(1.0f);
+    panel->setSurfaceShadow(
+        true, pal.modalShadowInner, nvgRGBA(0, 0, 0, 0), 12.0f, 30.0f, 2.0f);
+    panel->setAlignItems(brls::AlignItems::STRETCH);
+
+    auto* headerRow = new brls::Box(brls::Axis::ROW);
+    headerRow->setJustifyContent(brls::JustifyContent::SPACE_BETWEEN);
+    headerRow->setAlignItems(brls::AlignItems::CENTER);
+    headerRow->setMarginBottom(12.0f);
+
+    auto* titleLeft = new brls::Box(brls::Axis::ROW);
+    titleLeft->setAlignItems(brls::AlignItems::CENTER);
+    auto* dlIcon = new VectorIconView(VectorIconKind::Download, 22.0f, pal.accent);
+    dlIcon->setMarginRight(10.0f);
+    titleLeft->addView(dlIcon);
+
+    auto* titleLbl = new brls::Label();
+    titleLbl->setText("发现新版本 v" + manifest.version);
+    titleLbl->setFontSize(22.0f);
+    titleLbl->setTextColor(pal.inkPrimary);
+    titleLeft->addView(titleLbl);
+    headerRow->addView(titleLeft);
+
+    auto* verPill = new StyledSurfaceBox(brls::Axis::ROW);
+    verPill->setPadding(4.0f, 10.0f, 4.0f, 10.0f);
+    verPill->setSurfaceRadius(10.0f);
+    verPill->setSurfaceColors(pal.accentSoftBg, nvgRGBA(0, 0, 0, 0));
+    verPill->setSurfaceBorderWidth(0.0f);
+    auto* verPillLbl = new brls::Label();
+    verPillLbl->setText(std::string("v") + APP_VERSION + " -> v" + manifest.version);
+    verPillLbl->setFontSize(12.5f);
+    verPillLbl->setTextColor(pal.accentText);
+    verPill->addView(verPillLbl);
+    headerRow->addView(verPill);
+    panel->addView(headerRow);
+
+    auto* infoCard = new StyledSurfaceBox(brls::Axis::COLUMN);
+    infoCard->setPadding(14.0f, 16.0f, 14.0f, 16.0f);
+    infoCard->setMarginBottom(14.0f);
+    infoCard->setSurfaceRadius(14.0f);
+    infoCard->setSurfaceColors(pal.modalSurface, pal.hairline);
+    infoCard->setSurfaceBorderWidth(1.0f);
+
+    const auto& primaryMirror = manifest.mirrors.front();
+    std::string metaText;
+    if (primaryMirror.encoding != "raw" && primaryMirror.downloadSize > 0 && manifest.size > 0) {
+        metaText = "下载包: " + formatMiB(primaryMirror.downloadSize) + " (" +
+                   primaryMirror.encoding + " 压缩，解压后 " + formatMiB(manifest.size) + ")";
+    } else if (manifest.size > 0) {
+        metaText = "文件大小: " + formatMiB(manifest.size);
+    } else {
+        metaText = "目标文件: " + manifest.filename;
+    }
+    metaText += "  ·  主节点: " + primaryMirror.name + " (共 " +
+                std::to_string(manifest.mirrors.size()) + " 个节点)";
+
+    auto* metaLbl = new brls::Label();
+    metaLbl->setText(metaText);
+    metaLbl->setFontSize(13.5f);
+    metaLbl->setSingleLine(false);
+    metaLbl->setTextColor(pal.accentText);
+    metaLbl->setMarginBottom(8.0f);
+    infoCard->addView(metaLbl);
+
+    auto* notesLbl = new brls::Label();
+    notesLbl->setText(manifest.changelog.empty() ? std::string("包含稳定性优化与功能更新。")
+                                                 : truncateUtf8(manifest.changelog, 340));
+    notesLbl->setFontSize(14.5f);
+    notesLbl->setSingleLine(false);
+    notesLbl->setTextColor(pal.inkPrimary);
+    notesLbl->setMarginBottom(8.0f);
+    infoCard->addView(notesLbl);
+
+    auto* safetyLbl = new brls::Label();
+    safetyLbl->setText("安全更新：先下载到隐藏临时文件并校验 SHA-256，不覆盖运行中的程序；重启进入新版后自动清理旧版。");
+    safetyLbl->setFontSize(12.0f);
+    safetyLbl->setSingleLine(false);
+    safetyLbl->setTextColor(pal.inkTertiary);
+    infoCard->addView(safetyLbl);
+    panel->addView(infoCard);
+
+    auto* progressBox = new StyledSurfaceBox(brls::Axis::COLUMN);
+    progressBox->setPadding(12.0f, 16.0f, 12.0f, 16.0f);
+    progressBox->setMarginBottom(14.0f);
+    progressBox->setSurfaceRadius(12.0f);
+    progressBox->setSurfaceColors(pal.modalSurface, pal.hairline);
+    progressBox->setSurfaceBorderWidth(1.0f);
+    progressBox->setVisibility(brls::Visibility::GONE);
+
+    auto* stageLbl = new brls::Label();
+    stageLbl->setText("准备连接更新节点...");
+    stageLbl->setFontSize(13.5f);
+    stageLbl->setSingleLine(true);
+    stageLbl->setTextColor(pal.inkPrimary);
+    stageLbl->setMarginBottom(8.0f);
+    progressBox->addView(stageLbl);
+
+    auto* progressBar = new UpdateProgressBar();
+    progressBar->setColors(pal.hairline, pal.accent);
+    progressBar->setMarginBottom(8.0f);
+    progressBox->addView(progressBar);
+
+    auto* statsLbl = new brls::Label();
+    statsLbl->setText("0.0 MB / 0.0 MB (0%)");
+    statsLbl->setFontSize(12.5f);
+    statsLbl->setSingleLine(true);
+    statsLbl->setTextColor(pal.inkSecondary);
+    progressBox->addView(statsLbl);
+    panel->addView(progressBox);
+
+    auto* statusLbl = new brls::Label();
+    statusLbl->setFontSize(14.0f);
+    statusLbl->setSingleLine(false);
+    statusLbl->setMarginBottom(12.0f);
+    statusLbl->setVisibility(brls::Visibility::GONE);
+    panel->addView(statusLbl);
+
+    std::shared_ptr<std::atomic<bool>> alive = m_alive;
+    auto modalOpen = std::make_shared<std::atomic<bool>>(true);
+    auto completedPath = std::make_shared<std::string>();
+    auto installLocked = std::make_shared<std::atomic<bool>>(false);
+    auto updateComplete = std::make_shared<std::atomic<bool>>(false);
+
+    auto closeModal = [this, modalOpen, installLocked](std::function<void()> afterClose = nullptr) {
+        if (installLocked->load()) {
+            return;
+        }
+        m_updateCancel.store(true);
+        if (modalOpen->exchange(false)) {
+            brls::sync([after = std::move(afterClose)]() {
+                brls::Application::popActivity(brls::TransitionAnimation::NONE);
+                if (after) {
+                    after();
+                }
+            });
+        }
+    };
+
+    auto* btnRow = new brls::Box(brls::Axis::ROW);
+    btnRow->setJustifyContent(brls::JustifyContent::FLEX_END);
+
+    auto* ignoreBtn = new brls::Button();
+    ignoreBtn->setStyle(&brls::BUTTONSTYLE_DEFAULT);
+    ignoreBtn->setText("忽略此版");
+    ignoreBtn->setHeight(46.0f);
+    ignoreBtn->setMinWidth(120.0f);
+    ignoreBtn->setMarginRight(10.0f);
+
+    auto* laterBtn = new brls::Button();
+    laterBtn->setStyle(&brls::BUTTONSTYLE_DEFAULT);
+    laterBtn->setText("暂不更新");
+    laterBtn->setHeight(46.0f);
+    laterBtn->setMinWidth(124.0f);
+    laterBtn->setMarginRight(10.0f);
+
+    auto* primaryBtn = new brls::Button();
+    primaryBtn->setStyle(&brls::BUTTONSTYLE_PRIMARY);
+    primaryBtn->setText("立即更新");
+    primaryBtn->setHeight(46.0f);
+    primaryBtn->setMinWidth(176.0f);
+
+    btnRow->addView(ignoreBtn);
+    btnRow->addView(laterBtn);
+    btnRow->addView(primaryBtn);
+    panel->addView(btnRow);
+
+    auto startDownload = [this,
+                          alive,
+                          modalOpen,
+                          manifest,
+                          isDarkSnapshot,
+                          formatMiB,
+                          formatSpeed,
+                          progressBox,
+                          stageLbl,
+                          progressBar,
+                          statsLbl,
+                          statusLbl,
+                          ignoreBtn,
+                          laterBtn,
+                          primaryBtn,
+                          completedPath,
+                          installLocked,
+                          updateComplete]() {
+        if (updateComplete->load()) {
+#ifdef __SWITCH__
+            std::string err;
+            if (updater::scheduleHotRestart(*completedPath, &err)) {
+                modalOpen->store(false);
+                brls::Application::popActivity(brls::TransitionAnimation::NONE);
+                brls::Application::quit();
+            } else {
+                brls::Application::notify("重启切换失败：" + err);
+            }
+#endif
+            return;
+        }
+        if (m_updateDownloadBusy.load()) {
+            return;
+        }
+
+        m_updateCancel.store(true);
+        if (m_updateDownloadThread.joinable()) {
+            m_updateDownloadThread.join();
+        }
+        m_updateCancel.store(false);
+        m_updateDownloadBusy.store(true);
+
+        const LobbyPalette& p = currentLobbyPalette(isDarkSnapshot);
+        statusLbl->setVisibility(brls::Visibility::GONE);
+        progressBox->setVisibility(brls::Visibility::VISIBLE);
+        progressBar->setProgress(0.0f);
+        stageLbl->setText("正在连接主节点...");
+        stageLbl->setTextColor(p.inkPrimary);
+        statsLbl->setText("准备下载 " + manifest.filename);
+        ignoreBtn->setVisibility(brls::Visibility::GONE);
+        primaryBtn->setVisibility(brls::Visibility::GONE);
+        laterBtn->setText("取消下载");
+        laterBtn->setState(brls::ButtonState::ENABLED);
+        brls::Application::giveFocus(laterBtn);
+
+        const std::string launchPath = Settings::instance().launch_path();
+        const std::string dataDir = m_store.rootDir();
+
+        m_updateDownloadThread = std::thread([this,
+                                              alive,
+                                              modalOpen,
+                                              manifest,
+                                              launchPath,
+                                              dataDir,
+                                              isDarkSnapshot,
+                                              formatMiB,
+                                              formatSpeed,
+                                              stageLbl,
+                                              progressBar,
+                                              statsLbl,
+                                              statusLbl,
+                                              laterBtn,
+                                              primaryBtn,
+                                              completedPath,
+                                              installLocked,
+                                              updateComplete]() {
+            auto onProgress = [alive,
+                               modalOpen,
+                               formatMiB,
+                               formatSpeed,
+                               stageLbl,
+                               progressBar,
+                               statsLbl,
+                               laterBtn,
+                               installLocked](const updater::DownloadProgress& prog) {
+                if (prog.stage == "installing") {
+                    installLocked->store(true);
+                }
+                brls::sync([alive,
+                            modalOpen,
+                            prog,
+                            formatMiB,
+                            formatSpeed,
+                            stageLbl,
+                            progressBar,
+                            statsLbl,
+                            laterBtn]() {
+                    if (!alive->load() || !modalOpen->load()) {
+                        return;
+                    }
+                    const std::string prefix = "节点 " + std::to_string(prog.mirrorIndex + 1) + "/" +
+                                               std::to_string(std::max<size_t>(1, prog.mirrorCount)) +
+                                               "：" + prog.mirrorName;
+                    if (prog.stage == "connecting") {
+                        stageLbl->setText(prefix + "（连接中）");
+                        progressBar->setProgress(0.0f);
+                        statsLbl->setText("正在请求更新文件...");
+                    } else if (prog.stage == "failover") {
+                        stageLbl->setText("当前节点不可用，自动切换至 " + prefix);
+                        progressBar->setProgress(0.0f);
+                        statsLbl->setText("等待备用节点响应...");
+                    } else if (prog.stage == "verifying") {
+                        stageLbl->setText("下载完成，正在校验 SHA-256 与 NRO 结构...");
+                        progressBar->setProgress(1.0f);
+                        statsLbl->setText("请勿退出程序");
+                    } else if (prog.stage == "installing") {
+                        stageLbl->setText("校验通过，正在写入新版本...");
+                        progressBar->setProgress(1.0f);
+                        laterBtn->setState(brls::ButtonState::DISABLED);
+                    } else {
+                        stageLbl->setText(prefix);
+                        if (prog.totalBytes > 0) {
+                            const float ratio = static_cast<float>(prog.downloadedBytes) /
+                                                static_cast<float>(prog.totalBytes);
+                            progressBar->setProgress(ratio);
+                            const int pct = static_cast<int>(std::lround(std::clamp(ratio, 0.0f, 1.0f) * 100.0f));
+                            statsLbl->setText(formatMiB(prog.downloadedBytes) + " / " +
+                                              formatMiB(prog.totalBytes) + " (" + std::to_string(pct) +
+                                              "%)  ·  " + formatSpeed(prog.speedBytesPerSec));
+                        } else {
+                            statsLbl->setText(formatMiB(prog.downloadedBytes) + "  ·  " +
+                                              formatSpeed(prog.speedBytesPerSec));
+                        }
+                    }
+                });
+            };
+
+            std::string installedPath;
+            std::string err;
+            const bool ok = updater::downloadAndInstallUpdate(manifest,
+                                                              launchPath,
+                                                              APP_VERSION,
+                                                              onProgress,
+                                                              &m_updateCancel,
+                                                              installedPath,
+                                                              &err,
+                                                              dataDir);
+            installLocked->store(false);
+
+            brls::sync([this,
+                        alive,
+                        modalOpen,
+                        ok,
+                        installedPath,
+                        err,
+                        manifest,
+                        isDarkSnapshot,
+                        stageLbl,
+                        progressBar,
+                        statsLbl,
+                        statusLbl,
+                        laterBtn,
+                        primaryBtn,
+                        completedPath,
+                        updateComplete]() {
+                m_updateDownloadBusy.store(false);
+                if (!alive->load() || !modalOpen->load()) {
+                    return;
+                }
+                const LobbyPalette& p = currentLobbyPalette(isDarkSnapshot);
+                laterBtn->setState(brls::ButtonState::ENABLED);
+
+                if (!ok) {
+                    stageLbl->setText("更新失败");
+                    stageLbl->setTextColor(p.dangerText);
+                    statsLbl->setText("原运行版本未受影响");
+                    statusLbl->setText("错误：" + err);
+                    statusLbl->setTextColor(p.dangerText);
+                    statusLbl->setVisibility(brls::Visibility::VISIBLE);
+                    primaryBtn->setText("重试");
+                    primaryBtn->setVisibility(brls::Visibility::VISIBLE);
+                    laterBtn->setText("关闭");
+                    brls::Application::giveFocus(primaryBtn);
+                    return;
+                }
+
+                *completedPath = installedPath;
+                updateComplete->store(true);
+                m_availableUpdate.reset();
+                updateHeaderUi();
+
+                stageLbl->setText("新版本 v" + manifest.version + " 已就绪！");
+                stageLbl->setTextColor(p.successText);
+                progressBar->setProgress(1.0f);
+                statsLbl->setText("已保存至：" + installedPath);
+
+                if (updater::canHotRestartToNewNro()) {
+                    statusLbl->setText("点击「立即重启进入新版」即可直接加载新版本；旧版将在进入新版后自动清理。");
+                    statusLbl->setTextColor(p.successText);
+                    statusLbl->setVisibility(brls::Visibility::VISIBLE);
+                    primaryBtn->setText("立即重启进入新版");
+                    primaryBtn->setVisibility(brls::Visibility::VISIBLE);
+                    laterBtn->setText("稍后重启");
+                    brls::Application::giveFocus(primaryBtn);
+                } else {
+                    statusLbl->setText(
+                        "已安全安装新版文件。请按 HOME 键关闭本软件后从桌面重新打开，"
+                        "引导器会自动拉起新版并清理旧文件。");
+                    statusLbl->setTextColor(p.successText);
+                    statusLbl->setVisibility(brls::Visibility::VISIBLE);
+                    primaryBtn->setVisibility(brls::Visibility::GONE);
+                    laterBtn->setText("知道了 (B 返回)");
+                    brls::Application::giveFocus(laterBtn);
+                }
+            });
+        });
+    };
+
+    ignoreBtn->registerClickAction([this, manifest, closeModal](brls::View*) {
+        m_cfg.ignoredUpdateVersion = manifest.version;
+        m_store.saveConfig(m_cfg);
+        brls::Application::notify("已忽略 v" + manifest.version + " 自动弹窗，仍可在设置中更新");
+        closeModal();
+        return true;
+    });
+    laterBtn->registerClickAction([closeModal](brls::View*) {
+        closeModal();
+        return true;
+    });
+    primaryBtn->registerClickAction([startDownload](brls::View*) {
+        startDownload();
+        return true;
+    });
+
+    backdrop->addView(panel);
+    backdrop->registerAction("返回", brls::BUTTON_B, [closeModal](brls::View*) {
+        closeModal();
+        return true;
+    });
+
+    brls::Application::pushActivity(new TranslucentModalActivity(backdrop),
+                                    brls::TransitionAnimation::NONE);
+    brls::Application::giveFocus(primaryBtn);
 }
 
 } // namespace levelup::ui

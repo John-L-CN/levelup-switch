@@ -59,6 +59,8 @@ struct AppConfig {
     bool showStatsHud = false;   // default false
     int audioVolume = 100;       // 0..100
     int touchMouseMode = kTouchMouseClick;
+    bool autoCheckUpdate = true;
+    std::string ignoredUpdateVersion;
 };
 
 /// Exact port of go-client MatchGames() search semantics.
@@ -93,6 +95,7 @@ class Store {
     std::string configPath() const;
     std::string libraryCachePath() const;
     std::string recentPath(int64_t userId) const;
+    std::string favoritesPath(int64_t userId) const;
     std::string coversDir() const;
     std::string coverFilePath(std::string_view gameId) const;
 
@@ -104,6 +107,10 @@ class Store {
     std::vector<RecentEntry> loadRecent(int64_t userId) const;
     bool saveRecent(int64_t userId, const std::vector<RecentEntry>& list) const;
     std::vector<RecentEntry> recordRecent(int64_t userId, std::string_view gameId, int64_t nowUnix = 0) const;
+
+    std::vector<std::string> loadFavorites(int64_t userId) const;
+    bool saveFavorites(int64_t userId, const std::vector<std::string>& ids) const;
+    bool toggleFavorite(int64_t userId, std::string_view gameId, std::vector<std::string>& outList) const;
 
     GamesLibrary loadLibrary() const;
     bool saveLibrary(const GamesLibrary& lib) const;

@@ -16,6 +16,10 @@ inline uint32_t rotl32(uint32_t x, uint32_t n) {
     return (x << n) | (x >> (32U - n));
 }
 
+inline uint32_t rotr32(uint32_t x, uint32_t n) {
+    return (x >> n) | (x << (32U - n));
+}
+
 inline uint32_t readU32LE(const uint8_t* p) {
     return static_cast<uint32_t>(p[0]) |
            (static_cast<uint32_t>(p[1]) << 8U) |
@@ -269,6 +273,170 @@ std::array<uint8_t, 20> hmacSha1Raw(std::string_view key, std::string_view messa
     }
     outer.insert(outer.end(), innerHash.begin(), innerHash.end());
     return sha1Raw(outer.data(), outer.size());
+}
+
+Sha256::Sha256() {
+    m_state[0] = 0x6a09e667U;
+    m_state[1] = 0xbb67ae85U;
+    m_state[2] = 0x3c6ef372U;
+    m_state[3] = 0xa54ff53aU;
+    m_state[4] = 0x510e527fU;
+    m_state[5] = 0x9b05688cU;
+    m_state[6] = 0x1f83d9abU;
+    m_state[7] = 0x5be0cd19U;
+}
+
+void Sha256::compressBlock(const uint8_t block[64]) {
+    static constexpr uint32_t kK[64] = {
+        0x428a2f98U, 0x71374491U, 0xb5c0fbcfU, 0xe9b5dba5U, 0x3956c25bU, 0x59f111f1U, 0x923f82a4U, 0xab1c5ed5U,
+        0xd807aa98U, 0x12835b01U, 0x243185beU, 0x550c7dc3U, 0x72be5d74U, 0x80deb1feU, 0x9bdc06a7U, 0xc19bf174U,
+        0xe49b69c1U, 0xefbe4786U, 0x0fc19dc6U, 0x240ca1ccU, 0x2de92c6fU, 0x4a7484aaU, 0x5cb0a9dcU, 0x76f988daU,
+        0x983e5152U, 0xa831c66dU, 0xb00327c8U, 0xbf597fc7U, 0xc6e00bf3U, 0xd5a79147U, 0x06ca6351U, 0x14292967U,
+        0x27b70a85U, 0x2e1b2138U, 0x4d2c6dfcU, 0x53380d13U, 0x650a7354U, 0x766a0abbU, 0x81c2c92eU, 0x92722c85U,
+        0xa2bfe8a1U, 0xa81a664bU, 0xc24b8b70U, 0xc76c51a3U, 0xd192e819U, 0xd6990624U, 0xf40e3585U, 0x106aa070U,
+        0x19a4c116U, 0x1e376c08U, 0x2748774cU, 0x34b0bcb5U, 0x391c0cb3U, 0x4ed8aa4aU, 0x5b9cca4fU, 0x682e6ff3U,
+        0x748f82eeU, 0x78a5636fU, 0x84c87814U, 0x8cc70208U, 0x90befffaU, 0xa4506cebU, 0xbef9a3f7U, 0xc67178f2U,
+    };
+
+    uint32_t w[64];
+    for (int i = 0; i < 16; ++i) {
+        w[i] = readU32BE(block + i * 4);
+    }
+    for (int i = 16; i < 64; ++i) {
+        const uint32_t s0 = rotr32(w[i - 15], 7) ^ rotr32(w[i - 15], 18) ^ (w[i - 15] >> 3U);
+        const uint32_t s1 = rotr32(w[i - 2], 17) ^ rotr32(w[i - 2], 19) ^ (w[i - 2] >> 10U);
+        w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+    }
+
+    uint32_t a = m_state[0];
+    uint32_t b = m_state[1];
+    uint32_t c = m_state[2];
+    uint32_t d = m_state[3];
+    uint32_t e = m_state[4];
+    uint32_t f = m_state[5];
+    uint32_t g = m_state[6];
+    uint32_t h = m_state[7];
+
+    for (int i = 0; i < 64; ++i) {
+        const uint32_t s1 = rotr32(e, 6) ^ rotr32(e, 11) ^ rotr32(e, 25);
+        const uint32_t ch = (e & f) ^ ((~e) & g);
+        const uint32_t temp1 = h + s1 + ch + kK[i] + w[i];
+        const uint32_t s0 = rotr32(a, 2) ^ rotr32(a, 13) ^ rotr32(a, 22);
+        const uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
+        const uint32_t temp2 = s0 + maj;
+
+        h = g;
+        g = f;
+        f = e;
+        e = d + temp1;
+        d = c;
+        c = b;
+        b = a;
+        a = temp1 + temp2;
+    }
+
+    m_state[0] += a;
+    m_state[1] += b;
+    m_state[2] += c;
+    m_state[3] += d;
+    m_state[4] += e;
+    m_state[5] += f;
+    m_state[6] += g;
+    m_state[7] += h;
+}
+
+void Sha256::update(const uint8_t* data, size_t len) {
+    if (m_finished || !data || len == 0) {
+        return;
+    }
+    m_bitLen += static_cast<uint64_t>(len) * 8ULL;
+
+    size_t offset = 0;
+    if (m_bufLen > 0) {
+        const size_t space = 64 - m_bufLen;
+        const size_t take = std::min(space, len);
+        std::memcpy(m_buf + m_bufLen, data, take);
+        m_bufLen += take;
+        offset += take;
+        if (m_bufLen == 64) {
+            compressBlock(m_buf);
+            m_bufLen = 0;
+        }
+    }
+
+    while (offset + 64 <= len) {
+        compressBlock(data + offset);
+        offset += 64;
+    }
+
+    if (offset < len) {
+        m_bufLen = len - offset;
+        std::memcpy(m_buf, data + offset, m_bufLen);
+    }
+}
+
+void Sha256::update(std::string_view data) {
+    update(reinterpret_cast<const uint8_t*>(data.data()), data.size());
+}
+
+std::array<uint8_t, 32> Sha256::finish() {
+    if (m_finished) {
+        return m_digest;
+    }
+    m_finished = true;
+
+    m_buf[m_bufLen++] = 0x80U;
+    if (m_bufLen > 56) {
+        while (m_bufLen < 64) {
+            m_buf[m_bufLen++] = 0x00U;
+        }
+        compressBlock(m_buf);
+        m_bufLen = 0;
+    }
+    while (m_bufLen < 56) {
+        m_buf[m_bufLen++] = 0x00U;
+    }
+    for (int i = 0; i < 8; ++i) {
+        m_buf[56 + i] = static_cast<uint8_t>((m_bitLen >> ((7 - i) * 8)) & 0xFFULL);
+    }
+    compressBlock(m_buf);
+
+    for (int i = 0; i < 8; ++i) {
+        writeU32BE(m_digest.data() + i * 4, m_state[i]);
+    }
+    return m_digest;
+}
+
+std::string Sha256::finishHexLower() {
+    static constexpr char kHex[] = "0123456789abcdef";
+    const auto raw = finish();
+    std::string hex;
+    hex.resize(64);
+    for (size_t i = 0; i < raw.size(); ++i) {
+        hex[i * 2] = kHex[(raw[i] >> 4U) & 0x0FU];
+        hex[i * 2 + 1] = kHex[raw[i] & 0x0FU];
+    }
+    return hex;
+}
+
+std::array<uint8_t, 32> sha256Raw(const uint8_t* data, size_t len) {
+    Sha256 h;
+    h.update(data, len);
+    return h.finish();
+}
+
+std::array<uint8_t, 32> sha256Raw(std::string_view input) {
+    return sha256Raw(reinterpret_cast<const uint8_t*>(input.data()), input.size());
+}
+
+std::string sha256HexLower(const uint8_t* data, size_t len) {
+    Sha256 h;
+    h.update(data, len);
+    return h.finishHexLower();
+}
+
+std::string sha256HexLower(std::string_view input) {
+    return sha256HexLower(reinterpret_cast<const uint8_t*>(input.data()), input.size());
 }
 
 std::string base64Encode(const uint8_t* data, size_t len) {

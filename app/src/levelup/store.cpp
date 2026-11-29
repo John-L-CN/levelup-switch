@@ -337,6 +337,10 @@ std::string Store::recentPath(int64_t userId) const {
     const std::string key = userId > 0 ? std::to_string(userId) : "guest";
     return m_rootDir + "/recent_" + key + ".json";
 }
+std::string Store::favoritesPath(int64_t userId) const {
+    const std::string key = userId > 0 ? std::to_string(userId) : "guest";
+    return m_rootDir + "/favorites_" + key + ".json";
+}
 std::string Store::coversDir() const { return m_rootDir + "/covers"; }
 std::string Store::coverFilePath(std::string_view gameId) const {
     return coversDir() + "/" + sanitizeFilenameComponent(gameId) + ".jpg";
@@ -425,6 +429,10 @@ AppConfig Store::loadConfig() const {
                     tmMode = j["touchMouseMode"].get<int>();
                 }
                 cfg.touchMouseMode = normalizeTouchMouseMode(tmMode);
+                cfg.autoCheckUpdate = j.value("autoCheckUpdate", true);
+                if (j.contains("ignoredUpdateVersion") && j["ignoredUpdateVersion"].is_string()) {
+                    cfg.ignoredUpdateVersion = j["ignoredUpdateVersion"].get<std::string>();
+                }
             }
         } catch (const std::exception& e) {
             logWarn(std::string("[Store] config.json parse failed: ") + e.what());
@@ -459,6 +467,8 @@ bool Store::saveConfig(const AppConfig& cfg) const {
         {"showStatsHud", cfg.showStatsHud},
         {"audioVolume", std::clamp(cfg.audioVolume, 0, 100)},
         {"touchMouseMode", normalizeTouchMouseMode(cfg.touchMouseMode)},
+        {"autoCheckUpdate", cfg.autoCheckUpdate},
+        {"ignoredUpdateVersion", cfg.ignoredUpdateVersion},
     };
     return writeTextFileAtomic(configPath(), j.dump(2));
 }
@@ -515,6 +525,56 @@ std::vector<RecentEntry> Store::recordRecent(int64_t userId,
     }
     saveRecent(userId, list);
     return list;
+}
+
+std::vector<std::string> Store::loadFavorites(int64_t userId) const {
+    std::vector<std::string> out;
+    std::string raw;
+    if (!readTextFile(favoritesPath(userId), raw) || raw.empty()) {
+        return out;
+    }
+    try {
+        const auto j = nlohmann::json::parse(raw);
+        if (j.is_array()) {
+            for (const auto& item : j) {
+                if (!item.is_string()) continue;
+                const std::string id = item.get<std::string>();
+                if (!id.empty() &&
+                    std::find(out.begin(), out.end(), id) == out.end()) {
+                    out.push_back(id);
+                }
+            }
+        }
+    } catch (...) {
+    }
+    return out;
+}
+
+bool Store::saveFavorites(int64_t userId, const std::vector<std::string>& ids) const {
+    nlohmann::json arr = nlohmann::json::array();
+    for (const auto& id : ids) {
+        if (!id.empty()) {
+            arr.push_back(id);
+        }
+    }
+    return writeTextFileAtomic(favoritesPath(userId), arr.dump(2));
+}
+
+bool Store::toggleFavorite(int64_t userId,
+                           std::string_view gameId,
+                           std::vector<std::string>& outList) const {
+    auto list = loadFavorites(userId);
+    const auto it = std::find(list.begin(), list.end(), gameId);
+    bool added = false;
+    if (it != list.end()) {
+        list.erase(it);
+    } else if (!gameId.empty()) {
+        list.insert(list.begin(), std::string(gameId));
+        added = true;
+    }
+    saveFavorites(userId, list);
+    outList = std::move(list);
+    return added;
 }
 
 GamesLibrary Store::loadLibrary() const {

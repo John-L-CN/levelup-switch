@@ -3,6 +3,7 @@
 #include "levelup/api_client.hpp"
 #include "levelup/store.hpp"
 #include "levelup/ui/lobby_theme.hpp"
+#include "levelup/updater.hpp"
 
 #include <borealis.hpp>
 
@@ -52,6 +53,8 @@ class LevelUpLobbyActivity : public brls::Activity {
     void rebuildCategoryStrip();
     void rebuildGameGrid();
     std::vector<GameEntry> currentFilteredGames() const;
+    bool isFavoriteGame(std::string_view gameId) const;
+    bool toggleFavoriteGame(const GameEntry& game);
 
     void openSearchIme();
     void cycleCategory(int delta);
@@ -63,6 +66,8 @@ class LevelUpLobbyActivity : public brls::Activity {
     void openQuickMenuModal();
     void openSettingsModal();
     void openControlsGuideModal();
+    void checkForUpdatesAsync(bool userInitiated);
+    void openUpdateModal(const updater::UpdateManifest& manifest);
     void refreshOnlineDataAsync(bool notifyResult);
 
     std::shared_ptr<std::atomic<bool>> m_alive = std::make_shared<std::atomic<bool>>(true);
@@ -71,6 +76,7 @@ class LevelUpLobbyActivity : public brls::Activity {
     AppConfig m_cfg;
     GamesLibrary m_library;
     std::vector<RecentEntry> m_recent;
+    std::vector<std::string> m_favorites;
     api::UserInfo m_userInfo;
     bool m_hasUserInfo = false;
 
@@ -96,6 +102,9 @@ class LevelUpLobbyActivity : public brls::Activity {
     brls::Label* m_brandLabel = nullptr;
     StyledSurfaceBox* m_modeBadgeBox = nullptr;
     brls::Label* m_modeBadge = nullptr;
+    StyledSurfaceBox* m_updateBadgeBox = nullptr;
+    VectorIconView* m_updateBadgeIcon = nullptr;
+    brls::Label* m_updateBadgeLabel = nullptr;
     StyledSurfaceBox* m_searchBox = nullptr;
     VectorIconView* m_searchIcon = nullptr;
     brls::Label* m_searchChip = nullptr;
@@ -124,6 +133,15 @@ class LevelUpLobbyActivity : public brls::Activity {
 
     std::thread m_qrThread;
     std::atomic<bool> m_qrCancel{false};
+
+    // Joinable in-app updater check & download workers
+    std::thread m_updateCheckThread;
+    std::atomic<bool> m_updateCheckBusy{false};
+    std::thread m_updateDownloadThread;
+    std::atomic<bool> m_updateDownloadBusy{false};
+    std::atomic<bool> m_updateCancel{false};
+    std::optional<updater::UpdateManifest> m_availableUpdate;
+    bool m_updatePromptShown = false;
 
     // 大厅预热测速：无实例、无 flow，纯探测，不消耗云游戏时长。
     // 必须用可 join 的线程并在析构时汇合，避免退出时与 curl_global_cleanup 竞争。

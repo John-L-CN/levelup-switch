@@ -50,6 +50,7 @@ unsigned int sceLibcHeapSize             = 24 * 1024 * 1024;
 #include "levelup/exit_guard.hpp"
 #include "levelup/rtc_session.hpp"
 #include "levelup/rumble_switch.hpp"
+#include "levelup/updater.hpp"
 #include "levelup/ui/lobby_activity.hpp"
 #include "levelup/ui/lobby_theme.hpp"
 #include "levelup/webrtc_probe.hpp"
@@ -268,6 +269,7 @@ int main(int argc, char* argv[]) {
     brls::Logger::info("Working dir, {}", home);
 #if defined(__SWITCH__) && defined(LEVELUP_ENABLE_WEBRTC)
     syncLevelUpLauncherOnStartup(Settings::instance().launch_path());
+    levelup::updater::cleanupPreviousVersionOnStartup(Settings::instance().launch_path(), APP_VERSION);
     brls::Logger::info("[BOOT] version={} launchPath={}",
                        APP_VERSION,
                        Settings::instance().launch_path());

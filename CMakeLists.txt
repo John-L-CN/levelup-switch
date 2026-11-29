@@ -78,7 +78,7 @@ set(VERSION_MAJOR "1")
 set(VERSION_MINOR "6")
 set(VERSION_ALTER "0")
 set(VERSION_BUILD "1")
-set(LEVELUP_VERSION "0.3.4") # 必须与对外发布的 git tag（vX.Y.Z）一致
+set(LEVELUP_VERSION "0.3.5") # 必须与对外发布的 git tag（vX.Y.Z）一致
 if (LEVELUP_ENABLE_WEBRTC)
     set(MOONLIGHT_APP_VERSION "${LEVELUP_VERSION}")
 else ()
@@ -784,6 +784,12 @@ if (MULTICAST_DISABLED)
     add_definitions(-DMULTICAST_DISABLED)
 else ()
     target_link_libraries(${PROJECT_NAME} PRIVATE mdns)
+endif ()
+
+if (LEVELUP_ENABLE_WEBRTC)
+    if ((PLATFORM_SWITCH AND NOT PLATFORM_SWITCH2) OR ZSTD_LIBRARY)
+        target_compile_definitions(${PROJECT_NAME} PRIVATE LEVELUP_HAS_ZSTD=1)
+    endif ()
 endif ()
 
 if (PLATFORM_SWITCH AND NOT PLATFORM_SWITCH2 AND LEVELUP_ENABLE_WEBRTC)

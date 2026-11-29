@@ -259,6 +259,7 @@ enum class VectorIconKind {
     Trash,
     HomeIcon,
     ChevronRight,
+    Download,
 };
 
 /// NanoVG 矢量图标控件（抗锯齿、高分屏锐利、主题色可控）。
@@ -504,6 +505,30 @@ class VectorIconView : public brls::View {
             nvgStroke(vg);
             break;
         }
+        case VectorIconKind::Download: {
+            // 下载图标：向下箭头 + 底部托盘
+            const float strokeW = std::max(1.4f, s * 0.095f);
+            nvgStrokeWidth(vg, strokeW);
+            nvgStrokeColor(vg, col);
+            nvgLineCap(vg, NVG_ROUND);
+            nvgLineJoin(vg, NVG_ROUND);
+
+            nvgBeginPath(vg);
+            nvgMoveTo(vg, cx, cy - s * 0.34f);
+            nvgLineTo(vg, cx, cy + s * 0.12f);
+            nvgMoveTo(vg, cx - s * 0.20f, cy - s * 0.05f);
+            nvgLineTo(vg, cx, cy + s * 0.14f);
+            nvgLineTo(vg, cx + s * 0.20f, cy - s * 0.05f);
+            nvgStroke(vg);
+
+            nvgBeginPath(vg);
+            nvgMoveTo(vg, cx - s * 0.32f, cy + s * 0.18f);
+            nvgLineTo(vg, cx - s * 0.32f, cy + s * 0.32f);
+            nvgLineTo(vg, cx + s * 0.32f, cy + s * 0.32f);
+            nvgLineTo(vg, cx + s * 0.32f, cy + s * 0.18f);
+            nvgStroke(vg);
+            break;
+        }
         }
         nvgRestore(vg);
     }
@@ -677,6 +702,56 @@ class StyledSurfaceBox : public brls::Box {
     brls::Label* m_accentLabel = nullptr;
     NVGcolor m_normalLabelColor{};
     NVGcolor m_focusedLabelColor{};
+};
+
+/// 更新进度条控件（圆角轨道 + 主题强调色填充）。
+class UpdateProgressBar : public brls::View {
+  public:
+    UpdateProgressBar() {
+        setHeight(10.0f);
+    }
+
+    void setProgress(float progress) {
+        m_progress = std::clamp(progress, 0.0f, 1.0f);
+    }
+
+    void setColors(NVGcolor trackColor, NVGcolor fillColor) {
+        m_trackColor = trackColor;
+        m_fillColor = fillColor;
+    }
+
+    void draw(NVGcontext* vg,
+              float x,
+              float y,
+              float width,
+              float height,
+              brls::Style,
+              brls::FrameContext*) override {
+        if (width <= 1.0f || height <= 1.0f) {
+            return;
+        }
+        const float radius = height * 0.5f;
+        nvgSave(vg);
+        nvgBeginPath(vg);
+        nvgRoundedRect(vg, x, y, width, height, radius);
+        nvgFillColor(vg, a(m_trackColor));
+        nvgFill(vg);
+
+        const float fillW = width * m_progress;
+        if (fillW > 1.0f) {
+            const float drawW = std::max(fillW, std::min(width, height));
+            nvgBeginPath(vg);
+            nvgRoundedRect(vg, x, y, drawW, height, std::min(radius, drawW * 0.5f));
+            nvgFillColor(vg, a(m_fillColor));
+            nvgFill(vg);
+        }
+        nvgRestore(vg);
+    }
+
+  private:
+    float m_progress = 0.0f;
+    NVGcolor m_trackColor = nvgRGB(220, 224, 232);
+    NVGcolor m_fillColor = nvgRGB(0, 122, 255);
 };
 
 } // namespace levelup::ui

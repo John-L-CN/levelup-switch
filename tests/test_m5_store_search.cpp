@@ -91,6 +91,19 @@ int main() {
         assert(store.loadRecent(0).empty()); // guest isolated
     }
 
+    // 2b. Favorites toggle, dedup & per-user file isolation
+    {
+        std::vector<std::string> favs;
+        assert(store.toggleFavorite(4242, "g1", favs) == true);
+        assert(favs.size() == 1 && favs[0] == "g1");
+        assert(store.toggleFavorite(4242, "g2", favs) == true);
+        assert(favs.size() == 2 && favs[0] == "g2" && favs[1] == "g1");
+        assert(store.toggleFavorite(4242, "g1", favs) == false);
+        assert(favs.size() == 1 && favs[0] == "g2");
+        assert(store.loadFavorites(4242) == favs);
+        assert(store.loadFavorites(0).empty()); // guest isolated
+    }
+
     // 3. Cover cache write/read/clear
     {
         const std::vector<uint8_t> jpg = {0xFF, 0xD8, 0xFF, 0xE0, 0x00};
