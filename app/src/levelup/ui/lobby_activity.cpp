@@ -357,6 +357,10 @@ LevelUpLobbyActivity::~LevelUpLobbyActivity() {
         brls::Application::getWindowFocusChangedEvent()->unsubscribe(m_windowFocusSub);
         m_windowFocusSubValid = false;
     }
+    if (m_runLoopSubValid) {
+        brls::Application::getRunLoopEvent()->unsubscribe(m_runLoopSub);
+        m_runLoopSubValid = false;
+    }
     stopCoverWorker();
     if (m_qrThread.joinable()) {
         m_qrThread.join();
@@ -772,8 +776,31 @@ brls::View* LevelUpLobbyActivity::createContentView() {
                 }
                 syncThemeFromSystem(false);
             });
+            // 兜底：部分系统固件下从 HOME 切回时 set:sys 状态可能略晚于 OnFocusState 更新
+            brls::delay(250, [this, alive]() {
+                if (!alive->load()) {
+                    return;
+                }
+                syncThemeFromSystem(false);
+            });
         });
     m_windowFocusSubValid = true;
+
+    // 兜底轮询：在 SuspendHomeSleep 或部分引导环境下，从系统设置切回前台时
+    // OnFocusState 事件可能未触发或被合并；仅在前台大厅时每 500ms 检查一次系统主题。
+    m_lastThemePollTime = std::chrono::steady_clock::now();
+    m_runLoopSub = brls::Application::getRunLoopEvent()->subscribe([this, alive]() {
+        if (!alive->load() || !isForegroundActivity()) {
+            return;
+        }
+        const auto now = std::chrono::steady_clock::now();
+        if (now - m_lastThemePollTime < std::chrono::milliseconds(500)) {
+            return;
+        }
+        m_lastThemePollTime = now;
+        syncThemeFromSystem(false);
+    });
+    m_runLoopSubValid = true;
 
     applyChromeTheme();
     return m_root;

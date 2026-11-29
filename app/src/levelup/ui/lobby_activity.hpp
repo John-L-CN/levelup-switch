@@ -160,6 +160,9 @@ class LevelUpLobbyActivity : public brls::Activity {
     bool m_windowSizeSubValid = false;
     brls::Event<bool>::Subscription m_windowFocusSub;
     bool m_windowFocusSubValid = false;
+    brls::VoidEvent::Subscription m_runLoopSub;
+    bool m_runLoopSubValid = false;
+    std::chrono::steady_clock::time_point m_lastThemePollTime{};
 };
 
 } // namespace levelup::ui

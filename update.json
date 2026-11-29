@@ -1,34 +1,34 @@
 {
   "schema_version": 1,
-  "version": "0.3.6",
-  "tag": "v0.3.6",
-  "filename": "LevelUp-NX-v0.3.6.nro",
+  "version": "0.3.7",
+  "tag": "v0.3.7",
+  "filename": "LevelUp-NX-v0.3.7.nro",
   "size": 20946601,
-  "sha256": "47c36b8262107c8ab1531c8b43f3dfd1453a3650676bc5c84b2d7af7288a9d59",
-  "published_at": "2026-11-29T06:01:02Z",
-  "changelog": "- 自动更新链路验证版：仅提升版本号至 v0.3.6（无功能代码改动），用于验证 v0.3.5 客户端启动检查更新、CDN 压缩包流式下载解压、SHA-256/NACP 校验、热重启与旧版自动清理全流程。",
+  "sha256": "1211032de9d18994d0349dca1caa1d68f1b911c05ae02d9e1022f3b3e8126f0f",
+  "published_at": "2026-11-29T15:57:24Z",
+  "changelog": "- 修复系统浅/深色主题自动切换失效：\n- 在窗口焦点恢复事件增加 250ms 延迟二次校验，并在大厅处于前台时通过主循环每 500ms 节流轮询 setsysGetColorSetId，解决 SuspendHomeSleep 或部分系统环境下从 HOME / 系统设置切回大厅时主题不自动刷新、需点击菜单或详情才变主题的问题。",
   "mirrors": [
     {
       "name": "Cloudflare CDN (主节点 · 压缩)",
-      "url": "https://levelup.niujuyan.de5.net/releases/v0.3.6/LevelUp-NX-v0.3.6.nro.zst",
+      "url": "https://levelup.niujuyan.de5.net/releases/v0.3.7/LevelUp-NX-v0.3.7.nro.zst",
       "encoding": "zstd",
-      "download_size": 8704493
+      "download_size": 8703991
     },
     {
       "name": "GitHub 加速节点 1 (gh-proxy)",
-      "url": "https://gh-proxy.com/https://github.com/John-L-CN/levelup-switch/releases/download/v0.3.6/LevelUp-NX-v0.3.6.nro",
+      "url": "https://gh-proxy.com/https://github.com/John-L-CN/levelup-switch/releases/download/v0.3.7/LevelUp-NX-v0.3.7.nro",
       "encoding": "raw",
       "download_size": 20946601
     },
     {
       "name": "GitHub 加速节点 2 (ghproxy.net)",
-      "url": "https://ghproxy.net/https://github.com/John-L-CN/levelup-switch/releases/download/v0.3.6/LevelUp-NX-v0.3.6.nro",
+      "url": "https://ghproxy.net/https://github.com/John-L-CN/levelup-switch/releases/download/v0.3.7/LevelUp-NX-v0.3.7.nro",
       "encoding": "raw",
       "download_size": 20946601
     },
     {
       "name": "GitHub 官方直连",
-      "url": "https://github.com/John-L-CN/levelup-switch/releases/download/v0.3.6/LevelUp-NX-v0.3.6.nro",
+      "url": "https://github.com/John-L-CN/levelup-switch/releases/download/v0.3.7/LevelUp-NX-v0.3.7.nro",
       "encoding": "raw",
       "download_size": 20946601
     }
