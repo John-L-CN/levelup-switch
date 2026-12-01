@@ -136,6 +136,7 @@ void SessionOrchestrator::start(const SessionLaunchConfig& cfg) {
     m_vpadId.store(1);
     m_allocatedVPad.store(false);
     m_pkgName.store(0);
+    m_desiredVideoLevel.store(cfg.videoLevel);
     {
         std::lock_guard lock(m_stateMu);
         m_errorText.clear();
@@ -621,11 +622,14 @@ void SessionOrchestrator::runLifecycle(SessionLaunchConfig cfg) {
     lp.aSessionId = res.aSessionId;
     lp.vSessionId = res.vSessionId;
     lp.cSessionId = res.cSessionId;
-    lp.width = cfg.width;
-    lp.height = cfg.height;
+    const int desiredLv = m_desiredVideoLevel.load();
+    const int launchWidth = (desiredLv != cfg.videoLevel) ? (desiredLv == 2 ? 1920 : 1280) : cfg.width;
+    const int launchHeight = (desiredLv != cfg.videoLevel) ? (desiredLv == 2 ? 1080 : 720) : cfg.height;
+    lp.width = launchWidth;
+    lp.height = launchHeight;
     lp.maxFps = cfg.maxFps;
     lp.clientId = unixMillisNow();
-    lp.videoLevel = cfg.videoLevel;
+    lp.videoLevel = desiredLv;
     lp.vqFirst = cfg.vqFirst;
     lp.vibration = true;
 
@@ -651,7 +655,7 @@ void SessionOrchestrator::runLifecycle(SessionLaunchConfig cfg) {
     rcfg.cSessionId = res.cSessionId;
     rcfg.noTlsVerify = true;
     rcfg.vqFirst = cfg.vqFirst;
-    rcfg.videoLevel = cfg.videoLevel;
+    rcfg.videoLevel = m_desiredVideoLevel.load();
     // 官方按 access_info 下发的区域专用 STUN 打洞；拿不到就用内置公共 STUN
     rcfg.areaStunHost = applyRes.areaStunAddress;
     rcfg.areaStunPort = applyRes.areaStunPort;
@@ -939,12 +943,45 @@ bool SessionOrchestrator::sendTextInput(std::string_view utf8Text) {
     if (utf8Text.empty()) {
         return false;
     }
+
+    // Pure ASCII text is sent as real Windows VK keystrokes so games that ignore
+    // clipboard paste (sub-type 50) still receive keyboard input; non-ASCII
+    // (e.g. CJK) falls back to PasteText.
+    if (input::isMappableAsciiText(utf8Text)) {
+        const auto pkts = input::buildAsciiTextKeyboardPackets(
+            utf8Text,
+            [this]() { return m_input.nextSeq(); },
+            static_cast<uint64_t>(unixMillisNow()));
+        if (pkts.empty()) {
+            return false;
+        }
+        std::lock_guard lock(m_compMu);
+        if (!m_rtc) {
+            return false;
+        }
+        for (const auto& pkt : pkts) {
+            if (!m_rtc->sendControlPacket(pkt)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     const auto pkt = input::buildPasteTextPacket(utf8Text);
     std::lock_guard lock(m_compMu);
     if (!m_rtc) {
         return false;
     }
     return m_rtc->sendControlPacket(pkt);
+}
+
+bool SessionOrchestrator::setVideoLevel(int level) {
+    m_desiredVideoLevel.store(level);
+    std::lock_guard lock(m_compMu);
+    if (!m_rtc) {
+        return false;
+    }
+    return m_rtc->setVideoLevel(level);
 }
 
 SessionStatsSnapshot SessionOrchestrator::stats() const {

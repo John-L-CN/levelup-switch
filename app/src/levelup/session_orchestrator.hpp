@@ -100,6 +100,7 @@ class SessionOrchestrator {
     void setTouchMouseMode(input::TouchMouseMode mode);
     void setOverlayButtonRects(bool visible, input::TouchHitRect leftBtn, input::TouchHitRect rightBtn);
     bool sendTextInput(std::string_view utf8Text);
+    bool setVideoLevel(int level);
 
     SessionStatsSnapshot stats() const;
     bool isRunning() const { return m_active.load(); }
@@ -125,6 +126,7 @@ class SessionOrchestrator {
     std::atomic<int32_t> m_vpadId{1};
     std::atomic<bool> m_allocatedVPad{false};
     std::atomic<int64_t> m_pkgName{0};
+    std::atomic<int> m_desiredVideoLevel{3};
 
     std::thread m_workerThread;
     std::thread m_vpadAllocThread;

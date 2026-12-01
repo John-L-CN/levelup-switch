@@ -90,6 +90,7 @@ class RtcSession {
     void sendNack(const std::vector<uint16_t>& missingSeqs);
     bool sendControlPacket(const uint8_t* data, size_t len);
     bool sendControlPacket(const std::vector<uint8_t>& pkt);
+    bool setVideoLevel(int level);
 
     bool isControlConnected() const;
     bool isDead(std::string* reasonOut = nullptr) const;

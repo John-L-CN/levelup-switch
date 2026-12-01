@@ -247,6 +247,92 @@ std::vector<uint8_t> buildPasteTextPacket(std::string_view utf8Text) {
     return wrapPacket(inner, kTypeControl);
 }
 
+bool mapAsciiCharToVk(char ch, AsciiKeyStroke& out) {
+    const unsigned char u = static_cast<unsigned char>(ch);
+    if (u >= 'a' && u <= 'z') {
+        out = {static_cast<uint16_t>('A' + (u - 'a')), false};
+        return true;
+    }
+    if (u >= 'A' && u <= 'Z') {
+        out = {static_cast<uint16_t>(u), true};
+        return true;
+    }
+    if (u >= '0' && u <= '9') {
+        out = {static_cast<uint16_t>(u), false};
+        return true;
+    }
+
+    struct SymMap {
+        char ch;
+        uint16_t vk;
+        bool shift;
+    };
+    static constexpr SymMap kSymTable[] = {
+        {' ', 0x20, false},  {'\t', 0x09, false}, {'\n', 0x0D, false}, {'\r', 0x0D, false},
+        {'!', 0x31, true},   {'@', 0x32, true},   {'#', 0x33, true},   {'$', 0x34, true},
+        {'%', 0x35, true},   {'^', 0x36, true},   {'&', 0x37, true},   {'*', 0x38, true},
+        {'(', 0x39, true},   {')', 0x30, true},   {';', 0xBA, false},  {':', 0xBA, true},
+        {'=', 0xBB, false},  {'+', 0xBB, true},   {',', 0xBC, false},  {'<', 0xBC, true},
+        {'-', 0xBD, false},  {'_', 0xBD, true},   {'.', 0xBE, false},  {'>', 0xBE, true},
+        {'/', 0xBF, false},  {'?', 0xBF, true},   {'`', 0xC0, false},  {'~', 0xC0, true},
+        {'[', 0xDB, false},  {'{', 0xDB, true},   {'\\', 0xDC, false}, {'|', 0xDC, true},
+        {']', 0xDD, false},  {'}', 0xDD, true},   {'\'', 0xDE, false}, {'"', 0xDE, true},
+    };
+    for (const auto& entry : kSymTable) {
+        if (entry.ch == ch) {
+            out = {entry.vk, entry.shift};
+            return true;
+        }
+    }
+    return false;
+}
+
+bool isMappableAsciiText(std::string_view utf8Text) {
+    if (utf8Text.empty()) {
+        return false;
+    }
+    AsciiKeyStroke stroke;
+    for (const char ch : utf8Text) {
+        if (!mapAsciiCharToVk(ch, stroke)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+std::vector<std::vector<uint8_t>> buildAsciiTextKeyboardPackets(
+    std::string_view utf8Text,
+    const std::function<uint32_t()>& nextSeq,
+    uint64_t tsMs) {
+    std::vector<std::vector<uint8_t>> packets;
+    if (!nextSeq || !isMappableAsciiText(utf8Text)) {
+        return packets;
+    }
+    packets.reserve(utf8Text.size() * 2);
+    for (size_t i = 0; i < utf8Text.size(); ++i) {
+        const char ch = utf8Text[i];
+        // Collapse CRLF into a single Return keystroke.
+        if (ch == '\r' && (i + 1) < utf8Text.size() && utf8Text[i + 1] == '\n') {
+            continue;
+        }
+        AsciiKeyStroke stroke;
+        if (!mapAsciiCharToVk(ch, stroke)) {
+            packets.clear();
+            return packets;
+        }
+        if (stroke.shift) {
+            packets.push_back(buildKeyboardPacket(nextSeq(), tsMs, kVkShift, true, kModShift));
+            packets.push_back(buildKeyboardPacket(nextSeq(), tsMs, stroke.vk, true, kModShift));
+            packets.push_back(buildKeyboardPacket(nextSeq(), tsMs, stroke.vk, false, kModShift));
+            packets.push_back(buildKeyboardPacket(nextSeq(), tsMs, kVkShift, false, 0));
+        } else {
+            packets.push_back(buildKeyboardPacket(nextSeq(), tsMs, stroke.vk, true, 0));
+            packets.push_back(buildKeyboardPacket(nextSeq(), tsMs, stroke.vk, false, 0));
+        }
+    }
+    return packets;
+}
+
 bool isHeartbeatEcho1537(const uint8_t* data, size_t len, uint64_t* sentTsMsOut) {
     if (!data || len != 16 || data[0] != 0x01 || data[1] != 0x06) {
         return false;

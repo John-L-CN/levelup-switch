@@ -138,10 +138,10 @@ class SwitchInputBridge {
     uint16_t vpadId() const { return m_vpadId.load(); }
     bool swapAbXy() const { return m_swapAbXy.load(); }
     TouchMouseMode touchMouseMode() const { return m_touchMouseMode.load(); }
+    uint32_t nextSeq() { return m_seq.fetch_add(1) + 1; }
 
   private:
     void workerLoop();
-    uint32_t nextSeq() { return m_seq.fetch_add(1) + 1; }
 
     mutable std::mutex m_cbMu;
     SendPacketFn m_sendFn;

@@ -202,6 +202,16 @@ OptionsTab::OptionsTab(StreamingView* streamView) : streamView(streamView) {
         return true;
     });
 
+    virtualKeyboardButton->setText("streaming/virtual_keyboard"_i18n);
+    virtualKeyboardButton->registerClickAction([this](View* view) {
+        this->dismiss([this]() {
+            auto* overlay =
+                new StreamingInputOverlay(this->streamView, true);
+            Application::pushActivity(new Activity(overlay));
+        });
+        return true;
+    });
+
     std::vector<std::string> keyboardTypes = {
         "settings/keyboard_compact"_i18n, "settings/keyboard_fullsized"_i18n};
     keyboardType->setText("settings/keyboard_type"_i18n);

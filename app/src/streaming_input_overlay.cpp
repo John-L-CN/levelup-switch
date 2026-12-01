@@ -11,8 +11,9 @@
 
 using namespace brls;
 
-StreamingInputOverlay::StreamingInputOverlay(StreamingView* streamView)
-    : streamView(streamView) {
+StreamingInputOverlay::StreamingInputOverlay(StreamingView* streamView,
+                                             bool openKeyboard)
+    : streamView(streamView), openedDirectlyToKeyboard(openKeyboard) {
     this->inflateFromXMLRes("xml/views/stream_input_overlay.xml");
 
     inner->setHideHighlightBackground(true);
@@ -32,22 +33,31 @@ StreamingInputOverlay::StreamingInputOverlay(StreamingView* streamView)
     applet->addGestureRecognizer(new TapGestureRecognizer(
         [this](TapGestureStatus status, Sound* sound) {}));
 
-    populateHintWithDefaultItems();
-
     inner->registerAction("hints/back"_i18n, ControllerButton::BUTTON_B,
                           [this](View* view) {
-                              if (this->isKeyboardOpen) {
+                              if (this->isKeyboardOpen &&
+                                  !this->openedDirectlyToKeyboard) {
                                   this->toggleKeyboard();
                                   return true;
                               }
                               dismiss();
                               return true;
                           });
+
+    if (openKeyboard) {
+        isKeyboardOpen = true;
+        refreshKeyboard();
+    } else {
+        populateHintWithDefaultItems();
+    }
 }
 
 void StreamingInputOverlay::onFocusGained() {
     View::onFocusGained();
-    Application::giveFocus(this);
+    if (isKeyboardOpen && keyboard)
+        Application::giveFocus(keyboard);
+    else
+        Application::giveFocus(this);
 }
 
 void StreamingInputOverlay::draw(NVGcontext* vg, float x, float y, float width,

@@ -53,6 +53,7 @@ class OptionsTab : public brls::Box {
     void setupButtonsSelectorCell(brls::DetailCell* cell, const std::vector<brls::ControllerButton>& buttons);
 
     BRLS_BIND(brls::DetailCell, inputOverlayButton, "input_overlay");
+    BRLS_BIND(brls::DetailCell, virtualKeyboardButton, "virtual_keyboard");
     BRLS_BIND(brls::SelectorCell, keyboardType, "keyboard_type");
     BRLS_BIND(brls::SelectorCell, keyboardFingers, "keyboard_fingers");
     BRLS_BIND(brls::BooleanCell, touchscreenMouseMode, "touchscreen_mouse_mode");

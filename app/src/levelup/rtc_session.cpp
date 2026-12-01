@@ -167,6 +167,7 @@ void RtcSession::requestKeyFrame() {}
 void RtcSession::sendNack(const std::vector<uint16_t>&) {}
 bool RtcSession::sendControlPacket(const uint8_t*, size_t) { return false; }
 bool RtcSession::sendControlPacket(const std::vector<uint8_t>&) { return false; }
+bool RtcSession::setVideoLevel(int) { return false; }
 bool RtcSession::isControlConnected() const { return false; }
 bool RtcSession::isDead(std::string*) const { return false; }
 RtcStatsSnapshot RtcSession::stats() const { return {}; }
@@ -742,6 +743,7 @@ struct RtcSession::Impl : std::enable_shared_from_this<RtcSession::Impl> {
     std::mutex dcMu;
     std::shared_ptr<rtc::DataChannel> controlDc;
     std::atomic<bool> dcReadyFired{false};
+    std::atomic<int> desiredVideoLevel{3};
     std::atomic<bool> dead{false};
     std::string deadReason;
 
@@ -999,6 +1001,13 @@ struct RtcSession::Impl : std::enable_shared_from_this<RtcSession::Impl> {
             const bool okVq = sendControl(vq.data(), vq.size());
             const auto cur = input::buildCursorPacket(true);
             sendControl(cur.data(), cur.size());
+            const int targetLv = desiredVideoLevel.load();
+            if (targetLv != cfg.videoLevel) {
+                const auto lvPkt = input::buildBitrateLevelPacket(static_cast<uint32_t>(targetLv));
+                const bool okLv = sendControl(lvPkt.data(), lvPkt.size());
+                logInfo("[RTC] control handshake bitrate level -> " + std::to_string(targetLv) +
+                        " ok=" + std::string(okLv ? "1" : "0"));
+            }
             logInfo("[RTC] control handshake sent (VQ_FIRST=" +
                     std::string(cfg.vqFirst ? "1" : "0") +
                     " ok=" + std::string(okVq ? "1" : "0") + ")");
@@ -1410,6 +1419,7 @@ bool RtcSession::start(int timeoutMs, std::string* errOut) {
     m_impl->wsConnected.store(false);
     m_impl->wsOpenError.clear();
     m_impl->dcReadyFired.store(false);
+    m_impl->desiredVideoLevel.store(m_impl->cfg.videoLevel);
     m_impl->gotFirstFrame.store(false);
     m_impl->iceConnected.store(false);
     m_impl->loggedFirstVideoRtp.store(false);
@@ -1891,6 +1901,12 @@ bool RtcSession::sendControlPacket(const uint8_t* data, size_t len) {
 }
 
 bool RtcSession::sendControlPacket(const std::vector<uint8_t>& pkt) {
+    return m_impl->sendControl(pkt.data(), pkt.size());
+}
+
+bool RtcSession::setVideoLevel(int level) {
+    m_impl->desiredVideoLevel.store(level);
+    const auto pkt = input::buildBitrateLevelPacket(static_cast<uint32_t>(level));
     return m_impl->sendControl(pkt.data(), pkt.size());
 }
 

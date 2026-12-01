@@ -382,6 +382,7 @@ LevelUpLobbyActivity::~LevelUpLobbyActivity() {
 brls::View* LevelUpLobbyActivity::createContentView() {
     m_store.ensureDirectories();
     m_cfg = m_store.loadConfig();
+    brls::Application::setSwapInputKeys(isUiXboxAbxy(m_cfg.abxyLayoutMode));
     if (m_cfg.deviceId.empty()) {
         m_cfg.deviceId = randomHex32();
         m_store.saveConfig(m_cfg);
@@ -2878,7 +2879,7 @@ void LevelUpLobbyActivity::openSettingsModal() {
         normalizeHandheldResolution(m_cfg.handheldResolution) == AppConfig::kHandheldRes1080 ? 1 : 0;
     resCell->init(
         "掌机分辨率 (底座固定1080p)",
-        {"720p (默认)", "1080p (超采样更清晰)"},
+        {"720p (省流量 6M/s)", "1080p (默认，12M/s超采样)"},
         resIdx,
         [this](int idx) {
             m_cfg.handheldResolution =
@@ -2919,12 +2920,20 @@ void LevelUpLobbyActivity::openSettingsModal() {
     });
     list->addView(invertYCell);
 
-    auto* xboxCell = new brls::BooleanCell();
-    xboxCell->init("Xbox 按键布局 (A-B, X-Y 互换)", m_cfg.swapAbXy, [this](bool on) {
-        m_cfg.swapAbXy = on;
-        m_store.saveConfig(m_cfg);
-    });
-    list->addView(xboxCell);
+    auto* abxyCell = new brls::SelectorCell();
+    abxyCell->init(
+        "按键布局 (A-B, X-Y)",
+        {"NS 布局（游戏/软件均原生）", "游戏 Xbox / 软件 NS", "游戏与软件均 Xbox"},
+        normalizeAbxyLayoutMode(m_cfg.abxyLayoutMode),
+        [this](int idx) {
+            m_cfg.abxyLayoutMode = normalizeAbxyLayoutMode(idx);
+            m_store.saveConfig(m_cfg);
+            const bool swapUi = isUiXboxAbxy(m_cfg.abxyLayoutMode);
+            brls::sync([swapUi]() {
+                brls::Application::setSwapInputKeys(swapUi);
+            });
+        });
+    list->addView(abxyCell);
 
     auto* mouseModeCell = new brls::SelectorCell();
     mouseModeCell->init(

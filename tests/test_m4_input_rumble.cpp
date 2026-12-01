@@ -299,6 +299,53 @@ int main() {
         assert(sent.size() == 1);
     }
 
+    // 8. Pure ASCII -> buildKeyboardPacket sequence; non-ASCII rejected for fallback to PasteText
+    {
+        AsciiKeyStroke st;
+        assert(mapAsciiCharToVk('a', st) && st.vk == 'A' && !st.shift);
+        assert(mapAsciiCharToVk('Z', st) && st.vk == 'Z' && st.shift);
+        assert(mapAsciiCharToVk('5', st) && st.vk == '5' && !st.shift);
+        assert(mapAsciiCharToVk('!', st) && st.vk == '1' && st.shift);
+        assert(mapAsciiCharToVk('_', st) && st.vk == 0xBD && st.shift);
+        assert(mapAsciiCharToVk('\n', st) && st.vk == 0x0D && !st.shift);
+        assert(!mapAsciiCharToVk('\xE4', st));
+
+        // Every printable ASCII 0x20..0x7E must be mappable
+        for (int c = 0x20; c <= 0x7E; ++c) {
+            assert(mapAsciiCharToVk(static_cast<char>(c), st));
+        }
+
+        assert(!isMappableAsciiText(""));
+        assert(isMappableAsciiText("Ab1! \r\n"));
+        assert(!isMappableAsciiText("hi你好"));
+
+        uint32_t seq = 100;
+        auto nextSeq = [&seq]() { return ++seq; };
+
+        // "aB\r\n" -> 'a'(2) + 'B'(4 with Shift) + '\n'(2, CRLF collapsed) = 8 packets
+        const auto pkts = buildAsciiTextKeyboardPackets("aB\r\n", nextSeq, 1700000000123ULL);
+        assert(pkts.size() == 8);
+        assert(seq == 108);
+
+        // 'a': VK 'A' down/up, mod=0
+        assert(pkts[0][12] == kKeyDown && readU16LE(pkts[0].data() + 17) == 'A' && pkts[0][19] == 0);
+        assert(pkts[1][12] == kKeyUp && readU16LE(pkts[1].data() + 17) == 'A' && pkts[1][19] == 0);
+
+        // 'B': Shift down, 'B' down, 'B' up, Shift up
+        assert(pkts[2][12] == kKeyDown && readU16LE(pkts[2].data() + 17) == kVkShift && pkts[2][19] == kModShift);
+        assert(pkts[3][12] == kKeyDown && readU16LE(pkts[3].data() + 17) == 'B' && pkts[3][19] == kModShift);
+        assert(pkts[4][12] == kKeyUp && readU16LE(pkts[4].data() + 17) == 'B' && pkts[4][19] == kModShift);
+        assert(pkts[5][12] == kKeyUp && readU16LE(pkts[5].data() + 17) == kVkShift && pkts[5][19] == 0);
+
+        // '\n': VK_RETURN down/up
+        assert(pkts[6][12] == kKeyDown && readU16LE(pkts[6].data() + 17) == 0x0D && pkts[6][19] == 0);
+        assert(pkts[7][12] == kKeyUp && readU16LE(pkts[7].data() + 17) == 0x0D && pkts[7][19] == 0);
+
+        // Non-ASCII returns empty so caller falls back to buildPasteTextPacket
+        assert(buildAsciiTextKeyboardPackets("你好", nextSeq, 1700000000123ULL).empty());
+        assert(buildAsciiTextKeyboardPackets("abc中文", nextSeq, 1700000000123ULL).empty());
+    }
+
     std::cout << "test_m4_input_rumble: ALL PASSED\n";
     return 0;
 }

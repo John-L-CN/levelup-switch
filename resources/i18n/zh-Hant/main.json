@@ -198,6 +198,7 @@
         "options": "選項",
         "show_logs": "顯示日誌",
         "terminate": "終止應用程式",
+        "virtual_keyboard": "打開虛擬鍵盤",
         "volume": "音量"
     },
     "tabs": {

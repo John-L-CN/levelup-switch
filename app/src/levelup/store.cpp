@@ -305,8 +305,8 @@ std::vector<GameEntry> matchGames(const std::vector<GameEntry>& games, std::stri
 }
 
 int normalizeHandheldResolution(int res) {
-    return res == AppConfig::kHandheldRes1080 ? AppConfig::kHandheldRes1080
-                                              : AppConfig::kHandheldRes720;
+    return res == AppConfig::kHandheldRes720 ? AppConfig::kHandheldRes720
+                                             : AppConfig::kHandheldRes1080;
 }
 
 int normalizeTouchMouseMode(int mode) {
@@ -314,6 +314,13 @@ int normalizeTouchMouseMode(int mode) {
         return mode;
     }
     return AppConfig::kTouchMouseClick;
+}
+
+int normalizeAbxyLayoutMode(int mode) {
+    if (mode == AppConfig::kAbxyGameXbox || mode == AppConfig::kAbxyBothXbox) {
+        return mode;
+    }
+    return AppConfig::kAbxySwitch;
 }
 
 std::pair<int, int> resolveTargetResolution(bool docked, int handheldResolution) {
@@ -412,7 +419,7 @@ AppConfig Store::loadConfig() const {
                 cfg.lastPkgName = j.value("lastPkgName", int64_t{0});
                 const int vlOv = j.value("vlOverride", 0);
                 cfg.videoLevelOverride = (vlOv == 2 || vlOv == 3) ? vlOv : 0;
-                int hhRes = AppConfig::kHandheldRes720;
+                int hhRes = AppConfig::kHandheldRes1080;
                 if (j.contains("handheldResolution") && j["handheldResolution"].is_number_integer()) {
                     hhRes = j["handheldResolution"].get<int>();
                 }
@@ -421,7 +428,15 @@ AppConfig Store::loadConfig() const {
                 cfg.rumbleEnabled = j.value("rumbleEnabled", true);
                 cfg.rumbleStrength = std::clamp(j.value("rumbleStrength", 100), 0, 100);
                 cfg.invertStickY = j.value("invertStickY", false);
-                cfg.swapAbXy = j.value("swapAbXy", false);
+                if (j.contains("abxyLayoutMode") && j["abxyLayoutMode"].is_number_integer()) {
+                    cfg.abxyLayoutMode = normalizeAbxyLayoutMode(j["abxyLayoutMode"].get<int>());
+                } else if (j.contains("swapAbXy") && j["swapAbXy"].is_boolean()) {
+                    cfg.abxyLayoutMode = j["swapAbXy"].get<bool>()
+                                             ? AppConfig::kAbxyGameXbox
+                                             : AppConfig::kAbxySwitch;
+                } else {
+                    cfg.abxyLayoutMode = AppConfig::kAbxySwitch;
+                }
                 cfg.showStatsHud = j.value("showStatsHud", false);
                 cfg.audioVolume = std::clamp(j.value("audioVolume", 100), 0, 100);
                 int tmMode = AppConfig::kTouchMouseClick;
@@ -463,7 +478,8 @@ bool Store::saveConfig(const AppConfig& cfg) const {
         {"rumbleEnabled", cfg.rumbleEnabled},
         {"rumbleStrength", std::clamp(cfg.rumbleStrength, 0, 100)},
         {"invertStickY", cfg.invertStickY},
-        {"swapAbXy", cfg.swapAbXy},
+        {"abxyLayoutMode", normalizeAbxyLayoutMode(cfg.abxyLayoutMode)},
+        {"swapAbXy", isGameXboxAbxy(cfg.abxyLayoutMode)},
         {"showStatsHud", cfg.showStatsHud},
         {"audioVolume", std::clamp(cfg.audioVolume, 0, 100)},
         {"touchMouseMode", normalizeTouchMouseMode(cfg.touchMouseMode)},

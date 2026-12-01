@@ -305,7 +305,6 @@ int main(int argc, char* argv[]) {
     brls::Application::pushActivity(new levelup::ui::LevelUpLobbyActivity());
     brls::Logger::info("[BOOT] 6. pushActivity ok");
     brls::Application::enableDebuggingView(false);
-    brls::Application::setSwapInputKeys(false);
 #else
     if (!startFromArgs(argc, argv)) {
         brls::Application::pushActivity(new MainActivity());

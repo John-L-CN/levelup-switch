@@ -19,9 +19,8 @@ int main() {
     {
         auto c1 = store.loadConfig();
         assert(c1.deviceId.size() == 32);
-        // 画质固定「高清」(2)，不再可配；掌机分辨率默认 720p
-        assert(c1.videoLevel == AppConfig::kFixedVideoLevel && c1.videoLevel == 2);
-        assert(c1.handheldResolution == AppConfig::kHandheldRes720);
+        // 掌机分辨率默认 1080p (2档 12M/s)
+        assert(c1.handheldResolution == AppConfig::kHandheldRes1080);
         assert(c1.touchMouseMode == AppConfig::kTouchMouseClick);
         assert(c1.vqFirst == true);
         assert(c1.rumbleEnabled == true && c1.rumbleStrength == 100);
@@ -53,7 +52,7 @@ int main() {
         auto cLocked = store.loadConfig();
         assert(cLocked.touchMouseMode == AppConfig::kTouchMouseLocked);
 
-        // 非法数字或类型错误的 handheldResolution 回落到 720p，且不破坏其余字段
+        // 非法数字或类型错误的 handheldResolution 回落到 1080p，且不破坏其余字段
         {
             std::ofstream ofs(store.configPath(), std::ios::binary | std::ios::trunc);
             ofs << R"({"deviceId":")" << c1.deviceId
@@ -61,7 +60,7 @@ int main() {
         }
         auto cBadInt = store.loadConfig();
         assert(cBadInt.deviceId == c1.deviceId && cBadInt.cred.sessionKey == "s1");
-        assert(cBadInt.handheldResolution == AppConfig::kHandheldRes720);
+        assert(cBadInt.handheldResolution == AppConfig::kHandheldRes1080);
 
         {
             std::ofstream ofs(store.configPath(), std::ios::binary | std::ios::trunc);
@@ -70,14 +69,35 @@ int main() {
         }
         auto cBadType = store.loadConfig();
         assert(cBadType.deviceId == c1.deviceId && cBadType.cred.sessionKey == "s1");
-        assert(cBadType.handheldResolution == AppConfig::kHandheldRes720);
+        assert(cBadType.handheldResolution == AppConfig::kHandheldRes1080);
 
         // 底座固定 1920x1080，掌机按设置走 720p / 1080p
         assert((resolveTargetResolution(true, 720) == std::pair<int, int>{1920, 1080}));
         assert((resolveTargetResolution(true, 1080) == std::pair<int, int>{1920, 1080}));
         assert((resolveTargetResolution(false, 720) == std::pair<int, int>{1280, 720}));
         assert((resolveTargetResolution(false, 1080) == std::pair<int, int>{1920, 1080}));
-        assert((resolveTargetResolution(false, 999) == std::pair<int, int>{1280, 720}));
+        assert((resolveTargetResolution(false, 999) == std::pair<int, int>{1920, 1080}));
+
+        // ABXY 三档布局归一化、语义判定、持久化及旧字段迁移
+        assert(normalizeAbxyLayoutMode(AppConfig::kAbxySwitch) == AppConfig::kAbxySwitch);
+        assert(normalizeAbxyLayoutMode(AppConfig::kAbxyGameXbox) == AppConfig::kAbxyGameXbox);
+        assert(normalizeAbxyLayoutMode(AppConfig::kAbxyBothXbox) == AppConfig::kAbxyBothXbox);
+        assert(normalizeAbxyLayoutMode(99) == AppConfig::kAbxySwitch);
+        assert(!isGameXboxAbxy(AppConfig::kAbxySwitch) && !isUiXboxAbxy(AppConfig::kAbxySwitch));
+        assert(isGameXboxAbxy(AppConfig::kAbxyGameXbox) && !isUiXboxAbxy(AppConfig::kAbxyGameXbox));
+        assert(isGameXboxAbxy(AppConfig::kAbxyBothXbox) && isUiXboxAbxy(AppConfig::kAbxyBothXbox));
+
+        c2.abxyLayoutMode = AppConfig::kAbxyBothXbox;
+        assert(store.saveConfig(c2));
+        auto cBothXbox = store.loadConfig();
+        assert(cBothXbox.abxyLayoutMode == AppConfig::kAbxyBothXbox);
+
+        {
+            std::ofstream ofs(store.configPath(), std::ios::binary | std::ios::trunc);
+            ofs << R"({"deviceId":")" << c1.deviceId << R"(","swapAbXy":true})";
+        }
+        auto cLegacyXbox = store.loadConfig();
+        assert(cLegacyXbox.abxyLayoutMode == AppConfig::kAbxyGameXbox);
     }
 
     // 2. Recent games dedup & cap at 12 + per-user file isolation

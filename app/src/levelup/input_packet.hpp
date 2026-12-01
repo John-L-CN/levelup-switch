@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string_view>
 #include <vector>
 
@@ -17,6 +18,8 @@ constexpr uint8_t kMouseButtonDown = 8;
 constexpr uint8_t kMouseButtonUp = 9;
 constexpr uint8_t kKeyDown = 3;
 constexpr uint8_t kKeyUp = 4;
+constexpr uint8_t kModShift = 0x01;
+constexpr uint16_t kVkShift = 0x10;
 constexpr uint8_t kMouseLeft = 1;
 constexpr uint8_t kMouseMiddle = 2;
 constexpr uint8_t kMouseRight = 3;
@@ -89,6 +92,24 @@ std::vector<uint8_t> buildKeyboardPacket(uint32_t seq,
                                          bool down,
                                          uint8_t mod = 0);
 std::vector<uint8_t> buildPasteTextPacket(std::string_view utf8Text);
+
+struct AsciiKeyStroke {
+    uint16_t vk = 0;
+    bool shift = false;
+};
+
+/// Map a single ASCII character (0x20..0x7E, '\t', '\n', '\r') to Windows VK + Shift state.
+bool mapAsciiCharToVk(char ch, AsciiKeyStroke& out);
+
+/// Return true if utf8Text is non-empty and every character can be mapped to a Windows VK keystroke.
+bool isMappableAsciiText(std::string_view utf8Text);
+
+/// Build ordered keyboard down/up packets for pure mappable ASCII text.
+/// Returns empty if utf8Text is empty or contains non-mappable/non-ASCII characters.
+std::vector<std::vector<uint8_t>> buildAsciiTextKeyboardPackets(
+    std::string_view utf8Text,
+    const std::function<uint32_t()>& nextSeq,
+    uint64_t tsMs);
 
 bool isHeartbeatEcho1537(const uint8_t* data, size_t len, uint64_t* sentTsMsOut = nullptr);
 bool parseRumble(const uint8_t* data, size_t len, RumbleEvent& out);

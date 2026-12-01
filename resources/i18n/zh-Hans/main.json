@@ -198,6 +198,7 @@
         "options": "选项",
         "show_logs": "显示日志",
         "terminate": "终止应用程序",
+        "virtual_keyboard": "打开虚拟键盘",
         "volume": "音量"
     },
     "tabs": {

@@ -13,7 +13,8 @@
 
 class StreamingInputOverlay : public brls::Box {
   public:
-    StreamingInputOverlay(StreamingView* streamView);
+    explicit StreamingInputOverlay(StreamingView* streamView,
+                                   bool openKeyboard = false);
 
     void show();
 
@@ -27,6 +28,7 @@ class StreamingInputOverlay : public brls::Box {
     StreamingView* streamView;
     KeyboardView* keyboard = nullptr;
     bool isKeyboardOpen = false;
+    bool openedDirectlyToKeyboard = false;
     bool hideHints = false;
 
     void toggleKeyboard();

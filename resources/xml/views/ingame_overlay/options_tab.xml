@@ -25,6 +25,9 @@
             <brls:DetailCell
                 id="input_overlay"/>
 
+            <brls:DetailCell
+                id="virtual_keyboard"/>
+
             <brls:SelectorCell
                 id="keyboard_type"/>
 

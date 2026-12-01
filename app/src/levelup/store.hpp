@@ -42,6 +42,10 @@ struct AppConfig {
     static constexpr int kTouchMouseClick = 0;
     static constexpr int kTouchMouseTrackpad = 1;
     static constexpr int kTouchMouseLocked = 2;
+    /// ABXY 按键布局模式：0=NS 原生（游戏/软件均原生），1=仅游戏 Xbox（软件仍 NS），2=游戏与软件均 Xbox。
+    static constexpr int kAbxySwitch = 0;
+    static constexpr int kAbxyGameXbox = 1;
+    static constexpr int kAbxyBothXbox = 2;
 
     std::string deviceId;
     api::Credentials cred;
@@ -50,12 +54,12 @@ struct AppConfig {
     std::string lpUuid;
     int64_t lastPkgName = 0;
     int videoLevelOverride = 0;
-    int handheldResolution = kHandheldRes720; // 720 或 1080；仅掌机模式生效，底座固定 1080p
+    int handheldResolution = kHandheldRes1080; // 720 或 1080；默认 1080p（2档 12M/s）超采样，底座固定 1080p
     bool vqFirst = true;         // default true (VQ_FIRST)
     bool rumbleEnabled = true;   // default true
     int rumbleStrength = 100;    // 0..100
     bool invertStickY = false;   // default false (libnx +Y is up)
-    bool swapAbXy = false;       // default false (true = Xbox layout: A<->B, X<->Y)
+    int abxyLayoutMode = kAbxySwitch; // 0=NS, 1=Game Xbox / UI NS, 2=Both Xbox
     bool showStatsHud = false;   // default false
     int audioVolume = 100;       // 0..100
     int touchMouseMode = kTouchMouseClick;
@@ -68,11 +72,22 @@ std::string normalizeSearchStr(std::string_view s);
 std::string compactSearchStr(std::string_view s);
 std::vector<GameEntry> matchGames(const std::vector<GameEntry>& games, std::string_view query);
 
-/// 归一化掌机分辨率高度（仅接受 720 / 1080，其余值回落为 720）。
+/// 归一化掌机分辨率高度（仅接受 720 / 1080，其余值回落为 1080）。
 int normalizeHandheldResolution(int res);
 
 /// 归一化触屏鼠标模式（仅接受 0=点击 / 1=触控板 / 2=鼠标锁定，其余值回落为 0）。
 int normalizeTouchMouseMode(int mode);
+
+/// 归一化 ABXY 按键布局模式（0=NS / 1=仅游戏Xbox / 2=游戏与软件均Xbox，其余值回落为 0）。
+int normalizeAbxyLayoutMode(int mode);
+
+inline bool isGameXboxAbxy(int mode) {
+    return normalizeAbxyLayoutMode(mode) != AppConfig::kAbxySwitch;
+}
+
+inline bool isUiXboxAbxy(int mode) {
+    return normalizeAbxyLayoutMode(mode) == AppConfig::kAbxyBothXbox;
+}
 
 /// 根据是否底座模式与掌机分辨率设置，决定向云端申请的目标分辨率（底座固定 1920x1080）。
 std::pair<int, int> resolveTargetResolution(bool docked, int handheldResolution);

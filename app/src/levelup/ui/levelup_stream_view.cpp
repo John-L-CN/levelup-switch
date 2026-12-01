@@ -132,6 +132,17 @@ const char* touchMouseModeToastText(int cfgMode) {
     }
 }
 
+const char* abxyLayoutShortLabel(int cfgMode) {
+    switch (normalizeAbxyLayoutMode(cfgMode)) {
+    case AppConfig::kAbxyGameXbox:
+        return "游戏 Xbox / 软件 NS";
+    case AppConfig::kAbxyBothXbox:
+        return "游戏与软件均 Xbox";
+    default:
+        return "NS 布局";
+    }
+}
+
 } // namespace
 
 LevelUpStreamView::LevelUpStreamView(GameEntry game,
@@ -161,6 +172,7 @@ LevelUpStreamView::LevelUpStreamView(GameEntry game,
         [this](bool focused) { onWindowFocusChanged(focused); });
 
     m_runLoopSub = brls::Application::getRunLoopEvent()->subscribe([this]() {
+        pollDockOperationMode();
         if (m_windowFocused || m_exiting || m_popRequested) {
             return;
         }
@@ -325,6 +337,26 @@ std::pair<int, int> LevelUpStreamView::detectTargetResolution() const {
     return resolveTargetResolution(docked, m_cfg.handheldResolution);
 }
 
+void LevelUpStreamView::pollDockOperationMode() {
+#ifdef __SWITCH__
+    if (m_exiting || m_popRequested) {
+        return;
+    }
+    const bool docked = (appletGetOperationMode() == AppletOperationMode_Console);
+    if (docked == m_lastDocked) {
+        return;
+    }
+    m_lastDocked = docked;
+    // 方案 A：云端热切换只有 2(1080p 12M/s) 与 1(720p 6M/s)，为保证拔下底座后仍有 12M/s 清晰度，
+    // 无论插/拔底座均统一维持 1080p 12M/s (level=2)，掌机端由 DKVideoRenderer 自动超采样下缩放。
+    m_targetWidth = 1920;
+    m_targetHeight = 1080;
+    m_orchestrator.setVideoLevel(2);
+    logInfo("[StreamView] operation mode changed -> " +
+            std::string(docked ? "docked 1080p (level=2)" : "handheld 1080p supersample (level=2)"));
+#endif
+}
+
 void LevelUpStreamView::startSession() {
     m_orchestrator.stop();
 
@@ -344,6 +376,7 @@ void LevelUpStreamView::startSession() {
 #else
     const bool isDocked = false;
 #endif
+    m_lastDocked = isDocked;
     logInfo("[StreamView] target resolution " + std::to_string(m_targetWidth) + "x" +
             std::to_string(m_targetHeight) + " (mode=" + (isDocked ? "docked" : "handheld") +
             ", handheldSetting=" +
@@ -379,7 +412,7 @@ void LevelUpStreamView::startSession() {
     lcfg.rumbleEnabled = m_cfg.rumbleEnabled;
     lcfg.rumbleStrengthPercent = m_cfg.rumbleStrength;
     lcfg.invertStickY = m_cfg.invertStickY;
-    lcfg.swapAbXy = m_cfg.swapAbXy;
+    lcfg.swapAbXy = isGameXboxAbxy(m_cfg.abxyLayoutMode);
     lcfg.audioVolumePercent = m_cfg.audioVolume;
     lcfg.touchMouseMode = toInputTouchMouseMode(m_cfg.touchMouseMode);
 
@@ -937,7 +970,15 @@ void LevelUpStreamView::openVirtualKeyboard() {
         return;
     }
     if (!m_overlayOpen && !m_errorDialogOpen && m_windowFocused) {
-        m_orchestrator.setPausedForOverlay(false);
+        brls::delay(120, [this, alive]() {
+            if (alive->load() && !m_exiting && !m_swkbdOpen && !m_overlayOpen &&
+                !m_errorDialogOpen && m_windowFocused) {
+                m_orchestrator.setPausedForOverlay(false);
+                if (m_uiPhase == SessionPhase::Streaming) {
+                    setBorealisInputsBlocked(true);
+                }
+            }
+        });
     }
     m_lastTouchActivity = std::chrono::steady_clock::now();
     m_touchControlsVisible = true;
@@ -1159,6 +1200,22 @@ void LevelUpStreamView::openPauseOverlay() {
     });
     panel->addView(idrBtn);
 
+    auto* kbBtn = makeButton("打开虚拟键盘", &brls::BUTTONSTYLE_DEFAULT);
+    kbBtn->registerClickAction([self, alive](brls::View*) {
+        brls::sync([self, alive]() {
+            if (alive->load()) {
+                self->dismissPauseOverlay(false, false, /*keepPaused=*/true);
+                brls::delay(50, [self, alive]() {
+                    if (alive->load() && !self->m_exiting) {
+                        self->openVirtualKeyboard();
+                    }
+                });
+            }
+        });
+        return true;
+    });
+    panel->addView(kbBtn);
+
     auto* rumbleBtn = makeButton(
         std::string("HD 手柄震动：") + (m_cfg.rumbleEnabled ? "开" : "关"),
         &brls::BUTTONSTYLE_DEFAULT);
@@ -1178,19 +1235,24 @@ void LevelUpStreamView::openPauseOverlay() {
     panel->addView(rumbleBtn);
 
     auto* layoutBtn = makeButton(
-        std::string("按键布局：") + (m_cfg.swapAbXy ? "Xbox (AB/XY互换)" : "Switch (原生)"),
+        std::string("按键布局：") + abxyLayoutShortLabel(m_cfg.abxyLayoutMode),
         &brls::BUTTONSTYLE_DEFAULT);
     layoutBtn->registerClickAction([self, alive, layoutBtn](brls::View*) {
         if (!alive->load()) {
             return true;
         }
-        self->m_cfg.swapAbXy = !self->m_cfg.swapAbXy;
-        self->m_orchestrator.setSwapAbXy(self->m_cfg.swapAbXy);
+        const int nextMode = (normalizeAbxyLayoutMode(self->m_cfg.abxyLayoutMode) + 1) % 3;
+        self->m_cfg.abxyLayoutMode = nextMode;
+        self->m_orchestrator.setSwapAbXy(isGameXboxAbxy(nextMode));
         self->m_store.saveConfig(self->m_cfg);
         if (self->m_onConfigChanged) {
             self->m_onConfigChanged(self->m_cfg);
         }
-        layoutBtn->setText(std::string("按键布局：") + (self->m_cfg.swapAbXy ? "Xbox (AB/XY互换)" : "Switch (原生)"));
+        const bool swapUi = isUiXboxAbxy(nextMode);
+        brls::sync([swapUi]() {
+            brls::Application::setSwapInputKeys(swapUi);
+        });
+        layoutBtn->setText(std::string("按键布局：") + abxyLayoutShortLabel(nextMode));
         return true;
     });
     panel->addView(layoutBtn);
@@ -1236,7 +1298,7 @@ void LevelUpStreamView::openPauseOverlay() {
     brls::Application::giveFocus(resumeBtn);
 }
 
-void LevelUpStreamView::dismissPauseOverlay(bool requestKeyFrame, bool exitAfter) {
+void LevelUpStreamView::dismissPauseOverlay(bool requestKeyFrame, bool exitAfter, bool keepPaused) {
     if (!m_overlayOpen) {
         return;
     }
@@ -1265,7 +1327,7 @@ void LevelUpStreamView::dismissPauseOverlay(bool requestKeyFrame, bool exitAfter
     }
 
     brls::Application::popActivity(brls::TransitionAnimation::NONE);
-    if (!m_exiting) {
+    if (!m_exiting && !keepPaused) {
         m_orchestrator.setPausedForOverlay(false);
         if (m_uiPhase == SessionPhase::Streaming && m_windowFocused) {
             setBorealisInputsBlocked(true);
