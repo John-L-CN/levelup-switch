@@ -36,6 +36,10 @@ struct SessionLaunchConfig {
     bool swapAbXy = false;
     int audioVolumePercent = 100;
     input::TouchMouseMode touchMouseMode = input::TouchMouseMode::Click;
+    input::GyroMode gyroMode = input::GyroMode::Off;
+    input::GyroTarget gyroTarget = input::GyroTarget::RightStick;
+    int gyroSensitivityPercent = 100;
+    bool gyroInvertY = false;
 };
 
 enum class SessionPhase {
@@ -98,6 +102,10 @@ class SessionOrchestrator {
     void setSwapAbXy(bool swap);
     void setAudioVolumePercent(int percent);
     void setTouchMouseMode(input::TouchMouseMode mode);
+    void setGyroMode(input::GyroMode mode);
+    void setGyroTarget(input::GyroTarget target);
+    void setGyroSensitivityPercent(int percent);
+    void setGyroInvertY(bool invert);
     void setOverlayButtonRects(bool visible, input::TouchHitRect leftBtn, input::TouchHitRect rightBtn);
     bool sendTextInput(std::string_view utf8Text);
     bool setVideoLevel(int level);

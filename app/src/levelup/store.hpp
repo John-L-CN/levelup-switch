@@ -46,6 +46,13 @@ struct AppConfig {
     static constexpr int kAbxySwitch = 0;
     static constexpr int kAbxyGameXbox = 1;
     static constexpr int kAbxyBothXbox = 2;
+    /// 陀螺仪辅助瞄准模式：0=关闭，1=仅按住 ZL 激活，2=常开。
+    static constexpr int kGyroOff = 0;
+    static constexpr int kGyroOnZL = 1;
+    static constexpr int kGyroAlways = 2;
+    /// 陀螺仪输出目标：0=叠加到右摇杆，1=相对鼠标移动。
+    static constexpr int kGyroTargetStick = 0;
+    static constexpr int kGyroTargetMouse = 1;
 
     std::string deviceId;
     api::Credentials cred;
@@ -63,6 +70,10 @@ struct AppConfig {
     bool showStatsHud = false;   // default false
     int audioVolume = 100;       // 0..100
     int touchMouseMode = kTouchMouseClick;
+    int gyroMode = kGyroOff;
+    int gyroTarget = kGyroTargetStick;
+    int gyroSensitivity = 100;   // 25..300 (%)
+    bool gyroInvertY = false;
     bool autoCheckUpdate = true;
     std::string ignoredUpdateVersion;
 };
@@ -80,6 +91,15 @@ int normalizeTouchMouseMode(int mode);
 
 /// 归一化 ABXY 按键布局模式（0=NS / 1=仅游戏Xbox / 2=游戏与软件均Xbox，其余值回落为 0）。
 int normalizeAbxyLayoutMode(int mode);
+
+/// 归一化陀螺仪辅助瞄准模式（0=关闭 / 1=按住ZL激活 / 2=常开，其余值回落为 0）。
+int normalizeGyroMode(int mode);
+
+/// 归一化陀螺仪输出目标（0=右摇杆 / 1=相对鼠标，其余值回落为 0）。
+int normalizeGyroTarget(int target);
+
+/// 归一化陀螺仪灵敏度百分比（限制在 25..300）。
+int normalizeGyroSensitivity(int percent);
 
 inline bool isGameXboxAbxy(int mode) {
     return normalizeAbxyLayoutMode(mode) != AppConfig::kAbxySwitch;

@@ -699,6 +699,10 @@ void SessionOrchestrator::runLifecycle(SessionLaunchConfig cfg) {
     m_input.setInvertStickY(cfg.invertStickY);
     m_input.setSwapAbXy(cfg.swapAbXy);
     m_input.setTouchMouseMode(cfg.touchMouseMode);
+    m_input.setGyroMode(cfg.gyroMode);
+    m_input.setGyroTarget(cfg.gyroTarget);
+    m_input.setGyroSensitivityPercent(cfg.gyroSensitivityPercent);
+    m_input.setGyroInvertY(cfg.gyroInvertY);
     m_input.setSendCallback([&rtcPtr = *rtcSess](const std::vector<uint8_t>& pkt) {
         return rtcPtr.sendControlPacket(pkt);
     });
@@ -931,6 +935,22 @@ void SessionOrchestrator::setAudioVolumePercent(int percent) {
 
 void SessionOrchestrator::setTouchMouseMode(input::TouchMouseMode mode) {
     m_input.setTouchMouseMode(mode);
+}
+
+void SessionOrchestrator::setGyroMode(input::GyroMode mode) {
+    m_input.setGyroMode(mode);
+}
+
+void SessionOrchestrator::setGyroTarget(input::GyroTarget target) {
+    m_input.setGyroTarget(target);
+}
+
+void SessionOrchestrator::setGyroSensitivityPercent(int percent) {
+    m_input.setGyroSensitivityPercent(percent);
+}
+
+void SessionOrchestrator::setGyroInvertY(bool invert) {
+    m_input.setGyroInvertY(invert);
 }
 
 void SessionOrchestrator::setOverlayButtonRects(bool visible,

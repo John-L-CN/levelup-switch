@@ -47,6 +47,94 @@ enum class TouchMouseMode : uint8_t {
     Locked = 2,
 };
 
+enum class GyroMode : uint8_t {
+    Off = 0,
+    OnZL = 1,
+    Always = 2,
+};
+
+enum class GyroTarget : uint8_t {
+    RightStick = 0,
+    RelativeMouse = 1,
+};
+
+struct GyroSample {
+    float wx = 0.0f; // angular velocity X (turns/s)
+    float wy = 0.0f;
+    float wz = 0.0f;
+    float ax = 0.0f; // acceleration X (G)
+    float ay = 0.0f;
+    float az = 0.0f;
+};
+
+struct GyroAimOutput {
+    int32_t stickDx = 0;
+    int32_t stickDy = 0;
+    int16_t mouseDx = 0;
+    int16_t mouseDy = 0;
+};
+
+/// Compute gyro aim delta for right stick or relative mouse from Switch six-axis sample.
+GyroAimOutput computeGyroAim(const GyroSample& sample,
+                             GyroTarget target,
+                             int sensitivityPercent,
+                             bool invertY,
+                             float dtSec,
+                             float& mouseAccumX,
+                             float& mouseAccumY);
+
+/// Stateful TotK-style World/Player Space gyro processor with gravity LPF and stationary bias tracking.
+class GyroAimProcessor {
+  public:
+    void resetAim();
+    void resetAll();
+
+    GyroAimOutput processSample(const GyroSample& sample,
+                                bool active,
+                                GyroTarget target,
+                                int sensitivityPercent,
+                                bool invertY,
+                                float dtSec);
+
+    void debugState(float& upX,
+                    float& upY,
+                    float& upZ,
+                    float& biasWx,
+                    float& biasWy,
+                    float& biasWz,
+                    float& lastYawRight,
+                    float& lastPitchUp) const;
+
+  private:
+    // Smoothed world-up vector in SDL frame (+X right, +Y out of screen/face, +Z toward player).
+    bool m_hasGrav = false;
+    float m_upX = 0.0f;
+    float m_upY = 0.70710678f;
+    float m_upZ = -0.70710678f;
+
+    // Stationary gyroscope zero-bias estimator in Switch native frame (turns/s).
+    float m_biasWx = 0.0f;
+    float m_biasWy = 0.0f;
+    float m_biasWz = 0.0f;
+    bool m_hasPrevRaw = false;
+    float m_prevWx = 0.0f;
+    float m_prevWy = 0.0f;
+    float m_prevWz = 0.0f;
+    float m_stillAccumSec = 0.0f;
+
+    // Fractional relative-mouse accumulators.
+    float m_mouseAccumX = 0.0f;
+    float m_mouseAccumY = 0.0f;
+
+    // Adaptive velocity low-pass filter state.
+    float m_filtYawRight = 0.0f;
+    float m_filtPitchUp = 0.0f;
+
+    // Latest filtered angular rates for diagnostics.
+    float m_lastYawRight = 0.0f;
+    float m_lastPitchUp = 0.0f;
+};
+
 struct TouchPoint {
     uint32_t x = 0;
     uint32_t y = 0;
@@ -133,6 +221,10 @@ class SwitchInputBridge {
     void setInvertStickY(bool invert);
     void setSwapAbXy(bool swap);
     void setTouchMouseMode(TouchMouseMode mode);
+    void setGyroMode(GyroMode mode);
+    void setGyroTarget(GyroTarget target);
+    void setGyroSensitivityPercent(int percent);
+    void setGyroInvertY(bool invert);
     void setOverlayButtonRects(bool visible, TouchHitRect leftBtn, TouchHitRect rightBtn);
 
     uint16_t vpadId() const { return m_vpadId.load(); }
@@ -153,6 +245,10 @@ class SwitchInputBridge {
     std::atomic<bool> m_invertStickY{false};
     std::atomic<bool> m_swapAbXy{false};
     std::atomic<TouchMouseMode> m_touchMouseMode{TouchMouseMode::Click};
+    std::atomic<GyroMode> m_gyroMode{GyroMode::Off};
+    std::atomic<GyroTarget> m_gyroTarget{GyroTarget::RightStick};
+    std::atomic<int> m_gyroSensitivityPercent{100};
+    std::atomic<bool> m_gyroInvertY{false};
     std::atomic<uint32_t> m_seq{0};
 
     std::mutex m_overlayRectMu;

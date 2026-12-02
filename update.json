@@ -1,36 +1,36 @@
 {
   "schema_version": 1,
-  "version": "0.3.8",
-  "tag": "v0.3.8",
-  "filename": "LevelUp-NX-v0.3.8.nro",
-  "size": 20956345,
-  "sha256": "cc860afba38bd829bb4fcce9e2f3010d0339156c6446dd12adb2bff7b89f141c",
-  "published_at": "2026-12-01T09:57:31Z",
-  "changelog": "1. 修复部分游戏无法输入的问题（受云端协议限制仍不能直接输入中文，现已支持输入英文、数字及常用符号）\n2. ABXY 按键布局升级为三档选项（NS 布局 / 游戏 Xbox·软件 NS / 游戏与软件均 Xbox），并修复启动时偶发不生效的问题\n3. 插入底座自动静默切换为 1080p（2档 12M/s），拔出底座保持 1080p 12M/s 超采样清晰度；掌机默认分辨率调整为 1080p（可在设置中切回 720p）\n4. 游戏内暂停菜单新增「打开虚拟键盘」选项，底座电视模式下也可通过手柄输入内容（打开时自动收起菜单并防止按键穿透）",
+  "version": "0.3.9",
+  "tag": "v0.3.9",
+  "filename": "LevelUp-NX-v0.3.9.nro",
+  "size": 20976825,
+  "sha256": "b2a63e73d1f888db60af5b591053ff9eb71f13cae3e4630e508206d1bbbe966b",
+  "published_at": "2026-12-02T01:42:51Z",
+  "changelog": "- 新增陀螺仪辅助瞄准（默认关闭，可随时开关）：\n- 接入 Switch 六轴传感器（同时支持掌机模式、Pro 手柄与双 Joy-Con），参考《塞尔达传说：王国之泪》重力世界空间 + Player Space 算法解算偏航与俯仰，支持静止零偏自动校准。\n- 大厅设置与串流暂停菜单（- + +）均支持实时切换触发方式（关闭 / 按ZL开启 / 常开）、输出模式（右摇杆 / 相对鼠标）、灵敏度（50% ~ 300%）与 Y 轴反转。\n- 输入桥升级为固定 125Hz（8ms）节拍与自适应角速度低通滤波，右摇杆模式配备反死区平滑补偿并增强垂直俯仰比例，确保上下左右移动连贯跟手。",
   "mirrors": [
     {
       "name": "Cloudflare CDN (主节点 · 压缩)",
-      "url": "https://levelup.niujuyan.de5.net/releases/v0.3.8/LevelUp-NX-v0.3.8.nro.zst",
+      "url": "https://levelup.niujuyan.de5.net/releases/v0.3.9/LevelUp-NX-v0.3.9.nro.zst",
       "encoding": "zstd",
-      "download_size": 8710425
+      "download_size": 8716575
     },
     {
       "name": "GitHub 加速节点 1 (gh-proxy)",
-      "url": "https://gh-proxy.com/https://github.com/John-L-CN/levelup-switch/releases/download/v0.3.8/LevelUp-NX-v0.3.8.nro",
+      "url": "https://gh-proxy.com/https://github.com/John-L-CN/levelup-switch/releases/download/v0.3.9/LevelUp-NX-v0.3.9.nro",
       "encoding": "raw",
-      "download_size": 20956345
+      "download_size": 20976825
     },
     {
       "name": "GitHub 加速节点 2 (ghproxy.net)",
-      "url": "https://ghproxy.net/https://github.com/John-L-CN/levelup-switch/releases/download/v0.3.8/LevelUp-NX-v0.3.8.nro",
+      "url": "https://ghproxy.net/https://github.com/John-L-CN/levelup-switch/releases/download/v0.3.9/LevelUp-NX-v0.3.9.nro",
       "encoding": "raw",
-      "download_size": 20956345
+      "download_size": 20976825
     },
     {
       "name": "GitHub 官方直连",
-      "url": "https://github.com/John-L-CN/levelup-switch/releases/download/v0.3.8/LevelUp-NX-v0.3.8.nro",
+      "url": "https://github.com/John-L-CN/levelup-switch/releases/download/v0.3.9/LevelUp-NX-v0.3.9.nro",
       "encoding": "raw",
-      "download_size": 20956345
+      "download_size": 20976825
     }
   ]
 }

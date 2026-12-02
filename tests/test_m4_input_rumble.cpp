@@ -346,6 +346,163 @@ int main() {
         assert(buildAsciiTextKeyboardPackets("abc中文", nextSeq, 1700000000123ULL).empty());
     }
 
+    // 9. TotK-style World/Player Space gyro aiming + bias calibration
+    {
+        auto runStateless = [](const GyroSample& s, GyroTarget target, bool invertY = false) {
+            float ax = 0.0f;
+            float ay = 0.0f;
+            return computeGyroAim(s, target, 100, invertY, 0.016f, ax, ay);
+        };
+
+        // 9a. Flat face-up (accel = (0, 0, -1)): turn right -> wz < 0, turn left -> wz > 0
+        {
+            const GyroSample flatRight{0.0f, 0.0f, -0.2f, 0.0f, 0.0f, -1.0f};
+            const GyroSample flatLeft{0.0f, 0.0f, 0.2f, 0.0f, 0.0f, -1.0f};
+            const auto sr = runStateless(flatRight, GyroTarget::RightStick);
+            const auto sl = runStateless(flatLeft, GyroTarget::RightStick);
+            const auto mr = runStateless(flatRight, GyroTarget::RelativeMouse);
+            const auto ml = runStateless(flatLeft, GyroTarget::RelativeMouse);
+            assert(sr.stickDx > 0 && sl.stickDx < 0);
+            assert(sr.stickDx == -sl.stickDx);
+            assert(sr.stickDy == 0 && sl.stickDy == 0);
+            assert(mr.mouseDx > 0 && ml.mouseDx < 0);
+            assert(mr.mouseDx == -ml.mouseDx);
+            assert(mr.mouseDy == 0 && ml.mouseDy == 0);
+        }
+
+        // 9b. Upright facing player (accel = (0, -1, 0)): turn right -> wy < 0, turn left -> wy > 0
+        {
+            const GyroSample upRight{0.0f, -0.2f, 0.0f, 0.0f, -1.0f, 0.0f};
+            const GyroSample upLeft{0.0f, 0.2f, 0.0f, 0.0f, -1.0f, 0.0f};
+            const auto sr = runStateless(upRight, GyroTarget::RightStick);
+            const auto sl = runStateless(upLeft, GyroTarget::RightStick);
+            const auto mr = runStateless(upRight, GyroTarget::RelativeMouse);
+            const auto ml = runStateless(upLeft, GyroTarget::RelativeMouse);
+            assert(sr.stickDx > 0 && sl.stickDx < 0);
+            assert(sr.stickDx == -sl.stickDx);
+            assert(mr.mouseDx > 0 && ml.mouseDx < 0);
+            assert(mr.mouseDx == -ml.mouseDx);
+        }
+
+        // 9c. Handheld 45 deg (accel = (0, -0.7071, -0.7071)): world-vertical turn right/left
+        {
+            const float invSqrt2 = 0.70710678f;
+            const GyroSample hhRight{0.0f, -0.14142136f, -0.14142136f, 0.0f, -invSqrt2, -invSqrt2};
+            const GyroSample hhLeft{0.0f, 0.14142136f, 0.14142136f, 0.0f, -invSqrt2, -invSqrt2};
+            const auto sr = runStateless(hhRight, GyroTarget::RightStick);
+            const auto sl = runStateless(hhLeft, GyroTarget::RightStick);
+            const auto mr = runStateless(hhRight, GyroTarget::RelativeMouse);
+            const auto ml = runStateless(hhLeft, GyroTarget::RelativeMouse);
+            assert(sr.stickDx > 0 && sl.stickDx < 0);
+            assert(sr.stickDx == -sl.stickDx);
+            assert(mr.mouseDx > 0 && ml.mouseDx < 0);
+            assert(mr.mouseDx == -ml.mouseDx);
+        }
+
+        // 9d. Pitch up/down & invertY & zero pitch-to-yaw cross-talk even when side-tilted
+        {
+            const GyroSample pitchUpTilted{0.2f, 0.0f, 0.0f, 0.3f, -0.65f, -0.65f};
+            const GyroSample pitchDownTilted{-0.2f, 0.0f, 0.0f, 0.3f, -0.65f, -0.65f};
+            const auto su = runStateless(pitchUpTilted, GyroTarget::RightStick, false);
+            const auto sd = runStateless(pitchDownTilted, GyroTarget::RightStick, false);
+            const auto mu = runStateless(pitchUpTilted, GyroTarget::RelativeMouse, false);
+            const auto md = runStateless(pitchDownTilted, GyroTarget::RelativeMouse, false);
+            assert(su.stickDy > 0 && sd.stickDy < 0 && su.stickDx == 0 && sd.stickDx == 0);
+            assert(mu.mouseDy < 0 && md.mouseDy > 0 && mu.mouseDx == 0 && md.mouseDx == 0);
+
+            const auto suInv = runStateless(pitchUpTilted, GyroTarget::RightStick, true);
+            const auto muInv = runStateless(pitchUpTilted, GyroTarget::RelativeMouse, true);
+            assert(suInv.stickDy == sd.stickDy && muInv.mouseDy == md.mouseDy);
+        }
+
+        // 9e. Player Space relaxation at 45 deg handheld vs perpendicular roll
+        {
+            const float invSqrt2 = 0.70710678f;
+            const float wMag = 0.2f;
+            // Pure world-vertical right turn at 45 deg: (wy, wz) = (-w/sqrt2, -w/sqrt2)
+            const GyroSample pureWorldRight{0.0f, -wMag * invSqrt2, -wMag * invSqrt2, 0.0f, -invSqrt2, -invSqrt2};
+            // Wrist turn 35 deg off world-vertical (in the wy/wz plane): cos(35°) ≈ 0.81915, sin(35°) ≈ 0.57358
+            // SDL (gy, gz) = (wz, -wy) -> up=(0, +0.7071, -0.7071), perp=(0, +0.7071, +0.7071)
+            // right-turn dir in (gy, gz) is (-0.7071, +0.7071); rotated 35 deg gives:
+            const float c35 = 0.819152f;
+            const float s35 = 0.573576f;
+            const float gy35 = wMag * (-invSqrt2 * c35 + invSqrt2 * s35);
+            const float gz35 = wMag * (invSqrt2 * c35 + invSqrt2 * s35);
+            const GyroSample wrist35Right{0.0f, -gz35, gy35, 0.0f, -invSqrt2, -invSqrt2};
+
+            const auto sPure = runStateless(pureWorldRight, GyroTarget::RightStick);
+            const auto sWrist35 = runStateless(wrist35Right, GyroTarget::RightStick);
+            const auto mPure = runStateless(pureWorldRight, GyroTarget::RelativeMouse);
+            const auto mWrist35 = runStateless(wrist35Right, GyroTarget::RelativeMouse);
+            // Because 1.41 * cos(35°) ≈ 1.155 > 1.0, Player Space preserves full magnitude!
+            assert(sWrist35.stickDx == sPure.stickDx);
+            assert(mWrist35.mouseDx == mPure.mouseDx);
+
+            // Pure perpendicular roll at 45 deg (worldYaw == 0): wy = +0.15, wz = -0.15 -> gy=-0.15, gz=-0.15
+            const GyroSample purePerpRoll{0.0f, 0.15f, -0.15f, 0.0f, -invSqrt2, -invSqrt2};
+            const auto sPerp = runStateless(purePerpRoll, GyroTarget::RightStick);
+            const auto mPerp = runStateless(purePerpRoll, GyroTarget::RelativeMouse);
+            assert(sPerp.stickDx == 0 && mPerp.mouseDx == 0);
+        }
+
+        // 9f. GyroAimProcessor stationary zero-bias calibration & symmetric left/right response
+        {
+            GyroAimProcessor proc;
+            const float biasZ = 0.025f; // constant resting bias on Z
+            const GyroSample idleSample{0.0f, 0.0f, biasZ, 0.0f, 0.0f, -1.0f};
+            for (int i = 0; i < 120; ++i) {
+                (void)proc.processSample(idleSample, false, GyroTarget::RightStick, 100, false, 0.016f);
+            }
+
+            // Active while resting should output 0, 0
+            const auto atRestStick = proc.processSample(idleSample, true, GyroTarget::RightStick, 100, false, 0.016f);
+            const auto atRestMouse = proc.processSample(idleSample, true, GyroTarget::RelativeMouse, 100, false, 0.016f);
+            assert(atRestStick.stickDx == 0 && atRestStick.stickDy == 0);
+            assert(atRestMouse.mouseDx == 0 && atRestMouse.mouseDy == 0);
+
+            // Symmetric +/-0.15 turns/s around the resting bias should yield symmetric left/right output
+            const GyroSample turnRight{0.0f, 0.0f, biasZ - 0.15f, 0.0f, 0.0f, -1.0f};
+            const GyroSample turnLeft{0.0f, 0.0f, biasZ + 0.15f, 0.0f, 0.0f, -1.0f};
+            proc.resetAim();
+            const auto sRight = proc.processSample(turnRight, true, GyroTarget::RightStick, 100, false, 0.016f);
+            proc.resetAim();
+            const auto sLeft = proc.processSample(turnLeft, true, GyroTarget::RightStick, 100, false, 0.016f);
+            assert(sRight.stickDx > 0 && sLeft.stickDx < 0);
+            assert(std::abs(sRight.stickDx + sLeft.stickDx) <= 250);
+
+            proc.resetAim();
+            const auto mRight = proc.processSample(turnRight, true, GyroTarget::RelativeMouse, 100, false, 0.016f);
+            proc.resetAim();
+            const auto mLeft = proc.processSample(turnLeft, true, GyroTarget::RelativeMouse, 100, false, 0.016f);
+            assert(mRight.mouseDx > 0 && mLeft.mouseDx < 0);
+            assert(std::abs(mRight.mouseDx + mLeft.mouseDx) <= 1);
+        }
+
+        // 9g. RightStick sensitivity scaling & adaptive velocity LPF continuity
+        {
+            const GyroSample panSlow{0.0f, 0.0f, -0.06f, 0.0f, 0.0f, -1.0f};
+            const GyroSample pitchSlow{0.06f, 0.0f, 0.0f, 0.0f, 0.0f, -1.0f};
+            float ax = 0.0f, ay = 0.0f;
+            const auto s50 = computeGyroAim(panSlow, GyroTarget::RightStick, 50, false, 0.008f, ax, ay);
+            const auto s100 = computeGyroAim(panSlow, GyroTarget::RightStick, 100, false, 0.008f, ax, ay);
+            const auto s200 = computeGyroAim(panSlow, GyroTarget::RightStick, 200, false, 0.008f, ax, ay);
+            const auto p100 = computeGyroAim(pitchSlow, GyroTarget::RightStick, 100, false, 0.008f, ax, ay);
+            assert(s100.stickDx >= 12000);
+            assert(p100.stickDy >= s100.stickDx);
+            assert(s50.stickDx < s100.stickDx && s100.stickDx < s200.stickDx);
+
+            GyroAimProcessor smoothProc;
+            for (int i = 0; i < 40; ++i) {
+                const float jitter = (i % 2 == 0) ? 0.01f : -0.01f;
+                const GyroSample s{0.0f, 0.0f, -(0.03f + jitter), 0.0f, 0.0f, -1.0f};
+                const auto out = smoothProc.processSample(s, true, GyroTarget::RightStick, 100, false, 0.008f);
+                if (i >= 6) {
+                    assert(out.stickDx > 5000);
+                }
+            }
+        }
+    }
+
     std::cout << "test_m4_input_rumble: ALL PASSED\n";
     return 0;
 }

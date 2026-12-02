@@ -323,6 +323,24 @@ int normalizeAbxyLayoutMode(int mode) {
     return AppConfig::kAbxySwitch;
 }
 
+int normalizeGyroMode(int mode) {
+    if (mode == AppConfig::kGyroOnZL || mode == AppConfig::kGyroAlways) {
+        return mode;
+    }
+    return AppConfig::kGyroOff;
+}
+
+int normalizeGyroTarget(int target) {
+    if (target == AppConfig::kGyroTargetMouse) {
+        return target;
+    }
+    return AppConfig::kGyroTargetStick;
+}
+
+int normalizeGyroSensitivity(int percent) {
+    return std::clamp(percent, 25, 300);
+}
+
 std::pair<int, int> resolveTargetResolution(bool docked, int handheldResolution) {
     if (docked || normalizeHandheldResolution(handheldResolution) == AppConfig::kHandheldRes1080) {
         return {1920, 1080};
@@ -444,6 +462,10 @@ AppConfig Store::loadConfig() const {
                     tmMode = j["touchMouseMode"].get<int>();
                 }
                 cfg.touchMouseMode = normalizeTouchMouseMode(tmMode);
+                cfg.gyroMode = normalizeGyroMode(j.value("gyroMode", AppConfig::kGyroOff));
+                cfg.gyroTarget = normalizeGyroTarget(j.value("gyroTarget", AppConfig::kGyroTargetStick));
+                cfg.gyroSensitivity = normalizeGyroSensitivity(j.value("gyroSensitivity", 100));
+                cfg.gyroInvertY = j.value("gyroInvertY", false);
                 cfg.autoCheckUpdate = j.value("autoCheckUpdate", true);
                 if (j.contains("ignoredUpdateVersion") && j["ignoredUpdateVersion"].is_string()) {
                     cfg.ignoredUpdateVersion = j["ignoredUpdateVersion"].get<std::string>();
@@ -483,6 +505,10 @@ bool Store::saveConfig(const AppConfig& cfg) const {
         {"showStatsHud", cfg.showStatsHud},
         {"audioVolume", std::clamp(cfg.audioVolume, 0, 100)},
         {"touchMouseMode", normalizeTouchMouseMode(cfg.touchMouseMode)},
+        {"gyroMode", normalizeGyroMode(cfg.gyroMode)},
+        {"gyroTarget", normalizeGyroTarget(cfg.gyroTarget)},
+        {"gyroSensitivity", normalizeGyroSensitivity(cfg.gyroSensitivity)},
+        {"gyroInvertY", cfg.gyroInvertY},
         {"autoCheckUpdate", cfg.autoCheckUpdate},
         {"ignoredUpdateVersion", cfg.ignoredUpdateVersion},
     };

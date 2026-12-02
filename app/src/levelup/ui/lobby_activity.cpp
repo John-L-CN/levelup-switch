@@ -2946,6 +2946,57 @@ void LevelUpLobbyActivity::openSettingsModal() {
         });
     list->addView(mouseModeCell);
 
+    auto* gyroModeCell = new brls::SelectorCell();
+    gyroModeCell->init(
+        "陀螺仪辅助瞄准",
+        {"关闭", "仅按住 ZL 开启", "常开"},
+        normalizeGyroMode(m_cfg.gyroMode),
+        [this](int idx) {
+            m_cfg.gyroMode = normalizeGyroMode(idx);
+            m_store.saveConfig(m_cfg);
+        });
+    list->addView(gyroModeCell);
+
+    auto* gyroTargetCell = new brls::SelectorCell();
+    gyroTargetCell->init(
+        "陀螺仪输出模式",
+        {"右摇杆（通用兼容）", "相对鼠标（FPS 精准）"},
+        normalizeGyroTarget(m_cfg.gyroTarget),
+        [this](int idx) {
+            m_cfg.gyroTarget = normalizeGyroTarget(idx);
+            m_store.saveConfig(m_cfg);
+        });
+    list->addView(gyroTargetCell);
+
+    constexpr int kGyroSensOptions[] = {50, 75, 100, 125, 150, 200, 250, 300};
+    int gyroSensIdx = 2; // 100%
+    const int curGyroSens = normalizeGyroSensitivity(m_cfg.gyroSensitivity);
+    for (int i = 0; i < 8; ++i) {
+        if (curGyroSens <= kGyroSensOptions[i]) {
+            gyroSensIdx = i;
+            break;
+        }
+        gyroSensIdx = i;
+    }
+    auto* gyroSensCell = new brls::SelectorCell();
+    gyroSensCell->init(
+        "陀螺仪灵敏度",
+        {"50%", "75%", "100%", "125%", "150%", "200%", "250%", "300%"},
+        gyroSensIdx,
+        [this, kGyroSensOptions](int idx) {
+            const int safeIdx = std::clamp(idx, 0, 7);
+            m_cfg.gyroSensitivity = kGyroSensOptions[safeIdx];
+            m_store.saveConfig(m_cfg);
+        });
+    list->addView(gyroSensCell);
+
+    auto* gyroInvertCell = new brls::BooleanCell();
+    gyroInvertCell->init("陀螺仪反转 Y 轴", m_cfg.gyroInvertY, [this](bool on) {
+        m_cfg.gyroInvertY = on;
+        m_store.saveConfig(m_cfg);
+    });
+    list->addView(gyroInvertCell);
+
     auto* volCell = new brls::SelectorCell();
     volCell->init(
         "串流音频音量",

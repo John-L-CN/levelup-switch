@@ -143,6 +143,51 @@ const char* abxyLayoutShortLabel(int cfgMode) {
     }
 }
 
+input::GyroMode toInputGyroMode(int cfgMode) {
+    switch (normalizeGyroMode(cfgMode)) {
+    case AppConfig::kGyroOnZL:
+        return input::GyroMode::OnZL;
+    case AppConfig::kGyroAlways:
+        return input::GyroMode::Always;
+    default:
+        return input::GyroMode::Off;
+    }
+}
+
+input::GyroTarget toInputGyroTarget(int cfgTarget) {
+    return normalizeGyroTarget(cfgTarget) == AppConfig::kGyroTargetMouse
+               ? input::GyroTarget::RelativeMouse
+               : input::GyroTarget::RightStick;
+}
+
+const char* gyroModeShortLabel(int cfgMode) {
+    switch (normalizeGyroMode(cfgMode)) {
+    case AppConfig::kGyroOnZL:
+        return "按ZL开启";
+    case AppConfig::kGyroAlways:
+        return "常开";
+    default:
+        return "关闭";
+    }
+}
+
+const char* gyroTargetShortLabel(int cfgTarget) {
+    return normalizeGyroTarget(cfgTarget) == AppConfig::kGyroTargetMouse ? "鼠标" : "右摇杆";
+}
+
+int nextGyroSensitivityPreset(int current) {
+    constexpr int kPresets[] = {50, 75, 100, 125, 150, 200, 250, 300};
+    for (size_t i = 0; i < sizeof(kPresets) / sizeof(kPresets[0]); ++i) {
+        if (current < kPresets[i]) {
+            return kPresets[i];
+        }
+        if (current == kPresets[i]) {
+            return kPresets[(i + 1) % (sizeof(kPresets) / sizeof(kPresets[0]))];
+        }
+    }
+    return kPresets[0];
+}
+
 } // namespace
 
 LevelUpStreamView::LevelUpStreamView(GameEntry game,
@@ -415,6 +460,10 @@ void LevelUpStreamView::startSession() {
     lcfg.swapAbXy = isGameXboxAbxy(m_cfg.abxyLayoutMode);
     lcfg.audioVolumePercent = m_cfg.audioVolume;
     lcfg.touchMouseMode = toInputTouchMouseMode(m_cfg.touchMouseMode);
+    lcfg.gyroMode = toInputGyroMode(m_cfg.gyroMode);
+    lcfg.gyroTarget = toInputGyroTarget(m_cfg.gyroTarget);
+    lcfg.gyroSensitivityPercent = normalizeGyroSensitivity(m_cfg.gyroSensitivity);
+    lcfg.gyroInvertY = m_cfg.gyroInvertY;
 
     m_touchControlsVisible = false;
     m_justShownOnTouch = false;
@@ -1270,6 +1319,96 @@ void LevelUpStreamView::openPauseOverlay() {
         return true;
     });
     panel->addView(mouseModeBtn);
+
+    auto* gyroRow1 = new brls::Box(brls::Axis::ROW);
+    gyroRow1->setJustifyContent(brls::JustifyContent::SPACE_BETWEEN);
+    gyroRow1->setMargins(4.0f, 0.0f, 4.0f, 0.0f);
+
+    auto makeHalfButton = [](const std::string& label) {
+        auto* btn = new brls::Button();
+        btn->setStyle(&brls::BUTTONSTYLE_DEFAULT);
+        btn->setText(label);
+        btn->setHeight(42.0f);
+        btn->setWidthPercentage(49.0f);
+        return btn;
+    };
+
+    auto* gyroModeBtn = makeHalfButton(
+        std::string("陀螺仪：") + gyroModeShortLabel(m_cfg.gyroMode));
+    gyroModeBtn->registerClickAction([self, alive, gyroModeBtn](brls::View*) {
+        if (!alive->load()) {
+            return true;
+        }
+        const int nextMode = (normalizeGyroMode(self->m_cfg.gyroMode) + 1) % 3;
+        self->m_cfg.gyroMode = nextMode;
+        self->m_orchestrator.setGyroMode(toInputGyroMode(nextMode));
+        self->m_store.saveConfig(self->m_cfg);
+        if (self->m_onConfigChanged) {
+            self->m_onConfigChanged(self->m_cfg);
+        }
+        gyroModeBtn->setText(std::string("陀螺仪：") + gyroModeShortLabel(nextMode));
+        return true;
+    });
+    gyroRow1->addView(gyroModeBtn);
+
+    auto* gyroTargetBtn = makeHalfButton(
+        std::string("映射：") + gyroTargetShortLabel(m_cfg.gyroTarget));
+    gyroTargetBtn->registerClickAction([self, alive, gyroTargetBtn](brls::View*) {
+        if (!alive->load()) {
+            return true;
+        }
+        const int nextTarget = (normalizeGyroTarget(self->m_cfg.gyroTarget) + 1) % 2;
+        self->m_cfg.gyroTarget = nextTarget;
+        self->m_orchestrator.setGyroTarget(toInputGyroTarget(nextTarget));
+        self->m_store.saveConfig(self->m_cfg);
+        if (self->m_onConfigChanged) {
+            self->m_onConfigChanged(self->m_cfg);
+        }
+        gyroTargetBtn->setText(std::string("映射：") + gyroTargetShortLabel(nextTarget));
+        return true;
+    });
+    gyroRow1->addView(gyroTargetBtn);
+    panel->addView(gyroRow1);
+
+    auto* gyroRow2 = new brls::Box(brls::Axis::ROW);
+    gyroRow2->setJustifyContent(brls::JustifyContent::SPACE_BETWEEN);
+    gyroRow2->setMargins(4.0f, 0.0f, 4.0f, 0.0f);
+
+    auto* gyroSensBtn = makeHalfButton(
+        std::string("灵敏度：") + std::to_string(normalizeGyroSensitivity(m_cfg.gyroSensitivity)) + "%");
+    gyroSensBtn->registerClickAction([self, alive, gyroSensBtn](brls::View*) {
+        if (!alive->load()) {
+            return true;
+        }
+        const int nextSens = nextGyroSensitivityPreset(normalizeGyroSensitivity(self->m_cfg.gyroSensitivity));
+        self->m_cfg.gyroSensitivity = nextSens;
+        self->m_orchestrator.setGyroSensitivityPercent(nextSens);
+        self->m_store.saveConfig(self->m_cfg);
+        if (self->m_onConfigChanged) {
+            self->m_onConfigChanged(self->m_cfg);
+        }
+        gyroSensBtn->setText(std::string("灵敏度：") + std::to_string(nextSens) + "%");
+        return true;
+    });
+    gyroRow2->addView(gyroSensBtn);
+
+    auto* gyroInvertBtn = makeHalfButton(
+        std::string("Y轴反转：") + (m_cfg.gyroInvertY ? "开" : "关"));
+    gyroInvertBtn->registerClickAction([self, alive, gyroInvertBtn](brls::View*) {
+        if (!alive->load()) {
+            return true;
+        }
+        self->m_cfg.gyroInvertY = !self->m_cfg.gyroInvertY;
+        self->m_orchestrator.setGyroInvertY(self->m_cfg.gyroInvertY);
+        self->m_store.saveConfig(self->m_cfg);
+        if (self->m_onConfigChanged) {
+            self->m_onConfigChanged(self->m_cfg);
+        }
+        gyroInvertBtn->setText(std::string("Y轴反转：") + (self->m_cfg.gyroInvertY ? "开" : "关"));
+        return true;
+    });
+    gyroRow2->addView(gyroInvertBtn);
+    panel->addView(gyroRow2);
 
     auto* exitBtn = makeButton("退出云游戏（安全释放实例）", &brls::BUTTONSTYLE_DEFAULT);
     exitBtn->setTextColor(pal.dangerText);
