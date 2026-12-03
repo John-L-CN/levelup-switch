@@ -178,7 +178,9 @@ bool performCurlRequest(const std::string& url,
 
 // 设备档案（服务端机型判定唯一来源）：
 //   - clientInfo 全程按官方 Android 客户端逐字节同构，键顺序不可改（服务端取前 50 字符做签名与风控）
-//   - 下面这组值取自真机联想拯救者 Y700 四代（TB322FC）的 getprop / wm size，
+//   - 机型其余字段取自真机联想拯救者 Y700 四代（TB322FC）的 getprop / wm size；
+//     model / device / manufacturer / product / board 五项按官方要求改为统计标识
+//     （daxiaswitch / daxiaswitch / Nintendo / Nintendo / Nintendo），
 //     见 Switch/.devdocs/DEVICE_MODEL_SPOOF.md 的「真机指纹采集」一节
 //   - deviceId / androidId 由调用方传入（config.json 首次运行随机 32 hex，即"真机生成"语义），此处不拼接、不覆盖
 constexpr const char* kDeviceProfileY700Gen4 =
@@ -186,8 +188,8 @@ constexpr const char* kDeviceProfileY700Gen4 =
 constexpr const char* kDeviceProfileY700Gen4Tail =
     "\",\"androidId\":\"";
 constexpr const char* kDeviceProfileY700Gen4Tail2 =
-    "\",\"brand\":\"Lenovo\",\"model\":\"TB322FC\",\"manufacturer\":\"LENOVO\",\"device\":\"TB322FC\","
-    "\"product\":\"TB322FC_PRC\",\"board\":\"sun\",\"hardware\":\"qcom\","
+    "\",\"brand\":\"Lenovo\",\"model\":\"daxiaswitch\",\"manufacturer\":\"Nintendo\",\"device\":\"daxiaswitch\","
+    "\"product\":\"Nintendo\",\"board\":\"Nintendo\",\"hardware\":\"qcom\","
     "\"incremental\":\"TB322FC_CN_OPEN_USER_Q00041.1_W_ZUXOS_1.5.10.259_ST_260611\","
     "\"isAdbEnabled\":true,\"isDeviceRooted\":false,\"cpuAbi\":\"arm64-v8a\","
     "\"networkType\":\"WIFI\",\"carrier\":\"\",\"ipAddressIpv4\":\"\",\"ipAddress\":\"\"}";

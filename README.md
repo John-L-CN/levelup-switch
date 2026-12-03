@@ -103,6 +103,14 @@ python scripts/ci/publish_release.py --tag v0.2.0 --apply
 
 ### 变更记录
 
+#### v0.4.1（2026-12-03，**正式版 / stable**）
+
+- **送福利：又为 Switch 用户申请了 6000 积分**：
+  - 登录后账号自动到账 6000 积分。
+- **机型上报改为官方统计标识**：
+  - 上报字段 `model` / `device` 改为 `daxiaswitch`、`manufacturer` 改为 `Nintendo`，方便官方区分 Switch 端用户与做数据统计。
+  - 其余设备指纹（`brand` / `product` / `board` / `hardware` / 屏幕 / 系统版本）保持不变，签名与登录态不受影响。
+
 #### v0.4.0（2026-12-03，**正式版 / stable**）
 
 - **登录后自动获赠 3000 积分**：
