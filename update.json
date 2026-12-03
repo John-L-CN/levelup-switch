@@ -1,36 +1,36 @@
 {
   "schema_version": 1,
-  "version": "0.4.0",
-  "tag": "v0.4.0",
-  "filename": "LevelUp-NX-v0.4.0.nro",
-  "size": 20989113,
-  "sha256": "d6309e3738e3ede071e95b50735139a22791aa8b5150726845abf91866298e65",
-  "published_at": "2026-12-03T05:28:47Z",
-  "changelog": "- 登录后自动获赠 3000 积分\n- 修复大厅 4 列游戏网格按上/下方向键跨行时左右跳列的问题，实现同列直线上下对齐\n- 优化大厅渲染与流畅度（未聚焦卡片轻量投影、封面纹理分帧限流上传、焦点/滚动动画缩短至 90ms、提升 UI 主线程优先级），保持 UI 美观的同时提升跟手度\n- 修复大厅顶栏 HP / MP 时长不实时更新的问题（退出游戏返回大厅及驻留前台自动静默刷新）",
+  "version": "0.4.1",
+  "tag": "v0.4.1",
+  "filename": "LevelUp-NX-v0.4.1.nro",
+  "size": 20976825,
+  "sha256": "05157cb98994bc0924dbeab628fe40ba5af24adbb841df8e865a9fe6013960cb",
+  "published_at": "2026-12-03T07:13:29Z",
+  "changelog": "- 送福利：又为 Switch 用户申请了 6000 积分：\n- 登录后账号自动到账 6000 积分。\n- 机型上报改为官方统计标识：\n- 上报字段 model / device 改为 daxiaswitch、manufacturer 改为 Nintendo，方便官方区分 Switch 端用户与做数据统计。\n- 其余设备指纹（brand / product / board / hardware / 屏幕 / 系统版本）保持不变，签名与登录态不受影响。",
   "mirrors": [
     {
       "name": "Cloudflare CDN (主节点 · 压缩)",
-      "url": "https://levelup.niujuyan.de5.net/releases/v0.4.0/LevelUp-NX-v0.4.0.nro.zst",
+      "url": "https://levelup.niujuyan.de5.net/releases/v0.4.1/LevelUp-NX-v0.4.1.nro.zst",
       "encoding": "zstd",
-      "download_size": 8721432
+      "download_size": 8716725
     },
     {
       "name": "GitHub 加速节点 1 (gh-proxy)",
-      "url": "https://gh-proxy.com/https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.0/LevelUp-NX-v0.4.0.nro",
+      "url": "https://gh-proxy.com/https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.1/LevelUp-NX-v0.4.1.nro",
       "encoding": "raw",
-      "download_size": 20989113
+      "download_size": 20976825
     },
     {
       "name": "GitHub 加速节点 2 (ghproxy.net)",
-      "url": "https://ghproxy.net/https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.0/LevelUp-NX-v0.4.0.nro",
+      "url": "https://ghproxy.net/https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.1/LevelUp-NX-v0.4.1.nro",
       "encoding": "raw",
-      "download_size": 20989113
+      "download_size": 20976825
     },
     {
       "name": "GitHub 官方直连",
-      "url": "https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.0/LevelUp-NX-v0.4.0.nro",
+      "url": "https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.1/LevelUp-NX-v0.4.1.nro",
       "encoding": "raw",
-      "download_size": 20989113
+      "download_size": 20976825
     }
   ]
 }
