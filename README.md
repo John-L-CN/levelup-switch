@@ -103,6 +103,13 @@ python scripts/ci/publish_release.py --tag v0.2.0 --apply
 
 ### 变更记录
 
+#### v0.4.4（2026-12-04，**正式版 / stable**）
+
+- **按安卓官方协议彻底重构双手柄（1P + 2P）支持，修复双柄同被识别为 1P**：
+  - 修正 46 字节手柄控制包头部字段顺序：对照安卓 `lp-sdk`，`offset 10..11` 为当前活跃手柄总数（`1` 或 `2`），`offset 12..13` 为该手柄自身的 `vpadId`（此前沿用 `go-client` 顺序写反，导致服务端把 2P 当作 1P）。
+  - 补全边缘节点与网关 `vPad` 全套生命周期：支持 `/launch` 返回 `vpadReponseBody` 后走边缘 `POST /addVPad2` / `/removeVPad2`（并解析 `cmd=17` 预分配 `vpadInfo`、`BE cmd=33 dpadId / cmd=35 FreeVPad` 兜底与 `streamInfo` `vpadNum` 声明）。
+  - 支持扫描 `Handheld` + `No1~No4` 任意两套正常手柄组合：双无线手柄、或掌机合体 + 外接手柄在双人游戏时默认自动分配 `1P + 2P`；串流暂停菜单可切换「自动（支持双人）」/「单人（合并为 1P）」，状态栏实时显示 `1P=#id · 2P=#id / 不可用(限单手柄)`，HD 震动同步路由至全部无线槽位。
+
 #### v0.4.3（2026-12-04，**正式版 / stable**）
 
 - **新增双手柄游玩支持（1P + 2P）**：

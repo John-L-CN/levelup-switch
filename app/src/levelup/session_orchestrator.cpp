@@ -135,10 +135,24 @@ void SessionOrchestrator::start(const SessionLaunchConfig& cfg) {
     m_firstFrame.store(false);
     m_vpadId.store(1);
     m_allocatedVPad.store(false);
+    m_dpadId1.store(0);
+    m_vpad1FromLs.store(false);
     m_vpadId2.store(0);
     m_allocatedVPad2.store(false);
+    m_dpadId2.store(0);
+    m_vpad2FromLs.store(false);
+    m_vpad2Denied.store(false);
+    m_vpadCapability.store(0);
+    m_maxVpadNum.store(0);
     m_pkgName.store(0);
     m_desiredVideoLevel.store(cfg.videoLevel);
+    {
+        std::lock_guard lock(m_edgeMu);
+        m_edgeIp.clear();
+        m_edgeBasePort = 0;
+        m_edgeFlowId.clear();
+        m_cSessionId.clear();
+    }
     {
         std::lock_guard lock(m_stateMu);
         m_errorText.clear();
@@ -228,21 +242,57 @@ void SessionOrchestrator::stop() {
 
     const bool hadVPad = m_allocatedVPad.exchange(false);
     const int32_t vid = m_vpadId.exchange(0);
+    const int32_t did1 = m_dpadId1.exchange(0);
+    const bool vpad1FromLs = m_vpad1FromLs.exchange(false);
     const bool hadVPad2 = m_allocatedVPad2.exchange(false);
     const int32_t vid2 = m_vpadId2.exchange(0);
+    const int32_t did2 = m_dpadId2.exchange(0);
+    const bool vpad2FromLs = m_vpad2FromLs.exchange(false);
+    m_vpad2Denied.store(false);
     const uint32_t pkg = static_cast<uint32_t>(m_pkgName.load());
 
+    std::string edgeIp;
+    int edgeBasePort = 0;
+    std::string edgeFlowId;
+    std::string edgeCSessionId;
+    {
+        std::lock_guard lock(m_edgeMu);
+        edgeIp = std::move(m_edgeIp);
+        edgeBasePort = m_edgeBasePort;
+        edgeFlowId = std::move(m_edgeFlowId);
+        edgeCSessionId = std::move(m_cSessionId);
+        m_edgeIp.clear();
+        m_edgeBasePort = 0;
+        m_edgeFlowId.clear();
+        m_cSessionId.clear();
+    }
+
+    auto removeVPadIfNeeded = [&](bool had, int32_t vpad, int32_t dpad, bool fromLs, const char* tag) {
+        if (!had || vpad <= 0) {
+            return;
+        }
+        if (fromLs && !edgeIp.empty() && edgeBasePort > 0 && !edgeFlowId.empty() && !edgeCSessionId.empty()) {
+            std::string remErr;
+            if (ytcx::edgeRemoveVPad(edgeIp, edgeBasePort, edgeFlowId, edgeCSessionId, vpad, dpad, &remErr)) {
+                logInfo(std::string("[Session] stop(): edge /removeVPad2 ") + tag +
+                        " OK vpad=" + std::to_string(vpad) + " dpad=" + std::to_string(dpad));
+            } else {
+                logWarn(std::string("[Session] stop(): edge /removeVPad2 ") + tag +
+                        " failed: " + remErr);
+            }
+            return;
+        }
+        if (be && be->isConnected()) {
+            be->freeVPad(vpad, dpad);
+            std::this_thread::sleep_for(std::chrono::milliseconds(40));
+        }
+    };
+
     try {
+        removeVPadIfNeeded(hadVPad2, vid2, did2, vpad2FromLs, "P2");
+        removeVPadIfNeeded(hadVPad, vid, did1, vpad1FromLs, "P1");
         if (be && be->isConnected()) {
             logInfo("[Session] stop(): closing BE");
-            if (hadVPad2 && vid2 > 0) {
-                be->releaseVPad(vid2);
-                std::this_thread::sleep_for(std::chrono::milliseconds(40));
-            }
-            if (hadVPad && vid > 0) {
-                be->releaseVPad(vid);
-                std::this_thread::sleep_for(std::chrono::milliseconds(60));
-            }
             be->sendExit(pkg);
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
             be->close();
@@ -566,27 +616,40 @@ void SessionOrchestrator::runLifecycle(SessionLaunchConfig cfg) {
     // 4. BE WebSocket connect + cmd=7 + heartbeat + wait cmd=17
     setPhase(SessionPhase::WaitingBE, "连接 BE 网关等待分配边缘节点...");
     auto beClient = std::make_unique<ytcx::BEClient>();
-    beClient->setVPadCallback([this](int vpadId, int errcode) {
-        if (vpadId > 0) {
+    beClient->setVPadCallback([this](int vpadId, int dpadId, int errcode) {
+        if (errcode == 0 && vpadId > 0) {
             if (!m_allocatedVPad.exchange(true)) {
                 m_vpadId.store(vpadId);
+                m_dpadId1.store(dpadId);
+                m_vpad1FromLs.store(false);
                 m_input.setPlayerVPadId(0, static_cast<uint16_t>(vpadId));
                 m_rumble.setPlayerVPadIds(static_cast<uint16_t>(vpadId),
                                           static_cast<uint16_t>(m_vpadId2.load()));
-                logInfo("[Session] vPad P1 allocated: id=" + std::to_string(vpadId));
+                logInfo("[Session] BE vPad P1 allocated: id=" + std::to_string(vpadId) +
+                        " dpad=" + std::to_string(dpadId));
             } else if (!m_allocatedVPad2.load() && vpadId != m_vpadId.load()) {
                 m_vpadId2.store(vpadId);
+                m_dpadId2.store(dpadId);
+                m_vpad2FromLs.store(false);
                 m_allocatedVPad2.store(true);
+                m_vpad2Denied.store(false);
                 m_input.setPlayerVPadId(1, static_cast<uint16_t>(vpadId));
                 m_rumble.setPlayerVPadIds(static_cast<uint16_t>(m_vpadId.load()),
                                           static_cast<uint16_t>(vpadId));
-                logInfo("[Session] vPad P2 allocated: id=" + std::to_string(vpadId));
+                logInfo("[Session] BE vPad P2 allocated: id=" + std::to_string(vpadId) +
+                        " dpad=" + std::to_string(dpadId));
             } else {
-                logInfo("[Session] vPad extra rsp ignored: id=" + std::to_string(vpadId));
+                logInfo("[Session] BE vPad extra rsp ignored: id=" + std::to_string(vpadId) +
+                        " dpad=" + std::to_string(dpadId));
             }
             m_stopCv.notify_all();
         } else {
-            logWarn("[Session] vPad alloc failed errcode=" + std::to_string(errcode));
+            logWarn("[Session] BE vPad alloc failed errcode=" + std::to_string(errcode) +
+                    " dpad=" + std::to_string(dpadId));
+            if (m_allocatedVPad.load() && !m_allocatedVPad2.load() && dpadId >= 1) {
+                m_vpad2Denied.store(true);
+                m_stopCv.notify_all();
+            }
         }
     });
 
@@ -628,7 +691,30 @@ void SessionOrchestrator::runLifecycle(SessionLaunchConfig cfg) {
         setPhase(SessionPhase::Failed, "等待边缘资源失败", err);
         return;
     }
-    logInfo("[Session] Edge resource: " + res.ipv4 + " basePort=" + std::to_string(res.basePort));
+    logInfo("[Session] Edge resource: " + res.ipv4 + " basePort=" + std::to_string(res.basePort) +
+            " vpadTotal=" + std::to_string(res.vpadTotal) +
+            " prealloc=" + std::to_string(res.vpadInfo.size()));
+    if (!res.vpadInfo.empty()) {
+        if (res.vpadInfo[0].vpadId > 0) {
+            m_vpadId.store(res.vpadInfo[0].vpadId);
+            m_dpadId1.store(res.vpadInfo[0].dpadId);
+            m_vpad1FromLs.store(false);
+            m_allocatedVPad.store(true);
+            logInfo("[Session] GameResource pre-allocated P1 vPad id=" +
+                    std::to_string(res.vpadInfo[0].vpadId) +
+                    " dpad=" + std::to_string(res.vpadInfo[0].dpadId));
+        }
+        if (res.vpadInfo.size() >= 2 && res.vpadInfo[1].vpadId > 0 &&
+            res.vpadInfo[1].vpadId != m_vpadId.load()) {
+            m_vpadId2.store(res.vpadInfo[1].vpadId);
+            m_dpadId2.store(res.vpadInfo[1].dpadId);
+            m_vpad2FromLs.store(false);
+            m_allocatedVPad2.store(true);
+            logInfo("[Session] GameResource pre-allocated P2 vPad id=" +
+                    std::to_string(res.vpadInfo[1].vpadId) +
+                    " dpad=" + std::to_string(res.vpadInfo[1].dpadId));
+        }
+    }
     if (aborted()) return;
 
     // 5. Edge /launch
@@ -659,9 +745,25 @@ void SessionOrchestrator::runLifecycle(SessionLaunchConfig cfg) {
         setPhase(SessionPhase::Failed, "边缘容器启动失败", err);
         return;
     }
+    const std::string effectiveCSessionId =
+        launchRes.cSessionId.empty() ? res.cSessionId : launchRes.cSessionId;
+    const int effectiveMaxVpad =
+        (launchRes.maxVpadNum > 0) ? launchRes.maxVpadNum : res.vpadTotal;
+    m_vpadCapability.store(launchRes.vpadCapability);
+    m_maxVpadNum.store(effectiveMaxVpad);
+    {
+        std::lock_guard lock(m_edgeMu);
+        m_edgeIp = res.ipv4;
+        m_edgeBasePort = res.basePort;
+        m_edgeFlowId = applyRes.flowId;
+        m_cSessionId = effectiveCSessionId;
+    }
+
     logInfo("[Session] /launch OK sigPort=" + std::to_string(launchRes.signalingPort) +
             " enc=" + std::to_string(launchRes.encodedWidth) + "x" +
-            std::to_string(launchRes.encodedHeight));
+            std::to_string(launchRes.encodedHeight) +
+            " vpadCap=" + std::to_string(launchRes.vpadCapability) +
+            " maxVpad=" + std::to_string(effectiveMaxVpad));
     if (aborted()) return;
 
     // 6. Media, Rumble, Input & WebRTC Setup
@@ -670,10 +772,10 @@ void SessionOrchestrator::runLifecycle(SessionLaunchConfig cfg) {
     net::RtcConfig rcfg;
     rcfg.edgeIp = res.ipv4;
     rcfg.signalingPort = launchRes.signalingPort;
-    rcfg.uid = realUserId + "_" + res.aSessionId + "_" + res.vSessionId + "_" + res.cSessionId;
+    rcfg.uid = realUserId + "_" + res.aSessionId + "_" + res.vSessionId + "_" + effectiveCSessionId;
     rcfg.aSessionId = res.aSessionId;
     rcfg.vSessionId = res.vSessionId;
-    rcfg.cSessionId = res.cSessionId;
+    rcfg.cSessionId = effectiveCSessionId;
     rcfg.noTlsVerify = true;
     rcfg.vqFirst = cfg.vqFirst;
     rcfg.videoLevel = m_desiredVideoLevel.load();
@@ -715,23 +817,26 @@ void SessionOrchestrator::runLifecycle(SessionLaunchConfig cfg) {
 
     m_rumble.setEnabled(cfg.rumbleEnabled);
     m_rumble.setStrengthPercent(cfg.rumbleStrengthPercent);
-    m_rumble.setSplitHandheldNo1(cfg.splitHandheldNo1);
-    m_rumble.setPlayerVPadIds(1, 0);
+    m_rumble.setPlayerVPadIds(static_cast<uint16_t>(m_vpadId.load()),
+                              static_cast<uint16_t>(m_vpadId2.load()));
     m_rumble.start();
 
     m_input.setInvertStickY(cfg.invertStickY);
     m_input.setSwapAbXy(cfg.swapAbXy);
-    m_input.setSplitHandheldNo1(cfg.splitHandheldNo1);
+    m_input.setDualPadAuto(cfg.dualPadAuto);
+    m_input.setPlayerVPadId(0, static_cast<uint16_t>(m_vpadId.load()));
+    m_input.setPlayerVPadId(1, static_cast<uint16_t>(m_vpadId2.load()));
     m_input.setTouchMouseMode(cfg.touchMouseMode);
     m_input.setGyroMode(cfg.gyroMode);
     m_input.setGyroTarget(cfg.gyroTarget);
     m_input.setGyroSensitivityPercent(cfg.gyroSensitivityPercent);
     m_input.setGyroInvertY(cfg.gyroInvertY);
+    m_input.setRoutingChangedCallback([this](const input::DualPadRouting& routing) {
+        m_rumble.setPadRouting(routing.p1HasHandheld, routing.p1WirelessSlot, routing.p2WirelessSlot);
+    });
     m_input.setPlayer2PresenceCallback([this](bool connected) {
         logInfo(std::string("[Input] P2 controller ") + (connected ? "connected" : "disconnected"));
-        if (connected) {
-            m_stopCv.notify_all();
-        }
+        m_stopCv.notify_all();
     });
     m_input.setSendCallback([&rtcPtr = *rtcSess](const std::vector<uint8_t>& pkt) {
         return rtcPtr.sendControlPacket(pkt);
@@ -839,58 +944,157 @@ void SessionOrchestrator::runLifecycle(SessionLaunchConfig cfg) {
         });
     }
 
-    // 7. Schedule 8s post-launch AllocVPad (cmd=33), retrying once after firstFrame (playing=1) if rejected
+    // 7. vPad lifecycle thread: wait for control channel open (or fallback window),
+    //    allocate P1 and on-demand P2 via Edge /addVPad2 (vpadCapability == 1) or BE cmd=33.
     m_vpadAllocThread = std::thread([this]() {
         auto waitMs = [this](int ms) -> bool {
             std::unique_lock lock(m_stateMu);
             return !m_stopCv.wait_for(lock, std::chrono::milliseconds(ms),
                                       [this]() { return m_stopRequested.load(); });
         };
-        auto tryAllocVPad = [this](const char* reason) {
+        auto isControlOpen = [this]() -> bool {
+            std::lock_guard lock(m_compMu);
+            return m_rtc && m_rtc->stats().controlOpen;
+        };
+        auto allocVPad = [this](int playerIdx, const char* reason) -> bool {
+            const int dpadId = playerIdx;
+            if (m_vpadCapability.load() == 1) {
+                std::string edgeIp;
+                int edgeBasePort = 0;
+                std::string flowId;
+                std::string cSessionId;
+                {
+                    std::lock_guard lock(m_edgeMu);
+                    edgeIp = m_edgeIp;
+                    edgeBasePort = m_edgeBasePort;
+                    flowId = m_edgeFlowId;
+                    cSessionId = m_cSessionId;
+                }
+                if (edgeIp.empty() || edgeBasePort <= 0 || flowId.empty() || cSessionId.empty()) {
+                    return false;
+                }
+                ytcx::EdgeVPadResult vpRes;
+                std::string vpErr;
+                const char* vpadName = (playerIdx == 0) ? "Switch-P1" : "Switch-P2";
+                const bool ok = ytcx::edgeAddVPad(edgeIp, edgeBasePort, flowId, cSessionId,
+                                                  dpadId, vpadName, vpRes, &vpErr);
+                if (ok && vpRes.retCode == 0 && vpRes.vpadId > 0) {
+                    if (playerIdx == 0) {
+                        m_vpadId.store(vpRes.vpadId);
+                        m_dpadId1.store(vpRes.dpadId);
+                        m_vpad1FromLs.store(true);
+                        m_allocatedVPad.store(true);
+                        m_input.setPlayerVPadId(0, static_cast<uint16_t>(vpRes.vpadId));
+                        m_rumble.setPlayerVPadIds(static_cast<uint16_t>(vpRes.vpadId),
+                                                  static_cast<uint16_t>(m_vpadId2.load()));
+                        logInfo(std::string("[Session] Edge /addVPad2 P1 OK (") + reason +
+                                "): id=" + std::to_string(vpRes.vpadId) +
+                                " dpad=" + std::to_string(vpRes.dpadId));
+                    } else if (vpRes.vpadId != m_vpadId.load()) {
+                        m_vpadId2.store(vpRes.vpadId);
+                        m_dpadId2.store(vpRes.dpadId);
+                        m_vpad2FromLs.store(true);
+                        m_allocatedVPad2.store(true);
+                        m_vpad2Denied.store(false);
+                        m_input.setPlayerVPadId(1, static_cast<uint16_t>(vpRes.vpadId));
+                        m_rumble.setPlayerVPadIds(static_cast<uint16_t>(m_vpadId.load()),
+                                                  static_cast<uint16_t>(vpRes.vpadId));
+                        logInfo(std::string("[Session] Edge /addVPad2 P2 OK (") + reason +
+                                "): id=" + std::to_string(vpRes.vpadId) +
+                                " dpad=" + std::to_string(vpRes.dpadId));
+                    }
+                    return true;
+                }
+                logWarn(std::string("[Session] Edge /addVPad2 P") + std::to_string(playerIdx + 1) +
+                        " failed (" + reason + "): ret=" + std::to_string(vpRes.retCode) +
+                        " desc=" + vpRes.codeDesc + " err=" + vpErr);
+                return false;
+            }
+
             std::lock_guard lock(m_compMu);
             if (m_be && m_be->isConnected()) {
-                if (m_be->sendAllocVPad({}, 65535, 2)) {
-                    logInfo(std::string("[Session] sent cmd=33 CGReqAllocVPad (") + reason + ")");
+                if (m_be->sendAllocVPad({}, 65535, 0, dpadId)) {
+                    logInfo(std::string("[Session] sent cmd=33 CGReqAllocVPad dpad=") +
+                            std::to_string(dpadId) + " (" + reason + ")");
+                    return true;
                 }
             }
+            return false;
         };
 
-        if (!waitMs(8000) || m_stopRequested.load()) {
-            return;
-        }
-        tryAllocVPad("8s post-launch");
-
-        for (int i = 0; i < 180; ++i) {
-            if (!waitMs(250) || m_stopRequested.load()) {
+        // Wait until control DC is open (up to 8s) so agent/edge readiness is clean.
+        for (int i = 0; i < 40 && !isControlOpen(); ++i) {
+            if (!waitMs(200) || m_stopRequested.load()) {
                 return;
             }
-            if (m_allocatedVPad.load() || m_firstFrame.load()) {
+        }
+        if (!waitMs(1500) || m_stopRequested.load()) {
+            return;
+        }
+
+        // 1P allocation (skipped if GameResource cmd=17 already populated vpadInfo[0]).
+        int p1Attempts = 0;
+        while (!m_stopRequested.load() && !m_allocatedVPad.load() && p1Attempts < 4) {
+            ++p1Attempts;
+            if (m_vpadCapability.load() != 1 && p1Attempts == 1 && !m_firstFrame.load()) {
+                // BE cmd=33 needs the Windows vgamepad driver to come up post-launch.
+                for (int w = 0; w < 25 && !m_firstFrame.load(); ++w) {
+                    if (!waitMs(200) || m_stopRequested.load()) return;
+                }
+            }
+            allocVPad(0, p1Attempts == 1 ? "P1 init" : "P1 retry");
+            if (m_allocatedVPad.load()) {
                 break;
             }
-        }
-        if (!m_stopRequested.load() && m_firstFrame.load() && !m_allocatedVPad.load()) {
             if (!waitMs(2000) || m_stopRequested.load()) {
                 return;
             }
-            if (!m_allocatedVPad.load()) {
-                tryAllocVPad("2s post-firstFrame retry");
-            }
         }
 
-        // Watch for P2 controller connection and allocate a second vPad on demand
+        // Watch for P2 controller connection and allocate P2 on demand.
+        int p2Failures = 0;
         while (!m_stopRequested.load() && !m_allocatedVPad2.load()) {
-            if (m_allocatedVPad.load() && m_input.isPlayer2Connected()) {
-                tryAllocVPad("P2 connected");
+            const bool p2Now = m_input.isPlayer2Connected();
+            const int maxVp = m_maxVpadNum.load();
+            if (!p2Now) {
+                p2Failures = 0;
+                if (maxVp == 0 || maxVp >= 2) {
+                    m_vpad2Denied.store(false);
+                }
+                std::unique_lock lock(m_stateMu);
+                m_stopCv.wait_for(lock, std::chrono::milliseconds(500), [this]() {
+                    return m_stopRequested.load() || m_input.isPlayer2Connected();
+                });
+                continue;
+            }
+
+            if (maxVp > 0 && maxVp < 2) {
+                if (!m_vpad2Denied.exchange(true)) {
+                    logInfo("[Session] P2 vPad unavailable: server maxVpadNum=" + std::to_string(maxVp));
+                }
+            } else if (!m_vpad2Denied.load()) {
+                const bool ok = allocVPad(1, p2Failures == 0 ? "P2 connected" : "P2 retry");
+                if (m_vpadCapability.load() == 1 && ok) {
+                    break;
+                }
                 if (!waitMs(2000) || m_stopRequested.load()) {
                     return;
                 }
-            } else {
-                std::unique_lock lock(m_stateMu);
-                m_stopCv.wait_for(lock, std::chrono::milliseconds(500), [this]() {
-                    return m_stopRequested.load() ||
-                           (m_allocatedVPad.load() && m_input.isPlayer2Connected() && !m_allocatedVPad2.load());
-                });
+                if (m_allocatedVPad2.load()) {
+                    break;
+                }
+                ++p2Failures;
+                if (m_firstFrame.load() && p2Failures >= 3) {
+                    m_vpad2Denied.store(true);
+                    logWarn("[Session] P2 vPad denied/unavailable after retries");
+                }
+                continue;
             }
+
+            std::unique_lock lock(m_stateMu);
+            m_stopCv.wait_for(lock, std::chrono::milliseconds(500), [this]() {
+                return m_stopRequested.load() || !m_input.isPlayer2Connected();
+            });
         }
     });
 
@@ -999,9 +1203,8 @@ void SessionOrchestrator::setGyroInvertY(bool invert) {
     m_input.setGyroInvertY(invert);
 }
 
-void SessionOrchestrator::setSplitHandheldNo1(bool split) {
-    m_input.setSplitHandheldNo1(split);
-    m_rumble.setSplitHandheldNo1(split);
+void SessionOrchestrator::setDualPadAuto(bool enabled) {
+    m_input.setDualPadAuto(enabled);
 }
 
 void SessionOrchestrator::setOverlayButtonRects(bool visible,
@@ -1067,6 +1270,8 @@ SessionStatsSnapshot SessionOrchestrator::stats() const {
     snap.vpadId = static_cast<uint16_t>(m_vpadId.load());
     snap.vpadId2 = static_cast<uint16_t>(m_vpadId2.load());
     snap.player2Connected = m_input.isPlayer2Connected();
+    snap.player2Denied = m_vpad2Denied.load();
+    snap.maxVpadNum = m_maxVpadNum.load();
     snap.rumbleActive = m_rumble.isActive();
     snap.video = m_video.stats();
     snap.audioDecoded = m_audio.decodedPackets();

@@ -1,36 +1,36 @@
 {
   "schema_version": 1,
-  "version": "0.4.3",
-  "tag": "v0.4.3",
-  "filename": "LevelUp-NX-v0.4.3.nro",
-  "size": 20997305,
-  "sha256": "ee0b31650690df85d6517251c18a6bcc6c0bff94a6d1ab124d601cc7b879df1d",
-  "published_at": "2026-12-03T16:41:02Z",
-  "changelog": "- 新增双手柄游玩支持（1P + 2P）：底座/桌面连接第二套手柄自动识别，串流菜单支持「掌机1P + 外接2P」分离模式\n- 按需申请/释放第二路虚拟手柄（vPad）并按手柄分路驱动 HD 震动\n- 串流暂停菜单状态栏实时显示 1P / 2P 连接与 vPad 分配状态",
+  "version": "0.4.4",
+  "tag": "v0.4.4",
+  "filename": "LevelUp-NX-v0.4.4.nro",
+  "size": 21025977,
+  "sha256": "5b0c357687b7e98f28f32cc3b016b95deb599931a9c3070842da9a2d7b50f259",
+  "published_at": "2026-12-03T17:46:18Z",
+  "changelog": "- 按安卓官方协议彻底重构双手柄（1P + 2P）支持，修复双柄同被识别为 1P：\n- 修正 46 字节手柄控制包头部字段顺序：对照安卓 lp-sdk，offset 10..11 为当前活跃手柄总数（1 或 2），offset 12..13 为该手柄自身的 vpadId（此前沿用 go-client 顺序写反，导致服务端把 2P 当作 1P）。\n- 补全边缘节点与网关 vPad 全套生命周期：支持 /launch 返回 vpadReponseBody 后走边缘 POST /addVPad2 / /removeVPad2（并解析 cmd=17 预分配 vpadInfo、BE cmd=33 dpadId / cmd=35 FreeVPad 兜底与 streamInfo vpadNum 声明）。\n- 支持扫描 Handheld + No1~No4 任意两套正常手柄组合：双无线手柄、或掌机合体 + 外接手柄在双人游戏时默认自动分配 1P + 2P；串流暂停菜单可切换「自动（支持双人）」/「单人（合并为 1P）」，状态栏实时显示 1P=#id · 2P=#id / 不可用(限单手柄)，HD 震动同步路由至全部无线槽位。",
   "mirrors": [
     {
       "name": "Cloudflare CDN (主节点 · 压缩)",
-      "url": "https://levelup.niujuyan.de5.net/releases/v0.4.3/LevelUp-NX-v0.4.3.nro.zst",
+      "url": "https://levelup.niujuyan.de5.net/releases/v0.4.4/LevelUp-NX-v0.4.4.nro.zst",
       "encoding": "zstd",
-      "download_size": 8725444
+      "download_size": 8736818
     },
     {
       "name": "GitHub 加速节点 1 (gh-proxy)",
-      "url": "https://gh-proxy.com/https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.3/LevelUp-NX-v0.4.3.nro",
+      "url": "https://gh-proxy.com/https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.4/LevelUp-NX-v0.4.4.nro",
       "encoding": "raw",
-      "download_size": 20997305
+      "download_size": 21025977
     },
     {
       "name": "GitHub 加速节点 2 (ghproxy.net)",
-      "url": "https://ghproxy.net/https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.3/LevelUp-NX-v0.4.3.nro",
+      "url": "https://ghproxy.net/https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.4/LevelUp-NX-v0.4.4.nro",
       "encoding": "raw",
-      "download_size": 20997305
+      "download_size": 21025977
     },
     {
       "name": "GitHub 官方直连",
-      "url": "https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.3/LevelUp-NX-v0.4.3.nro",
+      "url": "https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.4/LevelUp-NX-v0.4.4.nro",
       "encoding": "raw",
-      "download_size": 20997305
+      "download_size": 21025977
     }
   ]
 }

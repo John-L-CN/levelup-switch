@@ -124,6 +124,9 @@ struct EdgeLaunchResult {
     int audioPort = 0;
     int controlPort = 0;
     std::string remoteAddr;
+    std::string cSessionId;
+    int vpadCapability = 0;
+    int maxVpadNum = 0;
     std::vector<std::string> supportInputLabels;
     bool disableSctpEncrypt = false;
     int supportRtcAnswerMode = 0;
@@ -132,6 +135,13 @@ struct EdgeLaunchResult {
     int desktopWidth = 0;
     int desktopHeight = 0;
     int finalCodec = 0;
+};
+
+struct EdgeVPadResult {
+    int retCode = -1;
+    std::string codeDesc;
+    int vpadId = 0;
+    int dpadId = 0;
 };
 
 struct SignedUnionRequest {
@@ -222,6 +232,18 @@ bool parseEdgeLaunchResponse(std::string_view rawJson,
                              EdgeLaunchResult& out,
                              std::string* errOut = nullptr);
 
+std::string buildEdgeAddVPadBodyJson(std::string_view flowId,
+                                     std::string_view cSessionId,
+                                     int dpadId,
+                                     std::string_view vpadName);
+bool parseEdgeAddVPadResponse(std::string_view rawJson,
+                              EdgeVPadResult& out,
+                              std::string* errOut = nullptr);
+std::string buildEdgeRemoveVPadBodyJson(std::string_view flowId,
+                                        std::string_view cSessionId,
+                                        int vpadId,
+                                        int dpadId);
+
 // Network calls (CURL)
 bool unionApply(std::string_view proData,
                 int64_t pkgName,
@@ -278,9 +300,26 @@ bool edgeLaunch(const EdgeLaunchParams& params,
                 EdgeLaunchResult& out,
                 std::string* errOut = nullptr);
 
+bool edgeAddVPad(std::string_view edgeIp,
+                 int basePort,
+                 std::string_view flowId,
+                 std::string_view cSessionId,
+                 int dpadId,
+                 std::string_view vpadName,
+                 EdgeVPadResult& out,
+                 std::string* errOut = nullptr);
+
+bool edgeRemoveVPad(std::string_view edgeIp,
+                    int basePort,
+                    std::string_view flowId,
+                    std::string_view cSessionId,
+                    int vpadId,
+                    int dpadId,
+                    std::string* errOut = nullptr);
+
 class BEClient {
   public:
-    using VPadCallback = std::function<void(int vpadId, int errcode)>;
+    using VPadCallback = std::function<void(int vpadId, int dpadId, int errcode)>;
     using DisconnectCallback = std::function<void(const std::string& reason)>;
 
     BEClient() = default;
@@ -309,7 +348,11 @@ class BEClient {
     bool waitResource(int timeoutMs, GameResource& out, std::string* errOut = nullptr);
 
     bool sendStreamStatus(bool playing);
-    bool sendAllocVPad(std::string_view vpadCert = {}, int padIndex = 65535, int usage = 2);
+    bool sendAllocVPad(std::string_view vpadCert = {},
+                       int padIndex = 65535,
+                       int usage = 0,
+                       int dpadId = 0);
+    bool freeVPad(int vpadId, int dpadId = 0);
     bool releaseVPad(int vpadId);
     bool sendExit(int64_t pkgName);
 

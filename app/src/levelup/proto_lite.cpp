@@ -252,6 +252,7 @@ std::vector<uint8_t> buildLaunchGameProto(std::string_view proData,
     appendStringField(body, 7, deviceInfoJson);
     appendStringField(body, 8, streamInfoJson);
     appendVarintField(body, 9, 1ULL);
+    appendVarintField(body, 10, 65535ULL); // vpadId = 65535 (auto-allocate initial vPad)
     return body;
 }
 
@@ -267,8 +268,20 @@ bool parseGameResource(const uint8_t* data, size_t len, GameResource& out, std::
     out.aSessionId = getFieldString(fields, 10);
     out.vSessionId = getFieldString(fields, 11);
     out.cSessionId = getFieldString(fields, 12);
+    out.vpadTotal = static_cast<int>(getFieldU64(fields, 14));
     for (const auto& f : fields) {
-        if (f.num == 20 && f.wire == 2) {
+        if (f.num == 13 && f.wire == 2) {
+            std::vector<ProtoField> pf;
+            if (parseFields(f.data.data(), f.data.size(), pf)) {
+                PadInfo pi;
+                pi.vpadId = static_cast<int>(getFieldU64(pf, 1));
+                pi.dpadId = static_cast<int>(getFieldU64(pf, 2));
+                pi.vpadCert = getFieldString(pf, 3);
+                if (pi.vpadId > 0) {
+                    out.vpadInfo.push_back(std::move(pi));
+                }
+            }
+        } else if (f.num == 20 && f.wire == 2) {
             std::vector<ProtoField> entry;
             if (parseFields(f.data.data(), f.data.size(), entry)) {
                 const std::string k = getFieldString(entry, 1);
@@ -324,7 +337,8 @@ std::vector<uint8_t> buildAllocVPadReq(std::string_view token,
                                        int padIndex,
                                        int usage,
                                        int64_t timestampMs,
-                                       std::string_view requestId) {
+                                       std::string_view requestId,
+                                       int dpadId) {
     const int64_t nowMs = timestampMs > 0 ? timestampMs : unixMillisNow();
     const std::string reqId =
         requestId.empty() ? ("AllocVPad_" + std::to_string(nowMs)) : std::string(requestId);
@@ -338,6 +352,9 @@ std::vector<uint8_t> buildAllocVPadReq(std::string_view token,
     appendVarintField(body, 2, static_cast<uint64_t>(padIndex));
     if (!vpadCert.empty()) {
         appendStringField(body, 3, vpadCert);
+    }
+    if (dpadId != 0) {
+        appendVarintField(body, 4, static_cast<uint64_t>(dpadId));
     }
     if (usage != 0) {
         appendVarintField(body, 5, static_cast<uint64_t>(usage));
@@ -358,8 +375,27 @@ AllocVPadRsp parseAllocVPadRsp(const uint8_t* data, size_t len) {
         }
     }
     rsp.vpadId = static_cast<int>(getFieldU64(fields, 3));
+    rsp.dpadId = static_cast<int>(getFieldU64(fields, 4));
     rsp.ok = !(rsp.vpadId == 0 && rsp.errcode == 0);
     return rsp;
+}
+
+std::vector<uint8_t> buildFreeVPadReq(std::string_view token,
+                                      int vpadId,
+                                      int dpadId,
+                                      int64_t timestampMs) {
+    const int64_t nowMs = timestampMs > 0 ? timestampMs : unixMillisNow();
+    const std::string reqId = "FreeVPad_" + std::to_string(nowMs);
+    const auto hdr = buildCommonHeader(reqId, token, nowMs);
+    std::vector<uint8_t> body;
+    appendBytesField(body, 1, hdr);
+    if (vpadId != 0) {
+        appendVarintField(body, 2, static_cast<uint64_t>(vpadId));
+    }
+    if (dpadId != 0) {
+        appendVarintField(body, 3, static_cast<uint64_t>(dpadId));
+    }
+    return body;
 }
 
 std::vector<uint8_t> buildRecycleVPadReq(std::string_view token, int vpadId, int64_t timestampMs) {

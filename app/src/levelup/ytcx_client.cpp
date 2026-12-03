@@ -402,6 +402,8 @@ std::string buildStreamInfoJson(int width,
         {"vibration", vibration},
         {"gid", gid},
         {"autoEncoding", 1},
+        {"vpadNum", 1},
+        {"vpadRequestBody", R"({"vpadId":65535})"},
     };
     return j.dump();
 }
@@ -1153,6 +1155,12 @@ bool parseEdgeLaunchResponse(std::string_view rawJson,
     out.audioPort = j.value("audioPort", 0);
     out.controlPort = j.value("controlPort", 0);
     out.remoteAddr = j.value("remoteAddr", "");
+    out.cSessionId = j.value("cSessionId", "");
+    if (j.contains("vpadReponseBody") && j["vpadReponseBody"].is_object()) {
+        const auto& vp = j["vpadReponseBody"];
+        out.vpadCapability = vp.value("vpadCapability", 0);
+        out.maxVpadNum = vp.value("maxVpadNum", 0);
+    }
     out.disableSctpEncrypt = j.value("disableSctpEncryption", false);
     out.supportRtcAnswerMode = j.value("supportRtcAnswerMode", 0);
     out.encodedWidth = j.value("encodedWidth", 0);
@@ -1607,6 +1615,140 @@ bool edgeLaunch(const EdgeLaunchParams& params, EdgeLaunchResult& out, std::stri
 #endif
 }
 
+std::string buildEdgeAddVPadBodyJson(std::string_view flowId,
+                                     std::string_view cSessionId,
+                                     int dpadId,
+                                     std::string_view vpadName) {
+    nlohmann::json body = {
+        {"flowId", std::string(flowId)},
+        {"cSessionId", std::string(cSessionId)},
+        {"dpadId", dpadId},
+        {"vpadName", std::string(vpadName)},
+    };
+    return body.dump();
+}
+
+bool parseEdgeAddVPadResponse(std::string_view rawJson,
+                              EdgeVPadResult& out,
+                              std::string* errOut) {
+    nlohmann::json j;
+    try {
+        j = nlohmann::json::parse(rawJson.begin(), rawJson.end());
+    } catch (const std::exception& e) {
+        if (errOut) *errOut = std::string("edge /addVPad2 JSON error: ") + e.what();
+        return false;
+    }
+    if (!j.is_object()) {
+        if (errOut) *errOut = "edge /addVPad2 response not JSON object";
+        return false;
+    }
+    out = EdgeVPadResult{};
+    out.retCode = j.value("retCode", -1);
+    out.codeDesc = j.value("codeDesc", "");
+    out.vpadId = j.value("vpadId", 0);
+    out.dpadId = j.value("dpadId", 0);
+    return true;
+}
+
+std::string buildEdgeRemoveVPadBodyJson(std::string_view flowId,
+                                        std::string_view cSessionId,
+                                        int vpadId,
+                                        int dpadId) {
+    nlohmann::json body = {
+        {"flowId", std::string(flowId)},
+        {"cSessionId", std::string(cSessionId)},
+        {"vpadId", vpadId},
+        {"dpadId", dpadId},
+    };
+    return body.dump();
+}
+
+bool edgeAddVPad(std::string_view edgeIp,
+                 int basePort,
+                 std::string_view flowId,
+                 std::string_view cSessionId,
+                 int dpadId,
+                 std::string_view vpadName,
+                 EdgeVPadResult& out,
+                 std::string* errOut) {
+#ifdef LEVELUP_NO_CURL
+    (void)edgeIp;
+    (void)basePort;
+    (void)flowId;
+    (void)cSessionId;
+    (void)dpadId;
+    (void)vpadName;
+    (void)out;
+    if (errOut) *errOut = "curl disabled in host test build";
+    return false;
+#else
+    const std::string url = "https://" + std::string(edgeIp) + ":" +
+                            std::to_string(basePort + 4) + "/addVPad2";
+    const std::string bodyJson = buildEdgeAddVPadBodyJson(flowId, cSessionId, dpadId, vpadName);
+    long httpCode = 0;
+    std::string respStr;
+    CURLcode curlCode = CURLE_OK;
+    std::string transportErr;
+    if (!curlPostJson(url, bodyJson, "okhttp/3.12.0", true, 8L,
+                      httpCode, respStr, curlCode, &transportErr)) {
+        if (errOut) *errOut = "edge /addVPad2 failed: " + transportErr;
+        return false;
+    }
+    if (httpCode != 200) {
+        if (errOut) *errOut = "edge /addVPad2 HTTP " + std::to_string(httpCode) + ": " + truncateMsg(respStr);
+        return false;
+    }
+    if (!parseEdgeAddVPadResponse(respStr, out, errOut)) {
+        return false;
+    }
+    if (out.retCode != 0 || out.vpadId <= 0) {
+        if (errOut) {
+            *errOut = "edge /addVPad2 retCode=" + std::to_string(out.retCode) +
+                      " desc=" + out.codeDesc;
+        }
+        return false;
+    }
+    return true;
+#endif
+}
+
+bool edgeRemoveVPad(std::string_view edgeIp,
+                    int basePort,
+                    std::string_view flowId,
+                    std::string_view cSessionId,
+                    int vpadId,
+                    int dpadId,
+                    std::string* errOut) {
+#ifdef LEVELUP_NO_CURL
+    (void)edgeIp;
+    (void)basePort;
+    (void)flowId;
+    (void)cSessionId;
+    (void)vpadId;
+    (void)dpadId;
+    if (errOut) *errOut = "curl disabled in host test build";
+    return false;
+#else
+    const std::string url = "https://" + std::string(edgeIp) + ":" +
+                            std::to_string(basePort + 4) + "/removeVPad2";
+    const std::string bodyJson = buildEdgeRemoveVPadBodyJson(flowId, cSessionId, vpadId, dpadId);
+    long httpCode = 0;
+    std::string respStr;
+    CURLcode curlCode = CURLE_OK;
+    std::string transportErr;
+    if (!curlPostJson(url, bodyJson, "okhttp/3.12.0", true, 3L,
+                      httpCode, respStr, curlCode, &transportErr)) {
+        if (errOut) *errOut = "edge /removeVPad2 failed: " + transportErr;
+        return false;
+    }
+    if (httpCode != 200) {
+        if (errOut) *errOut = "edge /removeVPad2 HTTP " + std::to_string(httpCode) + ": " + truncateMsg(respStr);
+        return false;
+    }
+    return true;
+#endif
+}
+
 // ---------------- BEClient ----------------
 
 BEClient::~BEClient() {
@@ -1876,6 +2018,7 @@ void BEClient::handleIncomingBinary(const uint8_t* data, size_t len) {
         const auto rsp = parseAllocVPadRsp(msg.payload.data(), msg.payload.size());
         logInfo("[BE] AllocVPad Rsp (cmd=34) ok=" + std::to_string(rsp.ok ? 1 : 0) +
                 " vpadId=" + std::to_string(rsp.vpadId) +
+                " dpadId=" + std::to_string(rsp.dpadId) +
                 " err=" + std::to_string(rsp.errcode));
         if (rsp.ok) {
             VPadCallback cb;
@@ -1884,9 +2027,15 @@ void BEClient::handleIncomingBinary(const uint8_t* data, size_t len) {
                 cb = m_vpadCb;
             }
             if (cb) {
-                cb(rsp.vpadId, rsp.errcode);
+                cb(rsp.vpadId, rsp.dpadId, rsp.errcode);
             }
         }
+        return;
+    }
+
+    if (msg.cmd == kCmdRspFreeVPad) {
+        const auto rsp = parseHeartbeatRsp(msg.payload.data(), msg.payload.size());
+        logInfo("[BE] FreeVPad Rsp (cmd=36) err=" + std::to_string(rsp.errcode));
         return;
     }
 
@@ -1956,8 +2105,12 @@ bool BEClient::sendStreamStatus(bool playing) {
     return sendCommand(kCmdNtfStreamStatus, buildStreamStatusNtf(playing, m_token));
 }
 
-bool BEClient::sendAllocVPad(std::string_view vpadCert, int padIndex, int usage) {
-    return sendCommand(kCmdReqAllocVPad, buildAllocVPadReq(m_token, vpadCert, padIndex, usage));
+bool BEClient::sendAllocVPad(std::string_view vpadCert, int padIndex, int usage, int dpadId) {
+    return sendCommand(kCmdReqAllocVPad, buildAllocVPadReq(m_token, vpadCert, padIndex, usage, 0, {}, dpadId));
+}
+
+bool BEClient::freeVPad(int vpadId, int dpadId) {
+    return sendCommand(kCmdReqFreeVPad, buildFreeVPadReq(m_token, vpadId, dpadId));
 }
 
 bool BEClient::releaseVPad(int vpadId) {

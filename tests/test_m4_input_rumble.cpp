@@ -117,10 +117,10 @@ int main() {
         assert(readU16LE(pkt.data() + 0) == kTypeControl);
         assert(readU16LE(pkt.data() + 2) == 50); // innerLen + 4
         assert(readU32LE(pkt.data() + 4) == 46); // innerLen
-        // Verify inner layout offsets from input.go
+        // Verify inner layout offsets from Android lp-sdk PacketCreator.a
         assert(pkt[8] == 0x00 && pkt[11] == 0x1E);
-        assert(readU16LE(pkt.data() + 18) == 2);          // controller = 2
-        assert(readU16LE(pkt.data() + 20) == 1);          // activeGamepadMask = 1
+        assert(readU16LE(pkt.data() + 18) == 1);          // activeControllerCount = 1
+        assert(readU16LE(pkt.data() + 20) == 2);          // vpadId = 2
         assert(readU16LE(pkt.data() + 24) == st.buttons); // buttons
         assert(pkt[26] == 0 && pkt[27] == 255);           // LT/RT
         assert(readU32LE(pkt.data() + 42) == 77);         // seq LE
@@ -503,36 +503,45 @@ int main() {
         }
     }
 
-    // 10. Dual-gamepad packet activeGamepadMask & Switch slot routing
+    // 10. Dual-gamepad packet activeControllerCount/vpadId & Switch multi-slot routing
     {
         GamepadState st;
         st.buttons = kPadA;
-        const auto pkt2 = buildGamepadPacket(88, 1700000000456ULL, 2, st, 0x0003);
+        const auto pkt2 = buildGamepadPacket(88, 1700000000456ULL, 2, st, 2);
         assert(pkt2.size() == 54);
-        assert(readU16LE(pkt2.data() + 8 + 10) == 2);     // controller = 2
-        assert(readU16LE(pkt2.data() + 8 + 12) == 0x0003); // activeGamepadMask = 0x0003
+        assert(readU16LE(pkt2.data() + 8 + 10) == 2); // activeControllerCount = 2
+        assert(readU16LE(pkt2.data() + 8 + 12) == 2); // vpadId = 2
 
-        // Docked / tabletop with two wireless controllers (No1 + No2)
-        const auto dockedDual = resolveDualPadRouting(false, true, true, false);
-        assert(!dockedDual.p1HasHandheld && dockedDual.p1HasNo1);
-        assert(!dockedDual.p2HasNo1 && dockedDual.p2HasNo2);
+        const bool w12[4] = {true, true, false, false};
+        const auto dockedDual = resolveDualPadRouting(false, w12, true, true);
+        assert(!dockedDual.p1HasHandheld && dockedDual.p1WirelessSlot == 0);
+        assert(dockedDual.p2WirelessSlot == 1 && dockedDual.p2HardwarePresent);
         assert(dockedDual.p1Connected() && dockedDual.p2Connected());
 
-        // Single-player handheld + No1 seamless merge (split disabled)
-        const auto singleMerge = resolveDualPadRouting(true, true, false, false);
-        assert(singleMerge.p1HasHandheld && singleMerge.p1HasNo1);
-        assert(!singleMerge.p2Connected());
+        // Non-adjacent wireless slots (e.g. No2 + No4 after Pro/Joy-Con re-pairing)
+        const bool w24[4] = {false, true, false, true};
+        const auto sparseDual = resolveDualPadRouting(false, w24, true, false);
+        assert(sparseDual.p1WirelessSlot == 1 && sparseDual.p2WirelessSlot == 3);
+        assert(sparseDual.p2HardwarePresent && sparseDual.p2Connected());
 
-        // Split mode: Handheld=1P + external No1=2P
-        const auto splitDual = resolveDualPadRouting(true, true, false, true);
-        assert(splitDual.p1HasHandheld && !splitDual.p1HasNo1);
-        assert(splitDual.p2HasNo1 && !splitDual.p2HasNo2);
-        assert(splitDual.p2Connected());
+        // Handheld + 1 wireless: merged as 1P until P2 vPad is ready, then splits cleanly
+        const bool w1[4] = {true, false, false, false};
+        const auto hhPending = resolveDualPadRouting(true, w1, true, false);
+        assert(hhPending.p1HasHandheld && hhPending.p1WirelessSlot == 0);
+        assert(hhPending.p2WirelessSlot == -1 && hhPending.p2HardwarePresent);
 
-        // Split mode enabled, but No2 is also connected -> No2 takes 2P
-        const auto splitWithNo2 = resolveDualPadRouting(true, true, true, true);
-        assert(splitWithNo2.p1HasHandheld && splitWithNo2.p1HasNo1);
-        assert(!splitWithNo2.p2HasNo1 && splitWithNo2.p2HasNo2);
+        const auto hhReady = resolveDualPadRouting(true, w1, true, true);
+        assert(hhReady.p1HasHandheld && hhReady.p1WirelessSlot == -1);
+        assert(hhReady.p2WirelessSlot == 0 && hhReady.p2HardwarePresent && hhReady.p2Connected());
+
+        // Manual single-player merge disables 2P even when two wireless controllers exist
+        const auto forcedSingle = resolveDualPadRouting(false, w12, false, true);
+        assert(forcedSingle.p1WirelessSlot == 0 && forcedSingle.p2WirelessSlot == -1);
+        assert(!forcedSingle.p2HardwarePresent && !forcedSingle.p2Connected());
+
+        // Handheld + 2 wireless pads: Handheld + first wireless on 1P, second wireless on 2P
+        const auto hhDual = resolveDualPadRouting(true, w12, true, true);
+        assert(hhDual.p1HasHandheld && hhDual.p1WirelessSlot == 0 && hhDual.p2WirelessSlot == 1);
     }
 
     std::cout << "test_m4_input_rumble: ALL PASSED\n";

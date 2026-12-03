@@ -334,20 +334,52 @@ GamepadState mapSwitchHidToGamepad(uint64_t buttons,
 }
 
 DualPadRouting resolveDualPadRouting(bool handheldActive,
-                                     bool no1Connected,
-                                     bool no2Connected,
-                                     bool splitHandheldNo1) {
+                                     const bool wirelessConnected[4],
+                                     bool dualPadAuto,
+                                     bool p2VPadReady) {
     DualPadRouting r;
-    if (no2Connected) {
+    int w0 = -1;
+    int w1 = -1;
+    for (int i = 0; i < 4; ++i) {
+        if (wirelessConnected && wirelessConnected[i]) {
+            if (w0 < 0) {
+                w0 = i;
+            } else if (w1 < 0) {
+                w1 = i;
+                break;
+            }
+        }
+    }
+
+    if (!dualPadAuto) {
         r.p1HasHandheld = handheldActive;
-        r.p1HasNo1 = no1Connected;
-        r.p2HasNo2 = true;
-    } else if (splitHandheldNo1 && handheldActive && no1Connected) {
-        r.p1HasHandheld = true;
-        r.p2HasNo1 = true;
+        r.p1WirelessSlot = w0;
+        r.p2WirelessSlot = -1;
+        r.p2HardwarePresent = false;
+        return r;
+    }
+
+    if (w1 >= 0) {
+        r.p1HasHandheld = handheldActive;
+        r.p1WirelessSlot = w0;
+        r.p2WirelessSlot = w1;
+        r.p2HardwarePresent = true;
+    } else if (handheldActive && w0 >= 0) {
+        r.p2HardwarePresent = true;
+        if (p2VPadReady) {
+            r.p1HasHandheld = true;
+            r.p1WirelessSlot = -1;
+            r.p2WirelessSlot = w0;
+        } else {
+            r.p1HasHandheld = true;
+            r.p1WirelessSlot = w0;
+            r.p2WirelessSlot = -1;
+        }
     } else {
         r.p1HasHandheld = handheldActive;
-        r.p1HasNo1 = no1Connected;
+        r.p1WirelessSlot = w0;
+        r.p2WirelessSlot = -1;
+        r.p2HardwarePresent = false;
     }
     return r;
 }
@@ -571,6 +603,11 @@ void SwitchInputBridge::setPlayer2PresenceCallback(Player2PresenceFn fn) {
     m_p2PresenceCb = std::move(fn);
 }
 
+void SwitchInputBridge::setRoutingChangedCallback(RoutingChangedFn fn) {
+    std::lock_guard lock(m_cbMu);
+    m_routingCb = std::move(fn);
+}
+
 void SwitchInputBridge::start() {
     stop();
     m_paused.store(false);
@@ -597,10 +634,10 @@ void SwitchInputBridge::stop() {
     if (fn) {
         GamepadState zero;
         const uint64_t ts = static_cast<uint64_t>(unixMillisNow());
-        fn(buildGamepadPacket(nextSeq(), ts, m_vpadId.load(), zero, 0x0001U));
+        fn(buildGamepadPacket(nextSeq(), ts, m_vpadId.load(), zero, 1));
         const uint16_t vpad2 = m_vpadId2.load();
         if (vpad2 > 0) {
-            fn(buildGamepadPacket(nextSeq(), ts, vpad2, zero, 0x0001U));
+            fn(buildGamepadPacket(nextSeq(), ts, vpad2, zero, 1));
         }
     }
 }
@@ -617,10 +654,10 @@ void SwitchInputBridge::setPaused(bool paused) {
             GamepadState zero;
             const uint64_t ts = static_cast<uint64_t>(unixMillisNow());
             const uint16_t vpad2 = m_vpadId2.load();
-            const uint16_t activeMask = (m_p2Connected.load() && vpad2 > 0) ? 0x0003U : 0x0001U;
-            fn(buildGamepadPacket(nextSeq(), ts, m_vpadId.load(), zero, activeMask));
+            const uint16_t activeCount = (m_p2Connected.load() && vpad2 > 0) ? 2U : 1U;
+            fn(buildGamepadPacket(nextSeq(), ts, m_vpadId.load(), zero, activeCount));
             if (vpad2 > 0 && m_p2Connected.load()) {
-                fn(buildGamepadPacket(nextSeq(), ts, vpad2, zero, activeMask));
+                fn(buildGamepadPacket(nextSeq(), ts, vpad2, zero, activeCount));
             }
         }
     }
@@ -638,8 +675,8 @@ void SwitchInputBridge::setPlayerVPadId(size_t playerIndex, uint16_t vpadId) {
     }
 }
 
-void SwitchInputBridge::setSplitHandheldNo1(bool split) {
-    m_splitHandheldNo1.store(split);
+void SwitchInputBridge::setDualPadAuto(bool enabled) {
+    m_dualPadAuto.store(enabled);
 }
 
 void SwitchInputBridge::setInvertStickY(bool invert) {
@@ -680,11 +717,17 @@ void SwitchInputBridge::setOverlayButtonRects(bool visible, TouchHitRect leftBtn
 void SwitchInputBridge::workerLoop() {
 #if defined(__SWITCH__) && !defined(LEVELUP_HOST_TEST)
     PadState padHandheld{};
-    PadState padNo1{};
-    PadState padNo2{};
+    PadState padWireless[4]{};
     padInitialize(&padHandheld, HidNpadIdType_Handheld);
-    padInitialize(&padNo1, HidNpadIdType_No1);
-    padInitialize(&padNo2, HidNpadIdType_No2);
+    const HidNpadIdType wirelessIds[4] = {
+        HidNpadIdType_No1,
+        HidNpadIdType_No2,
+        HidNpadIdType_No3,
+        HidNpadIdType_No4,
+    };
+    for (int i = 0; i < 4; ++i) {
+        padInitialize(&padWireless[i], wirelessIds[i]);
+    }
     hidInitializeTouchScreen();
 
     HidSixAxisSensorHandle gyroHandheldHandle{};
@@ -727,6 +770,8 @@ void SwitchInputBridge::workerLoop() {
     int64_t lastSendMs2 = 0;
     bool wasP2Sending = false;
     bool lastNotifiedP2 = false;
+    bool hasPrevRouting = false;
+    DualPadRouting prevRouting{};
     int64_t lastGyroMs = 0;
     int64_t lastGyroLogMs = 0;
     uint64_t lastGyroSampleNum = 0;
@@ -766,24 +811,51 @@ void SwitchInputBridge::workerLoop() {
         if (cb) cb(connected);
     };
 
+    auto fireRoutingChanged = [&](const DualPadRouting& r) {
+        RoutingChangedFn cb;
+        {
+            std::lock_guard lock(m_cbMu);
+            cb = m_routingCb;
+        }
+        if (cb) cb(r);
+    };
+
     auto nextTick = std::chrono::steady_clock::now();
 
     while (m_running.load()) {
         padUpdate(&padHandheld);
-        padUpdate(&padNo1);
-        padUpdate(&padNo2);
+        bool wirelessConn[4] = {false, false, false, false};
+        for (int i = 0; i < 4; ++i) {
+            padUpdate(&padWireless[i]);
+            wirelessConn[i] = (padWireless[i].style_set != 0);
+        }
 
+        const bool handheldActive = (padHandheld.active_handheld != 0);
+        const uint16_t curVPad2 = m_vpadId2.load();
         const DualPadRouting routing = resolveDualPadRouting(
-            padHandheld.active_handheld != 0,
-            padNo1.style_set != 0,
-            padNo2.style_set != 0,
-            m_splitHandheldNo1.load());
+            handheldActive, wirelessConn, m_dualPadAuto.load(), curVPad2 > 0);
 
-        const bool p2Now = routing.p2Connected();
-        m_p2Connected.store(p2Now);
-        if (p2Now != lastNotifiedP2) {
-            lastNotifiedP2 = p2Now;
-            fireP2Presence(p2Now);
+        if (!hasPrevRouting || !(routing == prevRouting)) {
+            hasPrevRouting = true;
+            prevRouting = routing;
+            logInfo("[Input] routing: hh=" + std::to_string(handheldActive ? 1 : 0) +
+                    " w=[" + std::to_string(wirelessConn[0] ? 1 : 0) + "," +
+                    std::to_string(wirelessConn[1] ? 1 : 0) + "," +
+                    std::to_string(wirelessConn[2] ? 1 : 0) + "," +
+                    std::to_string(wirelessConn[3] ? 1 : 0) + "]" +
+                    " -> p1=(hh=" + std::to_string(routing.p1HasHandheld ? 1 : 0) +
+                    ",w=" + std::to_string(routing.p1WirelessSlot) + ")" +
+                    " p2=(w=" + std::to_string(routing.p2WirelessSlot) + ")" +
+                    " p2Hw=" + std::to_string(routing.p2HardwarePresent ? 1 : 0) +
+                    " vpad2=" + std::to_string(curVPad2));
+            fireRoutingChanged(routing);
+        }
+
+        const bool p2HwNow = routing.p2HardwarePresent;
+        m_p2Connected.store(p2HwNow);
+        if (p2HwNow != lastNotifiedP2) {
+            lastNotifiedP2 = p2HwNow;
+            fireP2Presence(p2HwNow);
         }
 
         // Collect 1P input according to routing
@@ -795,10 +867,11 @@ void SwitchInputBridge::workerLoop() {
             stL = padGetStickPos(&padHandheld, 0);
             stR = padGetStickPos(&padHandheld, 1);
         }
-        if (routing.p1HasNo1) {
-            btns |= padGetButtons(&padNo1);
-            const auto nL = padGetStickPos(&padNo1, 0);
-            const auto nR = padGetStickPos(&padNo1, 1);
+        if (routing.p1WirelessSlot >= 0 && routing.p1WirelessSlot < 4) {
+            PadState& p1w = padWireless[routing.p1WirelessSlot];
+            btns |= padGetButtons(&p1w);
+            const auto nL = padGetStickPos(&p1w, 0);
+            const auto nR = padGetStickPos(&p1w, 1);
             if (std::abs(nL.x) > std::abs(stL.x)) stL.x = nL.x;
             if (std::abs(nL.y) > std::abs(stL.y)) stL.y = nL.y;
             if (std::abs(nR.x) > std::abs(stR.x)) stR.x = nR.x;
@@ -809,14 +882,11 @@ void SwitchInputBridge::workerLoop() {
         u64 btns2 = 0;
         HidAnalogStickState stL2{};
         HidAnalogStickState stR2{};
-        if (routing.p2HasNo2) {
-            btns2 = padGetButtons(&padNo2);
-            stL2 = padGetStickPos(&padNo2, 0);
-            stR2 = padGetStickPos(&padNo2, 1);
-        } else if (routing.p2HasNo1) {
-            btns2 = padGetButtons(&padNo1);
-            stL2 = padGetStickPos(&padNo1, 0);
-            stR2 = padGetStickPos(&padNo1, 1);
+        if (routing.p2WirelessSlot >= 0 && routing.p2WirelessSlot < 4) {
+            PadState& p2w = padWireless[routing.p2WirelessSlot];
+            btns2 = padGetButtons(&p2w);
+            stL2 = padGetStickPos(&p2w, 0);
+            stR2 = padGetStickPos(&p2w, 1);
         }
 
         const int64_t nowMs = unixMillisNow();
@@ -857,15 +927,15 @@ void SwitchInputBridge::workerLoop() {
             if (gyroMode != GyroMode::Off) {
                 HidSixAxisSensorHandle activeGyro{};
                 bool gyroHandleReady = false;
-                if (padHandheld.active_handheld && hasGyroHandheld) {
+                if (routing.p1HasHandheld && handheldActive && hasGyroHandheld) {
                     activeGyro = gyroHandheldHandle;
                     gyroHandleReady = true;
-                } else if (padNo1.style_set != 0) {
-                    if ((padNo1.style_set & HidNpadStyleTag_NpadFullKey) != 0 && hasGyroFullKey) {
+                } else if (routing.p1WirelessSlot == 0 && padWireless[0].style_set != 0) {
+                    if ((padWireless[0].style_set & HidNpadStyleTag_NpadFullKey) != 0 && hasGyroFullKey) {
                         activeGyro = gyroFullKeyHandle;
                         gyroHandleReady = true;
-                    } else if ((padNo1.style_set & HidNpadStyleTag_NpadJoyDual) != 0 && hasGyroJoyDual) {
-                        const u64 attrib = padGetAttributes(&padNo1);
+                    } else if ((padWireless[0].style_set & HidNpadStyleTag_NpadJoyDual) != 0 && hasGyroJoyDual) {
+                        const u64 attrib = padGetAttributes(&padWireless[0]);
                         if ((attrib & HidNpadAttribute_IsRightConnected) != 0) {
                             activeGyro = gyroJoyDualHandles[1];
                             gyroHandleReady = true;
@@ -1004,14 +1074,14 @@ void SwitchInputBridge::workerLoop() {
 
             const uint16_t vpad1 = m_vpadId.load();
             const uint16_t vpad2 = m_vpadId2.load();
-            const bool p2Active = p2Now && vpad2 > 0;
-            const uint16_t activeMask = p2Active ? 0x0003U : 0x0001U;
+            const bool p2Active = routing.p2Connected() && vpad2 > 0;
+            const uint16_t activeCount = p2Active ? 2U : 1U;
 
             if (cur != lastState || (nowMs - lastSendMs) >= 100) {
                 lastState = cur;
                 lastSendMs = nowMs;
                 sendPkt(buildGamepadPacket(
-                    nextSeq(), static_cast<uint64_t>(nowMs), vpad1, cur, activeMask));
+                    nextSeq(), static_cast<uint64_t>(nowMs), vpad1, cur, activeCount));
             }
 
             if (p2Active) {
@@ -1022,7 +1092,7 @@ void SwitchInputBridge::workerLoop() {
                     lastSendMs2 = nowMs;
                     wasP2Sending = true;
                     sendPkt(buildGamepadPacket(
-                        nextSeq(), static_cast<uint64_t>(nowMs), vpad2, cur2, activeMask));
+                        nextSeq(), static_cast<uint64_t>(nowMs), vpad2, cur2, activeCount));
                 }
             } else if (wasP2Sending) {
                 wasP2Sending = false;
@@ -1030,7 +1100,7 @@ void SwitchInputBridge::workerLoop() {
                 lastSendMs2 = nowMs;
                 if (vpad2 > 0) {
                     sendPkt(buildGamepadPacket(
-                        nextSeq(), static_cast<uint64_t>(nowMs), vpad2, GamepadState{}, 0x0001U));
+                        nextSeq(), static_cast<uint64_t>(nowMs), vpad2, GamepadState{}, 1));
                 }
             }
 

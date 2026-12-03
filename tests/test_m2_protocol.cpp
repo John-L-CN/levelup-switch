@@ -90,6 +90,8 @@ int main() {
         assert(stJson.find(R"("clientSupportHevc":0)") != std::string::npos);
         assert(stJson.find(R"("vibration":true)") != std::string::npos);
         assert(stJson.find(R"("clientType":"switch-handheld")") != std::string::npos);
+        assert(stJson.find(R"("vpadNum":1)") != std::string::npos);
+        assert(stJson.find(R"("vpadRequestBody")") != std::string::npos);
 
         const auto pbLaunch = buildLaunchGameProto(
             "opaque-pro-data", 274, devJson, stJson, 1700000000123LL, "Req_1");
@@ -109,6 +111,7 @@ int main() {
         assert(getFieldString(lf, 3) == "opaque-pro-data");
         assert(getFieldString(lf, 7) == devJson);
         assert(getFieldString(lf, 8) == stJson);
+        assert(getFieldU64(lf, 10) == 65535ULL);
 
         // Synthetic GameResource: ipv4="203.0.113.10", portBase=123 -> basePort=12300
         std::vector<uint8_t> resPb;
@@ -197,6 +200,81 @@ int main() {
     const std::string rnd1 = randomHex32();
     const std::string rnd2 = randomHex32();
     assert(rnd1.size() == 32 && rnd2.size() == 32 && rnd1 != rnd2);
+
+    // 7. Android-aligned vPad lifecycle: GameResource vpadInfo, BE dpadId/free, Edge /addVPad2 & /removeVPad2
+    {
+        std::vector<uint8_t> pad1Pb;
+        appendVarintField(pad1Pb, 1, 1);
+        appendVarintField(pad1Pb, 2, 0);
+        appendStringField(pad1Pb, 3, "cert-1");
+        std::vector<uint8_t> pad2Pb;
+        appendVarintField(pad2Pb, 1, 2);
+        appendVarintField(pad2Pb, 2, 1);
+        appendStringField(pad2Pb, 3, "cert-2");
+
+        std::vector<uint8_t> resPb;
+        appendStringField(resPb, 1, "203.0.113.20");
+        appendVarintField(resPb, 2, 124);
+        appendBytesField(resPb, 13, pad1Pb);
+        appendBytesField(resPb, 13, pad2Pb);
+        appendVarintField(resPb, 14, 2);
+
+        GameResource gr;
+        assert(parseGameResource(resPb.data(), resPb.size(), gr));
+        assert(gr.vpadTotal == 2);
+        assert(gr.vpadInfo.size() == 2);
+        assert(gr.vpadInfo[0].vpadId == 1 && gr.vpadInfo[0].dpadId == 0 && gr.vpadInfo[0].vpadCert == "cert-1");
+        assert(gr.vpadInfo[1].vpadId == 2 && gr.vpadInfo[1].dpadId == 1 && gr.vpadInfo[1].vpadCert == "cert-2");
+
+        const auto p2Alloc = buildAllocVPadReq("tok", "", 65535, 0, 1700000000999LL, "AllocP2", 1);
+        std::vector<ProtoField> af;
+        assert(parseFields(p2Alloc.data(), p2Alloc.size(), af));
+        assert(getFieldU64(af, 2) == 65535ULL);
+        assert(getFieldU64(af, 4) == 1ULL); // dpadId
+        assert(getFieldU64(af, 5) == 0ULL); // usage = Local(0)
+
+        std::vector<uint8_t> errSub;
+        appendVarintField(errSub, 1, 0);
+        std::vector<uint8_t> rspPb;
+        appendBytesField(rspPb, 2, errSub);
+        appendVarintField(rspPb, 3, 2);
+        appendVarintField(rspPb, 4, 1);
+        const auto rsp = parseAllocVPadRsp(rspPb.data(), rspPb.size());
+        assert(rsp.ok && rsp.errcode == 0 && rsp.vpadId == 2 && rsp.dpadId == 1);
+
+        const auto freePb = buildFreeVPadReq("tok", 2, 1, 1700000001000LL);
+        std::vector<ProtoField> ff;
+        assert(parseFields(freePb.data(), freePb.size(), ff));
+        assert(getFieldU64(ff, 2) == 2ULL);
+        assert(getFieldU64(ff, 3) == 1ULL);
+
+        EdgeLaunchResult er;
+        assert(parseEdgeLaunchResponse(
+            R"({"cSessionId":"cs-edge","webrtcSignalingPort":12445,"vpadReponseBody":{"vpadCapability":1,"maxVpadNum":2}})",
+            12400, er));
+        assert(er.cSessionId == "cs-edge");
+        assert(er.signalingPort == 12445);
+        assert(er.vpadCapability == 1);
+        assert(er.maxVpadNum == 2);
+
+        const auto addJson = nlohmann::json::parse(
+            buildEdgeAddVPadBodyJson("flow-x", "cs-edge", 1, "Switch-P2"));
+        assert(addJson.at("flowId") == "flow-x");
+        assert(addJson.at("cSessionId") == "cs-edge");
+        assert(addJson.at("dpadId") == 1);
+        assert(addJson.at("vpadName") == "Switch-P2");
+
+        EdgeVPadResult vpRes;
+        assert(parseEdgeAddVPadResponse(R"({"retCode":0,"codeDesc":"ok","vpadId":2,"dpadId":1})", vpRes));
+        assert(vpRes.retCode == 0 && vpRes.vpadId == 2 && vpRes.dpadId == 1);
+
+        const auto remJson = nlohmann::json::parse(
+            buildEdgeRemoveVPadBodyJson("flow-x", "cs-edge", 2, 1));
+        assert(remJson.at("flowId") == "flow-x");
+        assert(remJson.at("cSessionId") == "cs-edge");
+        assert(remJson.at("vpadId") == 2);
+        assert(remJson.at("dpadId") == 1);
+    }
 
     std::cout << "test_m2_protocol: ALL PASSED\n";
     return 0;

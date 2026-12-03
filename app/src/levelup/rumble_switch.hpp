@@ -101,7 +101,7 @@ class RumbleSwitch {
     void setEnabled(bool enabled);
     void setStrengthPercent(int percent); // 0..100
     void setPlayerVPadIds(uint16_t vpad1, uint16_t vpad2);
-    void setSplitHandheldNo1(bool split);
+    void setPadRouting(bool p1HasHandheld, int p1WirelessSlot, int p2WirelessSlot);
     bool isActive() const { return m_active.load(); }
 
   private:
@@ -115,7 +115,9 @@ class RumbleSwitch {
     std::atomic<bool> m_active{false};
     std::atomic<uint16_t> m_vpadId1{1};
     std::atomic<uint16_t> m_vpadId2{0};
-    std::atomic<bool> m_splitHandheldNo1{false};
+    std::atomic<bool> m_p1HasHandheld{true};
+    std::atomic<int> m_p1WirelessSlot{0};
+    std::atomic<int> m_p2WirelessSlot{-1};
     std::thread m_thread;
 
     // 最近一次真正写入的幅值 + 重放时间戳：每 ~250ms 重放一次，用来压掉

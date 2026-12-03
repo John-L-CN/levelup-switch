@@ -18,6 +18,8 @@ constexpr uint32_t kCmdReqExitGame = 9;
 constexpr uint32_t kCmdNtfGameStatus = 17;
 constexpr uint32_t kCmdReqAllocVPad = 33;
 constexpr uint32_t kCmdRspAllocVPad = 34;
+constexpr uint32_t kCmdReqFreeVPad = 35;
+constexpr uint32_t kCmdRspFreeVPad = 36;
 constexpr uint32_t kCmdNtfStreamStatus = 37;
 constexpr uint32_t kCmdCfmStreamStatus = 38;
 constexpr uint32_t kCmdReqRecycleVPad = 43;
@@ -37,6 +39,12 @@ struct CGMessage {
     std::vector<uint8_t> payload;
 };
 
+struct PadInfo {
+    int vpadId = 0;
+    int dpadId = 0;
+    std::string vpadCert;
+};
+
 struct GameResource {
     std::string ipv4;
     std::string ipv6;
@@ -44,6 +52,8 @@ struct GameResource {
     std::string aSessionId;
     std::string vSessionId;
     std::string cSessionId;
+    std::vector<PadInfo> vpadInfo;
+    int vpadTotal = 0;
     std::map<std::string, uint64_t> ports;
 };
 
@@ -55,6 +65,7 @@ struct HeartbeatRsp {
 struct AllocVPadRsp {
     bool ok = false;
     int vpadId = 0;
+    int dpadId = 0;
     int errcode = 0;
 };
 
@@ -98,9 +109,14 @@ std::vector<uint8_t> buildAllocVPadReq(std::string_view token,
                                        int padIndex,
                                        int usage,
                                        int64_t timestampMs = 0,
-                                       std::string_view requestId = {});
+                                       std::string_view requestId = {},
+                                       int dpadId = 0);
 AllocVPadRsp parseAllocVPadRsp(const uint8_t* data, size_t len);
 
+std::vector<uint8_t> buildFreeVPadReq(std::string_view token,
+                                      int vpadId,
+                                      int dpadId = 0,
+                                      int64_t timestampMs = 0);
 std::vector<uint8_t> buildRecycleVPadReq(std::string_view token, int vpadId, int64_t timestampMs = 0);
 std::vector<uint8_t> buildExitGameReq(std::string_view token, int64_t pkgName, int64_t timestampMs = 0);
 

@@ -113,11 +113,13 @@ std::vector<uint8_t> buildHeartbeatPacket(uint64_t tsMs) {
 
 std::vector<uint8_t> buildGamepadPacket(uint32_t seq,
                                         uint64_t tsMs,
-                                        uint16_t controller,
+                                        uint16_t vpadId,
                                         const GamepadState& st,
-                                        uint16_t activeGamepadMask) {
+                                        uint16_t activeControllerCount) {
     // inner = 34 bytes before 12-byte tail -> 46 bytes total inside wrapPacket -> 54 bytes total with 8-byte header
-    // Note Go's Gamepad produces inner=34+12=46 bytes, wrapped to 54 bytes!
+    // Matches Android PacketCreator.a(short s=activeControllerCount, short s2=vpadId, ...):
+    //   inner[10..11] = activeControllerCount (1 for solo, 2 for dual-pad)
+    //   inner[12..13] = vpadId (assigned per pad: 1 for P1, 2 for P2, ...)
     std::vector<uint8_t> inner;
     inner.reserve(46);
 
@@ -134,11 +136,11 @@ std::vector<uint8_t> buildGamepadPacket(uint32_t seq,
     inner.push_back(26);
     inner.push_back(0);
 
-    inner.push_back(static_cast<uint8_t>(controller & 0xFFU));
-    inner.push_back(static_cast<uint8_t>((controller >> 8U) & 0xFFU));
+    inner.push_back(static_cast<uint8_t>(activeControllerCount & 0xFFU));
+    inner.push_back(static_cast<uint8_t>((activeControllerCount >> 8U) & 0xFFU));
 
-    inner.push_back(static_cast<uint8_t>(activeGamepadMask & 0xFFU));
-    inner.push_back(static_cast<uint8_t>((activeGamepadMask >> 8U) & 0xFFU)); // activeGamepadMask
+    inner.push_back(static_cast<uint8_t>(vpadId & 0xFFU));
+    inner.push_back(static_cast<uint8_t>((vpadId >> 8U) & 0xFFU));
 
     inner.push_back(20);
     inner.push_back(0);

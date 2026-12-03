@@ -315,11 +315,8 @@ struct SwitchVibrationState {
     bool handheldInit = false;
     HidVibrationDeviceHandle handheld[2]{};
 
-    u32 no1Style = 0;
-    HidVibrationDeviceHandle no1[2]{};
-
-    u32 no2Style = 0;
-    HidVibrationDeviceHandle no2[2]{};
+    u32 wirelessStyle[4]{};
+    HidVibrationDeviceHandle wireless[4][2]{};
 
     // NOTE (docked rumble fix): Horizon 在插/拔底座的瞬间会重新枚举 HID 震动设备。旧句柄上
     // 最后一次写入的非零幅值会被新枚举的设备沿用，而我们的合批器以为「已经发过同样的值」
@@ -351,13 +348,11 @@ void hardZeroAll(SwitchVibrationState* hw) {
         writeVibrationZero(hw->handheld, 2);
         hw->handheldInit = false;
     }
-    if (hw->no1Style != 0) {
-        writeVibrationZero(hw->no1, 2);
-        hw->no1Style = 0;
-    }
-    if (hw->no2Style != 0) {
-        writeVibrationZero(hw->no2, 2);
-        hw->no2Style = 0;
+    for (int i = 0; i < 4; ++i) {
+        if (hw->wirelessStyle[i] != 0) {
+            writeVibrationZero(hw->wireless[i], 2);
+            hw->wirelessStyle[i] = 0;
+        }
     }
 }
 
@@ -682,8 +677,10 @@ void RumbleSwitch::setPlayerVPadIds(uint16_t vpad1, uint16_t vpad2) {
     m_vpadId2.store(vpad2);
 }
 
-void RumbleSwitch::setSplitHandheldNo1(bool split) {
-    m_splitHandheldNo1.store(split);
+void RumbleSwitch::setPadRouting(bool p1HasHandheld, int p1WirelessSlot, int p2WirelessSlot) {
+    m_p1HasHandheld.store(p1HasHandheld);
+    m_p1WirelessSlot.store(p1WirelessSlot);
+    m_p2WirelessSlot.store(p2WirelessSlot);
 }
 
 void RumbleSwitch::workerLoop() {
@@ -754,41 +751,52 @@ void RumbleSwitch::applyHardwareVibration(size_t playerIdx, float lowAmp, float 
         {cLow, 160.0f, cHigh, 320.0f},
     };
 
-    const bool no2Connected = (hidGetNpadStyleSet(HidNpadIdType_No2) != 0);
-    const bool splitNo1ToP2 =
-        !no2Connected && m_splitHandheldNo1.load() &&
-        (hidGetNpadStyleSet(HidNpadIdType_Handheld) != 0);
+    static constexpr HidNpadIdType kWirelessIds[4] = {
+        HidNpadIdType_No1, HidNpadIdType_No2, HidNpadIdType_No3, HidNpadIdType_No4
+    };
+    static constexpr const char* kWirelessTags[4] = {"no1", "no2", "no3", "no4"};
+
+    const bool p1HasHandheld = m_p1HasHandheld.load();
+    const int p1Slot = m_p1WirelessSlot.load();
+    const int p2Slot = m_p2WirelessSlot.load();
 
     if (playerIdx == 0) {
-        if (!hw->handheldInit) {
-            const Result rc = hidInitializeVibrationDevices(
-                hw->handheld, 2, HidNpadIdType_Handheld, HidNpadStyleTag_NpadHandheld);
-            hw->handheldInit = true;
-            if (R_FAILED(rc)) {
-                logWarn("[Rumble] handheld vibrator activate rc=0x" +
-                        std::to_string(static_cast<unsigned>(rc)) + " (handles still usable)");
+        if (p1HasHandheld && hidGetNpadStyleSet(HidNpadIdType_Handheld) != 0) {
+            if (!hw->handheldInit) {
+                const Result rc = hidInitializeVibrationDevices(
+                    hw->handheld, 2, HidNpadIdType_Handheld, HidNpadStyleTag_NpadHandheld);
+                hw->handheldInit = true;
+                if (R_FAILED(rc)) {
+                    logWarn("[Rumble] handheld vibrator activate rc=0x" +
+                            std::to_string(static_cast<unsigned>(rc)) + " (handles still usable)");
+                }
             }
+            hidSendVibrationValues(hw->handheld, vals, 2);
         }
-        hidSendVibrationValues(hw->handheld, vals, 2);
-
-        if (!splitNo1ToP2) {
-            syncNpadVibration(HidNpadIdType_No1, hw->no1Style, hw->no1, vals, "no1");
+        if (p1Slot >= 0 && p1Slot < 4) {
+            syncNpadVibration(kWirelessIds[p1Slot], hw->wirelessStyle[p1Slot],
+                              hw->wireless[p1Slot], vals, kWirelessTags[p1Slot]);
         }
     } else {
-        if (no2Connected) {
-            syncNpadVibration(HidNpadIdType_No2, hw->no2Style, hw->no2, vals, "no2");
-        } else if (splitNo1ToP2) {
-            syncNpadVibration(HidNpadIdType_No1, hw->no1Style, hw->no1, vals, "no1-p2");
+        if (p2Slot >= 0 && p2Slot < 4) {
+            syncNpadVibration(kWirelessIds[p2Slot], hw->wirelessStyle[p2Slot],
+                              hw->wireless[p2Slot], vals, kWirelessTags[p2Slot]);
         }
     }
 
     const bool active = (cLow > 0.0f || cHigh > 0.0f);
     if (active && !hw->activeLogged[playerIdx]) {
         hw->activeLogged[playerIdx] = true;
+        const std::string p1SlotStr = (p1Slot >= 0 && p1Slot < 4)
+                                          ? ("0x" + std::to_string(static_cast<unsigned>(hw->wirelessStyle[p1Slot])))
+                                          : "none";
+        const std::string p2SlotStr = (p2Slot >= 0 && p2Slot < 4)
+                                          ? ("0x" + std::to_string(static_cast<unsigned>(hw->wirelessStyle[p2Slot])))
+                                          : "none";
         logInfo("[Rumble] p" + std::to_string(playerIdx + 1) +
                 " drive low=" + std::to_string(cLow) + " high=" + std::to_string(cHigh) +
-                " no1Style=0x" + std::to_string(static_cast<unsigned>(hw->no1Style)) +
-                " no2Style=0x" + std::to_string(static_cast<unsigned>(hw->no2Style)));
+                " p1Slot=" + std::to_string(p1Slot) + "(" + p1SlotStr + ")" +
+                " p2Slot=" + std::to_string(p2Slot) + "(" + p2SlotStr + ")");
     } else if (!active) {
         hw->activeLogged[playerIdx] = false;
     }
