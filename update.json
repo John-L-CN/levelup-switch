@@ -5,8 +5,8 @@
   "filename": "LevelUp-NX-v0.4.4.nro",
   "size": 21025977,
   "sha256": "5b0c357687b7e98f28f32cc3b016b95deb599931a9c3070842da9a2d7b50f259",
-  "published_at": "2026-12-03T17:46:18Z",
-  "changelog": "- 按安卓官方协议彻底重构双手柄（1P + 2P）支持，修复双柄同被识别为 1P：\n- 修正 46 字节手柄控制包头部字段顺序：对照安卓 lp-sdk，offset 10..11 为当前活跃手柄总数（1 或 2），offset 12..13 为该手柄自身的 vpadId（此前沿用 go-client 顺序写反，导致服务端把 2P 当作 1P）。\n- 补全边缘节点与网关 vPad 全套生命周期：支持 /launch 返回 vpadReponseBody 后走边缘 POST /addVPad2 / /removeVPad2（并解析 cmd=17 预分配 vpadInfo、BE cmd=33 dpadId / cmd=35 FreeVPad 兜底与 streamInfo vpadNum 声明）。\n- 支持扫描 Handheld + No1~No4 任意两套正常手柄组合：双无线手柄、或掌机合体 + 外接手柄在双人游戏时默认自动分配 1P + 2P；串流暂停菜单可切换「自动（支持双人）」/「单人（合并为 1P）」，状态栏实时显示 1P=#id · 2P=#id / 不可用(限单手柄)，HD 震动同步路由至全部无线槽位。",
+  "published_at": "2026-12-03T20:31:11Z",
+  "changelog": "- 修复双手柄同被识别为 1P 的问题，正式支持双人同屏游玩：\n- 双无线手柄、或掌机加外接手柄，在双人游戏中默认自动分配为 1P 与 2P，并支持各自独立震动。\n- 串流暂停菜单支持在「自动（支持双人）」与「单人（合并为 1P）」之间切换，顶部状态栏可查看 1P / 2P 连接状态。",
   "mirrors": [
     {
       "name": "Cloudflare CDN (主节点 · 压缩)",
