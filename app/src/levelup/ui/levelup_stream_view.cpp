@@ -1265,9 +1265,21 @@ void LevelUpStreamView::openPauseOverlay() {
     });
     panel->addView(kbBtn);
 
-    auto* rumbleBtn = makeButton(
-        std::string("HD 手柄震动：") + (m_cfg.rumbleEnabled ? "开" : "关"),
-        &brls::BUTTONSTYLE_DEFAULT);
+    auto makeHalfButton = [](const std::string& label) {
+        auto* btn = new brls::Button();
+        btn->setStyle(&brls::BUTTONSTYLE_DEFAULT);
+        btn->setText(label);
+        btn->setHeight(42.0f);
+        btn->setWidthPercentage(49.0f);
+        return btn;
+    };
+
+    auto* rumbleRow = new brls::Box(brls::Axis::ROW);
+    rumbleRow->setJustifyContent(brls::JustifyContent::SPACE_BETWEEN);
+    rumbleRow->setMargins(4.0f, 0.0f, 4.0f, 0.0f);
+
+    auto* rumbleBtn = makeHalfButton(
+        std::string("HD 震动：") + (m_cfg.rumbleEnabled ? "开" : "关"));
     rumbleBtn->registerClickAction([self, alive, rumbleBtn](brls::View*) {
         if (!alive->load()) {
             return true;
@@ -1278,10 +1290,32 @@ void LevelUpStreamView::openPauseOverlay() {
         if (self->m_onConfigChanged) {
             self->m_onConfigChanged(self->m_cfg);
         }
-        rumbleBtn->setText(std::string("HD 手柄震动：") + (self->m_cfg.rumbleEnabled ? "开" : "关"));
+        rumbleBtn->setText(std::string("HD 震动：") + (self->m_cfg.rumbleEnabled ? "开" : "关"));
         return true;
     });
-    panel->addView(rumbleBtn);
+    rumbleRow->addView(rumbleBtn);
+
+    auto* rumbleStrengthBtn = makeHalfButton(
+        "震动强度：" + std::to_string(std::clamp(m_cfg.rumbleStrength, 0, 100)) + "%");
+    rumbleStrengthBtn->registerClickAction([self, alive, rumbleStrengthBtn](brls::View*) {
+        if (!alive->load()) {
+            return true;
+        }
+        constexpr int kSteps[5] = {0, 25, 50, 75, 100};
+        const int cur = std::clamp(self->m_cfg.rumbleStrength, 0, 100);
+        const int curIdx = std::clamp((cur + 12) / 25, 0, 4);
+        const int nextStrength = kSteps[(curIdx + 1) % 5];
+        self->m_cfg.rumbleStrength = nextStrength;
+        self->m_orchestrator.setRumbleStrengthPercent(nextStrength);
+        self->m_store.saveConfig(self->m_cfg);
+        if (self->m_onConfigChanged) {
+            self->m_onConfigChanged(self->m_cfg);
+        }
+        rumbleStrengthBtn->setText("震动强度：" + std::to_string(nextStrength) + "%");
+        return true;
+    });
+    rumbleRow->addView(rumbleStrengthBtn);
+    panel->addView(rumbleRow);
 
     auto* layoutBtn = makeButton(
         std::string("按键布局：") + abxyLayoutShortLabel(m_cfg.abxyLayoutMode),
@@ -1323,15 +1357,6 @@ void LevelUpStreamView::openPauseOverlay() {
     auto* gyroRow1 = new brls::Box(brls::Axis::ROW);
     gyroRow1->setJustifyContent(brls::JustifyContent::SPACE_BETWEEN);
     gyroRow1->setMargins(4.0f, 0.0f, 4.0f, 0.0f);
-
-    auto makeHalfButton = [](const std::string& label) {
-        auto* btn = new brls::Button();
-        btn->setStyle(&brls::BUTTONSTYLE_DEFAULT);
-        btn->setText(label);
-        btn->setHeight(42.0f);
-        btn->setWidthPercentage(49.0f);
-        return btn;
-    };
 
     auto* gyroModeBtn = makeHalfButton(
         std::string("陀螺仪：") + gyroModeShortLabel(m_cfg.gyroMode));

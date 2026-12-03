@@ -637,7 +637,7 @@ brls::View* LevelUpLobbyActivity::createContentView() {
     m_creditBar->addView(biliBadge);
 
     m_creditPrefix = new brls::Label();
-    m_creditPrefix->setText("B站 UP主：");
+    m_creditPrefix->setText("UP主 ");
     m_creditPrefix->setFontSize(12.5f);
     m_creditPrefix->setSingleLine(true);
     m_creditBar->addView(m_creditPrefix);
@@ -649,7 +649,7 @@ brls::View* LevelUpLobbyActivity::createContentView() {
     m_creditBar->addView(m_creditName);
 
     m_creditSuffix = new brls::Label();
-    m_creditSuffix->setText("  ·  客户端由 UP 主制作分享，欢迎关注支持");
+    m_creditSuffix->setText(" · QQ群 1103495881");
     m_creditSuffix->setFontSize(12.0f);
     m_creditSuffix->setSingleLine(true);
     m_creditBar->addView(m_creditSuffix);
@@ -664,7 +664,7 @@ brls::View* LevelUpLobbyActivity::createContentView() {
         if (++m_creditTapCount >= 20) {
             m_qMenuUnlocked = true;
         }
-        brls::Application::notify("B站 搜索：牛巨眼");
+        brls::Application::notify("B站：牛巨眼 · 官方QQ群：1103495881");
         return true;
     });
     m_creditBar->addGestureRecognizer(new brls::TapGestureRecognizer(m_creditBar));
