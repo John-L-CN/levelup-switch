@@ -318,6 +318,9 @@ struct SwitchVibrationState {
     u32 no1Style = 0;
     HidVibrationDeviceHandle no1[2]{};
 
+    u32 no2Style = 0;
+    HidVibrationDeviceHandle no2[2]{};
+
     // NOTE (docked rumble fix): Horizon 在插/拔底座的瞬间会重新枚举 HID 震动设备。旧句柄上
     // 最后一次写入的非零幅值会被新枚举的设备沿用，而我们的合批器以为「已经发过同样的值」
     // 直接 dedupe 掉，于是手柄在入坞后一直震、再也收不到归零指令。这里记录 applet 模式，
@@ -326,7 +329,7 @@ struct SwitchVibrationState {
     bool modeKnown = false;
 
     // 诊断用：只在 0 -> 非0 的边沿打一条日志，避免 60Hz 刷屏。
-    bool activeLogged = false;
+    bool activeLogged[2] = {false, false};
 };
 
 void writeVibrationZero(const HidVibrationDeviceHandle* handles, int count) {
@@ -351,6 +354,50 @@ void hardZeroAll(SwitchVibrationState* hw) {
     if (hw->no1Style != 0) {
         writeVibrationZero(hw->no1, 2);
         hw->no1Style = 0;
+    }
+    if (hw->no2Style != 0) {
+        writeVibrationZero(hw->no2, 2);
+        hw->no2Style = 0;
+    }
+}
+
+void syncNpadVibration(HidNpadIdType id,
+                       u32& cachedStyle,
+                       HidVibrationDeviceHandle* handles,
+                       const HidVibrationValue vals[2],
+                       const char* tag) {
+    const u32 curStyle = hidGetNpadStyleSet(id);
+    u32 desiredTag = 0;
+    if (curStyle & HidNpadStyleTag_NpadFullKey) {
+        desiredTag = HidNpadStyleTag_NpadFullKey;
+    } else if (curStyle & HidNpadStyleTag_NpadJoyDual) {
+        desiredTag = HidNpadStyleTag_NpadJoyDual;
+    }
+
+    if (desiredTag != 0 && desiredTag != cachedStyle) {
+        if (cachedStyle != 0) {
+            // style 变了（例如入坞 JoyDual -> FullKey）：先把旧句柄残留幅值清零，否则它一直震。
+            writeVibrationZero(handles, 2);
+            cachedStyle = 0;
+        }
+        const Result rc = hidInitializeVibrationDevices(
+            handles, 2, id, static_cast<HidNpadStyleTag>(desiredTag));
+        cachedStyle = desiredTag;
+        if (R_FAILED(rc)) {
+            logWarn(std::string("[Rumble] ") + tag + " vibrator activate rc=0x" +
+                    std::to_string(static_cast<unsigned>(rc)) + " style=0x" +
+                    std::to_string(static_cast<unsigned>(desiredTag)) + " (handles still usable)");
+        }
+        writeVibrationZero(handles, 2);
+    } else if (desiredTag == 0) {
+        if (cachedStyle != 0) {
+            writeVibrationZero(handles, 2);
+            cachedStyle = 0;
+        }
+    }
+
+    if (cachedStyle != 0) {
+        hidSendVibrationValues(handles, vals, 2);
     }
 }
 
@@ -539,13 +586,17 @@ void RumbleSwitch::start() {
     stop();
     {
         std::lock_guard lock(m_mu);
-        m_coalescer.reset();
+        m_coalescers[0].reset();
+        m_coalescers[1].reset();
 #if defined(__SWITCH__) && !defined(LEVELUP_HOST_TEST)
         if (!m_hwState) {
             m_hwState = new SwitchVibrationState();
         }
 #endif
     }
+    m_lastLowSent[0] = m_lastLowSent[1] = 0.0f;
+    m_lastHighSent[0] = m_lastHighSent[1] = 0.0f;
+    m_lastResendMs[0] = m_lastResendMs[1] = 0;
     m_active.store(false);
     m_running.store(true);
     // 会话开始：让空闲看门狗停止补零，交给云端震动包驱动。
@@ -561,14 +612,15 @@ void RumbleSwitch::stop() {
     if (m_thread.joinable()) {
         m_thread.join();
     }
-    applyHardwareVibration(0.0f, 0.0f);
+    applyHardwareVibration(0, 0.0f, 0.0f);
+    applyHardwareVibration(1, 0.0f, 0.0f);
     m_active.store(false);
 
 #if defined(__SWITCH__) && !defined(LEVELUP_HOST_TEST)
     std::lock_guard lock(m_mu);
     if (m_hwState) {
         auto* hw = static_cast<SwitchVibrationState*>(m_hwState);
-        // 退出串流时把所有登记过的句柄都显式清零（含上一次 style 的 No1 句柄），
+        // 退出串流时把所有登记过的句柄都显式清零（含上一次 style 的 No1/No2 句柄），
         // 否则拔插底座/换手柄后旧句柄上的残留幅值会让手柄继续震。
         hardZeroAll(hw);
         delete hw;
@@ -579,10 +631,12 @@ void RumbleSwitch::stop() {
 
 void RumbleSwitch::submit(const RumbleEvent& ev) {
     if (!m_running.load()) return;
+    const uint16_t v2 = m_vpadId2.load();
+    const size_t slot = (v2 > 0 && ev.controller == v2) ? 1 : 0;
     bool urgent = false;
     {
         std::lock_guard lock(m_mu);
-        urgent = m_coalescer.submit(ev.lowFreq, ev.highFreq, unixMillisNow());
+        urgent = m_coalescers[slot].submit(ev.lowFreq, ev.highFreq, unixMillisNow());
     }
     if (urgent) {
         m_cv.notify_one();
@@ -590,29 +644,46 @@ void RumbleSwitch::submit(const RumbleEvent& ev) {
 }
 
 void RumbleSwitch::forceZero() {
+    const int64_t nowMs = unixMillisNow();
     {
         std::lock_guard lock(m_mu);
-        m_coalescer.submit(0, 0, unixMillisNow());
+        m_coalescers[0].submit(0, 0, nowMs);
+        m_coalescers[1].submit(0, 0, nowMs);
     }
     m_cv.notify_one();
-    applyHardwareVibration(0.0f, 0.0f);
+    applyHardwareVibration(0, 0.0f, 0.0f);
+    applyHardwareVibration(1, 0.0f, 0.0f);
     m_active.store(false);
 }
 
 void RumbleSwitch::setEnabled(bool enabled) {
     {
         std::lock_guard lock(m_mu);
-        m_coalescer.setEnabled(enabled);
+        m_coalescers[0].setEnabled(enabled);
+        m_coalescers[1].setEnabled(enabled);
     }
     m_cv.notify_one();
 }
 
 void RumbleSwitch::setStrengthPercent(int percent) {
+    const float strength = static_cast<float>(std::clamp(percent, 0, 100)) / 100.0f;
     {
         std::lock_guard lock(m_mu);
-        m_coalescer.setStrength(static_cast<float>(std::clamp(percent, 0, 100)) / 100.0f);
+        m_coalescers[0].setStrength(strength);
+        m_coalescers[1].setStrength(strength);
     }
     m_cv.notify_one();
+}
+
+void RumbleSwitch::setPlayerVPadIds(uint16_t vpad1, uint16_t vpad2) {
+    if (vpad1 > 0) {
+        m_vpadId1.store(vpad1);
+    }
+    m_vpadId2.store(vpad2);
+}
+
+void RumbleSwitch::setSplitHandheldNo1(bool split) {
+    m_splitHandheldNo1.store(split);
 }
 
 void RumbleSwitch::workerLoop() {
@@ -623,52 +694,58 @@ void RumbleSwitch::workerLoop() {
         if (pollOperationModeChange(static_cast<SwitchVibrationState*>(m_hwState))) {
             {
                 std::lock_guard lock(m_mu);
-                m_coalescer.reset();
+                m_coalescers[0].reset();
+                m_coalescers[1].reset();
             }
-            applyHardwareVibration(0.0f, 0.0f);
+            applyHardwareVibration(0, 0.0f, 0.0f);
+            applyHardwareVibration(1, 0.0f, 0.0f);
             m_active.store(false);
         }
 #endif
 
-        float low = 0.0f;
-        float high = 0.0f;
-        bool shouldEmit = false;
-        int64_t waitMs = 100;
+        float low[2] = {0.0f, 0.0f};
+        float high[2] = {0.0f, 0.0f};
+        bool shouldEmit[2] = {false, false};
 
         {
             std::lock_guard lock(m_mu);
             const int64_t nowMs = unixMillisNow();
-            shouldEmit = m_coalescer.tick(nowMs, low, high);
-            waitMs = m_coalescer.nextWakeDelayMs(nowMs);
+            for (size_t i = 0; i < 2; ++i) {
+                shouldEmit[i] = m_coalescers[i].tick(nowMs, low[i], high[i]);
+            }
         }
 
-        if (shouldEmit) {
-            applyHardwareVibration(low, high);
-            m_active.store(low > 0.0f || high > 0.0f);
-            m_lastLowSent = low;
-            m_lastHighSent = high;
-            m_lastResendMs = unixMillisNow();
-        } else if (m_lastResendMs > 0 &&
-                   unixMillisNow() - m_lastResendMs >= 250) {
-            // 每 250ms 重放一次最近写入的幅值。手柄会记住最后一次写入的幅值，
-            // borealis 的 clearVibration() 在手柄 style 变化（取下/装回 Joy-Con、插拔底座）
-            // 时会误写 amp=320 的次共振信号；重放能把它在 250ms 内压回去。
-            applyHardwareVibration(m_lastLowSent, m_lastHighSent);
-            m_lastResendMs = unixMillisNow();
+        const int64_t nowAfterTick = unixMillisNow();
+        for (size_t i = 0; i < 2; ++i) {
+            if (shouldEmit[i]) {
+                applyHardwareVibration(i, low[i], high[i]);
+                m_lastLowSent[i] = low[i];
+                m_lastHighSent[i] = high[i];
+                m_lastResendMs[i] = nowAfterTick;
+            } else if (m_lastResendMs[i] > 0 &&
+                       nowAfterTick - m_lastResendMs[i] >= 250) {
+                // 每 250ms 重放一次最近写入的幅值。
+                applyHardwareVibration(i, m_lastLowSent[i], m_lastHighSent[i]);
+                m_lastResendMs[i] = nowAfterTick;
+            }
         }
+        m_active.store(m_lastLowSent[0] > 0.0f || m_lastHighSent[0] > 0.0f ||
+                       m_lastLowSent[1] > 0.0f || m_lastHighSent[1] > 0.0f);
 
         std::unique_lock lock(m_mu);
         if (!m_running.load()) break;
         const int64_t nowMs = unixMillisNow();
-        waitMs = m_coalescer.nextWakeDelayMs(nowMs);
+        const int64_t waitMs = std::min(
+            m_coalescers[0].nextWakeDelayMs(nowMs),
+            m_coalescers[1].nextWakeDelayMs(nowMs));
         m_cv.wait_for(lock, std::chrono::milliseconds(waitMs));
     }
 }
 
-void RumbleSwitch::applyHardwareVibration(float lowAmp, float highAmp) {
+void RumbleSwitch::applyHardwareVibration(size_t playerIdx, float lowAmp, float highAmp) {
 #if defined(__SWITCH__) && !defined(LEVELUP_HOST_TEST)
     auto* hw = static_cast<SwitchVibrationState*>(m_hwState);
-    if (!hw) return;
+    if (!hw || playerIdx > 1) return;
 
     const float cLow = std::clamp(lowAmp, 0.0f, 1.0f);
     const float cHigh = std::clamp(highAmp, 0.0f, 1.0f);
@@ -677,66 +754,46 @@ void RumbleSwitch::applyHardwareVibration(float lowAmp, float highAmp) {
         {cLow, 160.0f, cHigh, 320.0f},
     };
 
-    if (!hw->handheldInit) {
-        const Result rc = hidInitializeVibrationDevices(
-            hw->handheld, 2, HidNpadIdType_Handheld, HidNpadStyleTag_NpadHandheld);
-        // 句柄由 libnx 本地算出，激活失败也不影响发送 —— 标记为已初始化，别每帧重来。
-        hw->handheldInit = true;
-        if (R_FAILED(rc)) {
-            logWarn("[Rumble] handheld vibrator activate rc=0x" +
-                    std::to_string(static_cast<unsigned>(rc)) + " (handles still usable)");
-        }
-    }
-    hidSendVibrationValues(hw->handheld, vals, 2);
+    const bool no2Connected = (hidGetNpadStyleSet(HidNpadIdType_No2) != 0);
+    const bool splitNo1ToP2 =
+        !no2Connected && m_splitHandheldNo1.load() &&
+        (hidGetNpadStyleSet(HidNpadIdType_Handheld) != 0);
 
-    const u32 curStyle = hidGetNpadStyleSet(HidNpadIdType_No1);
-    u32 desiredTag = 0;
-    if (curStyle & HidNpadStyleTag_NpadFullKey) {
-        desiredTag = HidNpadStyleTag_NpadFullKey;
-    } else if (curStyle & HidNpadStyleTag_NpadJoyDual) {
-        desiredTag = HidNpadStyleTag_NpadJoyDual;
-    }
+    if (playerIdx == 0) {
+        if (!hw->handheldInit) {
+            const Result rc = hidInitializeVibrationDevices(
+                hw->handheld, 2, HidNpadIdType_Handheld, HidNpadStyleTag_NpadHandheld);
+            hw->handheldInit = true;
+            if (R_FAILED(rc)) {
+                logWarn("[Rumble] handheld vibrator activate rc=0x" +
+                        std::to_string(static_cast<unsigned>(rc)) + " (handles still usable)");
+            }
+        }
+        hidSendVibrationValues(hw->handheld, vals, 2);
 
-    if (desiredTag != 0 && desiredTag != hw->no1Style) {
-        if (hw->no1Style != 0) {
-            // style 变了（例如入坞 JoyDual -> FullKey）：先把旧句柄残留幅值清零，否则它一直震。
-            writeVibrationZero(hw->no1, 2);
-            hw->no1Style = 0;
+        if (!splitNo1ToP2) {
+            syncNpadVibration(HidNpadIdType_No1, hw->no1Style, hw->no1, vals, "no1");
         }
-        const Result rc = hidInitializeVibrationDevices(
-            hw->no1, 2, HidNpadIdType_No1, static_cast<HidNpadStyleTag>(desiredTag));
-        // 同上：句柄已经填好，激活失败只记日志，不能因此放弃发送（否则流内震动全哑）。
-        hw->no1Style = desiredTag;
-        if (R_FAILED(rc)) {
-            logWarn("[Rumble] no1 vibrator activate rc=0x" +
-                    std::to_string(static_cast<unsigned>(rc)) + " style=0x" +
-                    std::to_string(static_cast<unsigned>(desiredTag)) + " (handles still usable)");
-        }
-        writeVibrationZero(hw->no1, 2); // 新句柄先落一次 0，再写入本次目标幅值
-    } else if (desiredTag == 0) {
-        if (hw->no1Style != 0) {
-            writeVibrationZero(hw->no1, 2);
-            hw->no1Style = 0;
+    } else {
+        if (no2Connected) {
+            syncNpadVibration(HidNpadIdType_No2, hw->no2Style, hw->no2, vals, "no2");
+        } else if (splitNo1ToP2) {
+            syncNpadVibration(HidNpadIdType_No1, hw->no1Style, hw->no1, vals, "no1-p2");
         }
     }
 
-    if (hw->no1Style != 0) {
-        hidSendVibrationValues(hw->no1, vals, 2);
-    }
-
-    // 诊断：只在开始震的那一帧记一条（含句柄状态），方便从日志判断震动是本地发起的
-    // 还是 Horizon 里残留的旧幅值。
     const bool active = (cLow > 0.0f || cHigh > 0.0f);
-    if (active && !hw->activeLogged) {
-        hw->activeLogged = true;
-        logInfo("[Rumble] drive low=" + std::to_string(cLow) + " high=" +
-                std::to_string(cHigh) + " handheldInit=" +
-                std::to_string(hw->handheldInit ? 1 : 0) + " no1Style=0x" +
-                std::to_string(static_cast<unsigned>(hw->no1Style)));
+    if (active && !hw->activeLogged[playerIdx]) {
+        hw->activeLogged[playerIdx] = true;
+        logInfo("[Rumble] p" + std::to_string(playerIdx + 1) +
+                " drive low=" + std::to_string(cLow) + " high=" + std::to_string(cHigh) +
+                " no1Style=0x" + std::to_string(static_cast<unsigned>(hw->no1Style)) +
+                " no2Style=0x" + std::to_string(static_cast<unsigned>(hw->no2Style)));
     } else if (!active) {
-        hw->activeLogged = false;
+        hw->activeLogged[playerIdx] = false;
     }
 #else
+    (void)playerIdx;
     (void)lowAmp;
     (void)highAmp;
 #endif

@@ -464,6 +464,7 @@ void LevelUpStreamView::startSession() {
     lcfg.gyroTarget = toInputGyroTarget(m_cfg.gyroTarget);
     lcfg.gyroSensitivityPercent = normalizeGyroSensitivity(m_cfg.gyroSensitivity);
     lcfg.gyroInvertY = m_cfg.gyroInvertY;
+    lcfg.splitHandheldNo1 = m_cfg.splitHandheldNo1;
 
     m_touchControlsVisible = false;
     m_justShownOnTouch = false;
@@ -1189,8 +1190,17 @@ void LevelUpStreamView::openPauseOverlay() {
     statsCard->setSurfaceBorderWidth(1.0f);
 
     auto* subtitle = new brls::Label();
+    std::string padStatus = "1P vPad=" + std::to_string(snap.vpadId);
+    if (snap.player2Connected) {
+        padStatus += snap.vpadId2 > 0
+                         ? ("  ·  2P 已连接 (vPad=" + std::to_string(snap.vpadId2) + ")")
+                         : "  ·  2P 申请中...";
+    } else {
+        padStatus += "  ·  2P 未连接";
+    }
     subtitle->setText(formatCompactHud(
-        snap, subW, subH, m_fpsEstimate, m_bitrateKbps, m_recentPacketsLost, m_recentPacketsRecv));
+        snap, subW, subH, m_fpsEstimate, m_bitrateKbps, m_recentPacketsLost, m_recentPacketsRecv) +
+        "  |  " + padStatus);
     subtitle->setFontSize(13.5f);
     subtitle->setSingleLine(true);
     subtitle->setTextColor(pal.inkSecondary);
@@ -1339,6 +1349,27 @@ void LevelUpStreamView::openPauseOverlay() {
         return true;
     });
     panel->addView(layoutBtn);
+
+    auto* dualPadBtn = makeButton(
+        std::string("双手柄模式：") +
+            (m_cfg.splitHandheldNo1 ? "掌机1P + 外接2P" : "自动（双无线手柄）"),
+        &brls::BUTTONSTYLE_DEFAULT);
+    dualPadBtn->registerClickAction([self, alive, dualPadBtn](brls::View*) {
+        if (!alive->load()) {
+            return true;
+        }
+        self->m_cfg.splitHandheldNo1 = !self->m_cfg.splitHandheldNo1;
+        self->m_orchestrator.setSplitHandheldNo1(self->m_cfg.splitHandheldNo1);
+        self->m_store.saveConfig(self->m_cfg);
+        if (self->m_onConfigChanged) {
+            self->m_onConfigChanged(self->m_cfg);
+        }
+        dualPadBtn->setText(
+            std::string("双手柄模式：") +
+            (self->m_cfg.splitHandheldNo1 ? "掌机1P + 外接2P" : "自动（双无线手柄）"));
+        return true;
+    });
+    panel->addView(dualPadBtn);
 
     auto* mouseModeBtn = makeButton(
         std::string("触屏鼠标：") + touchMouseModeShortLabel(m_cfg.touchMouseMode),

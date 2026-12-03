@@ -503,6 +503,38 @@ int main() {
         }
     }
 
+    // 10. Dual-gamepad packet activeGamepadMask & Switch slot routing
+    {
+        GamepadState st;
+        st.buttons = kPadA;
+        const auto pkt2 = buildGamepadPacket(88, 1700000000456ULL, 2, st, 0x0003);
+        assert(pkt2.size() == 54);
+        assert(readU16LE(pkt2.data() + 8 + 10) == 2);     // controller = 2
+        assert(readU16LE(pkt2.data() + 8 + 12) == 0x0003); // activeGamepadMask = 0x0003
+
+        // Docked / tabletop with two wireless controllers (No1 + No2)
+        const auto dockedDual = resolveDualPadRouting(false, true, true, false);
+        assert(!dockedDual.p1HasHandheld && dockedDual.p1HasNo1);
+        assert(!dockedDual.p2HasNo1 && dockedDual.p2HasNo2);
+        assert(dockedDual.p1Connected() && dockedDual.p2Connected());
+
+        // Single-player handheld + No1 seamless merge (split disabled)
+        const auto singleMerge = resolveDualPadRouting(true, true, false, false);
+        assert(singleMerge.p1HasHandheld && singleMerge.p1HasNo1);
+        assert(!singleMerge.p2Connected());
+
+        // Split mode: Handheld=1P + external No1=2P
+        const auto splitDual = resolveDualPadRouting(true, true, false, true);
+        assert(splitDual.p1HasHandheld && !splitDual.p1HasNo1);
+        assert(splitDual.p2HasNo1 && !splitDual.p2HasNo2);
+        assert(splitDual.p2Connected());
+
+        // Split mode enabled, but No2 is also connected -> No2 takes 2P
+        const auto splitWithNo2 = resolveDualPadRouting(true, true, true, true);
+        assert(splitWithNo2.p1HasHandheld && splitWithNo2.p1HasNo1);
+        assert(!splitWithNo2.p2HasNo1 && splitWithNo2.p2HasNo2);
+    }
+
     std::cout << "test_m4_input_rumble: ALL PASSED\n";
     return 0;
 }

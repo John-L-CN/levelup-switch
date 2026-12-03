@@ -135,6 +135,8 @@ void SessionOrchestrator::start(const SessionLaunchConfig& cfg) {
     m_firstFrame.store(false);
     m_vpadId.store(1);
     m_allocatedVPad.store(false);
+    m_vpadId2.store(0);
+    m_allocatedVPad2.store(false);
     m_pkgName.store(0);
     m_desiredVideoLevel.store(cfg.videoLevel);
     {
@@ -226,11 +228,17 @@ void SessionOrchestrator::stop() {
 
     const bool hadVPad = m_allocatedVPad.exchange(false);
     const int32_t vid = m_vpadId.exchange(0);
+    const bool hadVPad2 = m_allocatedVPad2.exchange(false);
+    const int32_t vid2 = m_vpadId2.exchange(0);
     const uint32_t pkg = static_cast<uint32_t>(m_pkgName.load());
 
     try {
         if (be && be->isConnected()) {
             logInfo("[Session] stop(): closing BE");
+            if (hadVPad2 && vid2 > 0) {
+                be->releaseVPad(vid2);
+                std::this_thread::sleep_for(std::chrono::milliseconds(40));
+            }
             if (hadVPad && vid > 0) {
                 be->releaseVPad(vid);
                 std::this_thread::sleep_for(std::chrono::milliseconds(60));
@@ -560,10 +568,23 @@ void SessionOrchestrator::runLifecycle(SessionLaunchConfig cfg) {
     auto beClient = std::make_unique<ytcx::BEClient>();
     beClient->setVPadCallback([this](int vpadId, int errcode) {
         if (vpadId > 0) {
-            m_vpadId.store(vpadId);
-            m_allocatedVPad.store(true);
-            m_input.setVPadId(static_cast<uint16_t>(vpadId));
-            logInfo("[Session] vPad allocated: id=" + std::to_string(vpadId));
+            if (!m_allocatedVPad.exchange(true)) {
+                m_vpadId.store(vpadId);
+                m_input.setPlayerVPadId(0, static_cast<uint16_t>(vpadId));
+                m_rumble.setPlayerVPadIds(static_cast<uint16_t>(vpadId),
+                                          static_cast<uint16_t>(m_vpadId2.load()));
+                logInfo("[Session] vPad P1 allocated: id=" + std::to_string(vpadId));
+            } else if (!m_allocatedVPad2.load() && vpadId != m_vpadId.load()) {
+                m_vpadId2.store(vpadId);
+                m_allocatedVPad2.store(true);
+                m_input.setPlayerVPadId(1, static_cast<uint16_t>(vpadId));
+                m_rumble.setPlayerVPadIds(static_cast<uint16_t>(m_vpadId.load()),
+                                          static_cast<uint16_t>(vpadId));
+                logInfo("[Session] vPad P2 allocated: id=" + std::to_string(vpadId));
+            } else {
+                logInfo("[Session] vPad extra rsp ignored: id=" + std::to_string(vpadId));
+            }
+            m_stopCv.notify_all();
         } else {
             logWarn("[Session] vPad alloc failed errcode=" + std::to_string(errcode));
         }
@@ -694,15 +715,24 @@ void SessionOrchestrator::runLifecycle(SessionLaunchConfig cfg) {
 
     m_rumble.setEnabled(cfg.rumbleEnabled);
     m_rumble.setStrengthPercent(cfg.rumbleStrengthPercent);
+    m_rumble.setSplitHandheldNo1(cfg.splitHandheldNo1);
+    m_rumble.setPlayerVPadIds(1, 0);
     m_rumble.start();
 
     m_input.setInvertStickY(cfg.invertStickY);
     m_input.setSwapAbXy(cfg.swapAbXy);
+    m_input.setSplitHandheldNo1(cfg.splitHandheldNo1);
     m_input.setTouchMouseMode(cfg.touchMouseMode);
     m_input.setGyroMode(cfg.gyroMode);
     m_input.setGyroTarget(cfg.gyroTarget);
     m_input.setGyroSensitivityPercent(cfg.gyroSensitivityPercent);
     m_input.setGyroInvertY(cfg.gyroInvertY);
+    m_input.setPlayer2PresenceCallback([this](bool connected) {
+        logInfo(std::string("[Input] P2 controller ") + (connected ? "connected" : "disconnected"));
+        if (connected) {
+            m_stopCv.notify_all();
+        }
+    });
     m_input.setSendCallback([&rtcPtr = *rtcSess](const std::vector<uint8_t>& pkt) {
         return rtcPtr.sendControlPacket(pkt);
     });
@@ -846,6 +876,22 @@ void SessionOrchestrator::runLifecycle(SessionLaunchConfig cfg) {
                 tryAllocVPad("2s post-firstFrame retry");
             }
         }
+
+        // Watch for P2 controller connection and allocate a second vPad on demand
+        while (!m_stopRequested.load() && !m_allocatedVPad2.load()) {
+            if (m_allocatedVPad.load() && m_input.isPlayer2Connected()) {
+                tryAllocVPad("P2 connected");
+                if (!waitMs(2000) || m_stopRequested.load()) {
+                    return;
+                }
+            } else {
+                std::unique_lock lock(m_stateMu);
+                m_stopCv.wait_for(lock, std::chrono::milliseconds(500), [this]() {
+                    return m_stopRequested.load() ||
+                           (m_allocatedVPad.load() && m_input.isPlayer2Connected() && !m_allocatedVPad2.load());
+                });
+            }
+        }
     });
 
     // Monitor connection health until stop() requested or connection dies
@@ -953,6 +999,11 @@ void SessionOrchestrator::setGyroInvertY(bool invert) {
     m_input.setGyroInvertY(invert);
 }
 
+void SessionOrchestrator::setSplitHandheldNo1(bool split) {
+    m_input.setSplitHandheldNo1(split);
+    m_rumble.setSplitHandheldNo1(split);
+}
+
 void SessionOrchestrator::setOverlayButtonRects(bool visible,
                                                 input::TouchHitRect leftBtn,
                                                 input::TouchHitRect rightBtn) {
@@ -1014,6 +1065,8 @@ SessionStatsSnapshot SessionOrchestrator::stats() const {
     }
     snap.firstFrameDecoded = m_firstFrame.load();
     snap.vpadId = static_cast<uint16_t>(m_vpadId.load());
+    snap.vpadId2 = static_cast<uint16_t>(m_vpadId2.load());
+    snap.player2Connected = m_input.isPlayer2Connected();
     snap.rumbleActive = m_rumble.isActive();
     snap.video = m_video.stats();
     snap.audioDecoded = m_audio.decodedPackets();

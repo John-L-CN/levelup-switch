@@ -40,6 +40,7 @@ struct SessionLaunchConfig {
     input::GyroTarget gyroTarget = input::GyroTarget::RightStick;
     int gyroSensitivityPercent = 100;
     bool gyroInvertY = false;
+    bool splitHandheldNo1 = false;
 };
 
 enum class SessionPhase {
@@ -64,6 +65,8 @@ struct SessionStatsSnapshot {
     bool controlReady = false;
     bool rumbleActive = false;
     uint16_t vpadId = 1;
+    uint16_t vpadId2 = 0;
+    bool player2Connected = false;
     video::PipelineStatsSnapshot video{};
     net::RtcStatsSnapshot rtc{};
     uint64_t audioDecoded = 0;
@@ -106,6 +109,7 @@ class SessionOrchestrator {
     void setGyroTarget(input::GyroTarget target);
     void setGyroSensitivityPercent(int percent);
     void setGyroInvertY(bool invert);
+    void setSplitHandheldNo1(bool split);
     void setOverlayButtonRects(bool visible, input::TouchHitRect leftBtn, input::TouchHitRect rightBtn);
     bool sendTextInput(std::string_view utf8Text);
     bool setVideoLevel(int level);
@@ -133,6 +137,8 @@ class SessionOrchestrator {
     std::atomic<bool> m_firstFrame{false};
     std::atomic<int32_t> m_vpadId{1};
     std::atomic<bool> m_allocatedVPad{false};
+    std::atomic<int32_t> m_vpadId2{0};
+    std::atomic<bool> m_allocatedVPad2{false};
     std::atomic<int64_t> m_pkgName{0};
     std::atomic<int> m_desiredVideoLevel{3};
 

@@ -1,36 +1,36 @@
 {
   "schema_version": 1,
-  "version": "0.4.2",
-  "tag": "v0.4.2",
-  "filename": "LevelUp-NX-v0.4.2.nro",
-  "size": 20989113,
-  "sha256": "5b92ebb1b970e88b8b9137ebdd58f88e554a5012ab7cd583e6f2a0326ff4315f",
-  "published_at": "2026-12-03T12:55:56Z",
-  "changelog": "- 修复 4 列游戏网格按上/下方向键跨行时左右跳列的问题，实现同列直线上下对齐\n- 优化大厅卡片绘制与封面纹理分帧加载，缩短焦点/滚动动画时长，提升按键响应跟手度\n- 修复大厅顶栏 HP / MP 时长不实时更新的问题，退出游戏返回大厅及驻留前台时自动静默同步\n- 串流暂停菜单（长按 - + +）新增 HD 震动强度调节（0% / 25% / 50% / 75% / 100%），支持游戏内实时调整",
+  "version": "0.4.3",
+  "tag": "v0.4.3",
+  "filename": "LevelUp-NX-v0.4.3.nro",
+  "size": 20997305,
+  "sha256": "ee0b31650690df85d6517251c18a6bcc6c0bff94a6d1ab124d601cc7b879df1d",
+  "published_at": "2026-12-03T16:41:02Z",
+  "changelog": "- 新增双手柄游玩支持（1P + 2P）：底座/桌面连接第二套手柄自动识别，串流菜单支持「掌机1P + 外接2P」分离模式\n- 按需申请/释放第二路虚拟手柄（vPad）并按手柄分路驱动 HD 震动\n- 串流暂停菜单状态栏实时显示 1P / 2P 连接与 vPad 分配状态",
   "mirrors": [
     {
       "name": "Cloudflare CDN (主节点 · 压缩)",
-      "url": "https://levelup.niujuyan.de5.net/releases/v0.4.2/LevelUp-NX-v0.4.2.nro.zst",
+      "url": "https://levelup.niujuyan.de5.net/releases/v0.4.3/LevelUp-NX-v0.4.3.nro.zst",
       "encoding": "zstd",
-      "download_size": 8722322
+      "download_size": 8725444
     },
     {
       "name": "GitHub 加速节点 1 (gh-proxy)",
-      "url": "https://gh-proxy.com/https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.2/LevelUp-NX-v0.4.2.nro",
+      "url": "https://gh-proxy.com/https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.3/LevelUp-NX-v0.4.3.nro",
       "encoding": "raw",
-      "download_size": 20989113
+      "download_size": 20997305
     },
     {
       "name": "GitHub 加速节点 2 (ghproxy.net)",
-      "url": "https://ghproxy.net/https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.2/LevelUp-NX-v0.4.2.nro",
+      "url": "https://ghproxy.net/https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.3/LevelUp-NX-v0.4.3.nro",
       "encoding": "raw",
-      "download_size": 20989113
+      "download_size": 20997305
     },
     {
       "name": "GitHub 官方直连",
-      "url": "https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.2/LevelUp-NX-v0.4.2.nro",
+      "url": "https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.3/LevelUp-NX-v0.4.3.nro",
       "encoding": "raw",
-      "download_size": 20989113
+      "download_size": 20997305
     }
   ]
 }

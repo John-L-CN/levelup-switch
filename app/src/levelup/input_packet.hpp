@@ -74,7 +74,8 @@ std::vector<uint8_t> buildHeartbeatPacket(uint64_t tsMs);
 std::vector<uint8_t> buildGamepadPacket(uint32_t seq,
                                         uint64_t tsMs,
                                         uint16_t controller,
-                                        const GamepadState& st);
+                                        const GamepadState& st,
+                                        uint16_t activeGamepadMask = 1);
 
 std::vector<uint8_t> buildMouseMoveAbsolute(uint32_t seq, uint64_t tsMs, uint16_t x, uint16_t y);
 std::vector<uint8_t> buildMouseMoveRelative(uint32_t seq, uint64_t tsMs, int16_t dx, int16_t dy);

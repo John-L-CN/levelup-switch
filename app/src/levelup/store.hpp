@@ -74,6 +74,7 @@ struct AppConfig {
     int gyroTarget = kGyroTargetStick;
     int gyroSensitivity = 100;   // 25..300 (%)
     bool gyroInvertY = false;
+    bool splitHandheldNo1 = false; // false=自动(Handheld+No1合并,No2为2P), true=掌机1P+No1外接2P
     bool autoCheckUpdate = true;
     std::string ignoredUpdateVersion;
 };

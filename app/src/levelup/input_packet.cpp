@@ -114,7 +114,8 @@ std::vector<uint8_t> buildHeartbeatPacket(uint64_t tsMs) {
 std::vector<uint8_t> buildGamepadPacket(uint32_t seq,
                                         uint64_t tsMs,
                                         uint16_t controller,
-                                        const GamepadState& st) {
+                                        const GamepadState& st,
+                                        uint16_t activeGamepadMask) {
     // inner = 34 bytes before 12-byte tail -> 46 bytes total inside wrapPacket -> 54 bytes total with 8-byte header
     // Note Go's Gamepad produces inner=34+12=46 bytes, wrapped to 54 bytes!
     std::vector<uint8_t> inner;
@@ -136,8 +137,8 @@ std::vector<uint8_t> buildGamepadPacket(uint32_t seq,
     inner.push_back(static_cast<uint8_t>(controller & 0xFFU));
     inner.push_back(static_cast<uint8_t>((controller >> 8U) & 0xFFU));
 
-    inner.push_back(1);
-    inner.push_back(0); // activeGamepadMask
+    inner.push_back(static_cast<uint8_t>(activeGamepadMask & 0xFFU));
+    inner.push_back(static_cast<uint8_t>((activeGamepadMask >> 8U) & 0xFFU)); // activeGamepadMask
 
     inner.push_back(20);
     inner.push_back(0);

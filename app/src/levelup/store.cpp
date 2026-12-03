@@ -466,6 +466,7 @@ AppConfig Store::loadConfig() const {
                 cfg.gyroTarget = normalizeGyroTarget(j.value("gyroTarget", AppConfig::kGyroTargetStick));
                 cfg.gyroSensitivity = normalizeGyroSensitivity(j.value("gyroSensitivity", 100));
                 cfg.gyroInvertY = j.value("gyroInvertY", false);
+                cfg.splitHandheldNo1 = j.value("splitHandheldNo1", false);
                 cfg.autoCheckUpdate = j.value("autoCheckUpdate", true);
                 if (j.contains("ignoredUpdateVersion") && j["ignoredUpdateVersion"].is_string()) {
                     cfg.ignoredUpdateVersion = j["ignoredUpdateVersion"].get<std::string>();
@@ -509,6 +510,7 @@ bool Store::saveConfig(const AppConfig& cfg) const {
         {"gyroTarget", normalizeGyroTarget(cfg.gyroTarget)},
         {"gyroSensitivity", normalizeGyroSensitivity(cfg.gyroSensitivity)},
         {"gyroInvertY", cfg.gyroInvertY},
+        {"splitHandheldNo1", cfg.splitHandheldNo1},
         {"autoCheckUpdate", cfg.autoCheckUpdate},
         {"ignoredUpdateVersion", cfg.ignoredUpdateVersion},
     };

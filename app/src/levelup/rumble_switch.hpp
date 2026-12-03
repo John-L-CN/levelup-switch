@@ -100,24 +100,29 @@ class RumbleSwitch {
 
     void setEnabled(bool enabled);
     void setStrengthPercent(int percent); // 0..100
+    void setPlayerVPadIds(uint16_t vpad1, uint16_t vpad2);
+    void setSplitHandheldNo1(bool split);
     bool isActive() const { return m_active.load(); }
 
   private:
     void workerLoop();
-    void applyHardwareVibration(float lowAmp, float highAmp);
+    void applyHardwareVibration(size_t playerIdx, float lowAmp, float highAmp);
 
     mutable std::mutex m_mu;
     std::condition_variable m_cv;
-    RumbleCoalescer m_coalescer;
+    RumbleCoalescer m_coalescers[2];
     std::atomic<bool> m_running{false};
     std::atomic<bool> m_active{false};
+    std::atomic<uint16_t> m_vpadId1{1};
+    std::atomic<uint16_t> m_vpadId2{0};
+    std::atomic<bool> m_splitHandheldNo1{false};
     std::thread m_thread;
 
     // 最近一次真正写入的幅值 + 重放时间戳：每 ~250ms 重放一次，用来压掉
     // borealis clearVibration() 在 style 变化时误写的 320.0f 满幅。
-    float m_lastLowSent = 0.0f;
-    float m_lastHighSent = 0.0f;
-    int64_t m_lastResendMs = 0;
+    float m_lastLowSent[2] = {0.0f, 0.0f};
+    float m_lastHighSent[2] = {0.0f, 0.0f};
+    int64_t m_lastResendMs[2] = {0, 0};
 
 #if defined(__SWITCH__) && !defined(LEVELUP_HOST_TEST)
     void* m_hwState = nullptr; // Opaque pointer to Switch vibration handle cache

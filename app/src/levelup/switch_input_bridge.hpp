@@ -21,6 +21,26 @@ GamepadState mapSwitchHidToGamepad(uint64_t buttons,
                                    bool invertStickY = false,
                                    bool swapAbXy = false);
 
+struct DualPadRouting {
+    bool p1HasHandheld = false;
+    bool p1HasNo1 = false;
+    bool p2HasNo1 = false;
+    bool p2HasNo2 = false;
+
+    bool p1Connected() const { return p1HasHandheld || p1HasNo1; }
+    bool p2Connected() const { return p2HasNo1 || p2HasNo2; }
+};
+
+/// Resolve how Switch Handheld / No1 / No2 slots map to 1P and 2P.
+/// - When No2 is connected, 1P gets Handheld+No1 and 2P gets No2.
+/// - Otherwise, if splitHandheldNo1 is enabled and both Handheld and No1 are active,
+///   1P gets Handheld and 2P gets No1.
+/// - Otherwise, 1P merges Handheld+No1 seamlessly and 2P is disconnected.
+DualPadRouting resolveDualPadRouting(bool handheldActive,
+                                     bool no1Connected,
+                                     bool no2Connected,
+                                     bool splitHandheldNo1);
+
 // Helper bit constants matching libnx HidNpadButton bits for cross-platform testing
 namespace nxhid {
 constexpr uint64_t kA = 1ULL << 0;
@@ -203,6 +223,7 @@ class SwitchInputBridge {
   public:
     using SendPacketFn = std::function<bool(const std::vector<uint8_t>& pkt)>;
     using OverlayComboFn = std::function<void()>;
+    using Player2PresenceFn = std::function<void(bool connected)>;
 
     SwitchInputBridge() = default;
     ~SwitchInputBridge();
@@ -212,12 +233,15 @@ class SwitchInputBridge {
 
     void setSendCallback(SendPacketFn fn);
     void setOverlayComboCallback(OverlayComboFn fn);
+    void setPlayer2PresenceCallback(Player2PresenceFn fn);
 
     void start();
     void stop();
 
     void setPaused(bool paused);
     void setVPadId(uint16_t vpadId);
+    void setPlayerVPadId(size_t playerIndex, uint16_t vpadId);
+    void setSplitHandheldNo1(bool split);
     void setInvertStickY(bool invert);
     void setSwapAbXy(bool swap);
     void setTouchMouseMode(TouchMouseMode mode);
@@ -228,6 +252,11 @@ class SwitchInputBridge {
     void setOverlayButtonRects(bool visible, TouchHitRect leftBtn, TouchHitRect rightBtn);
 
     uint16_t vpadId() const { return m_vpadId.load(); }
+    uint16_t playerVPadId(size_t playerIndex) const {
+        return playerIndex == 1 ? m_vpadId2.load() : m_vpadId.load();
+    }
+    bool splitHandheldNo1() const { return m_splitHandheldNo1.load(); }
+    bool isPlayer2Connected() const { return m_p2Connected.load(); }
     bool swapAbXy() const { return m_swapAbXy.load(); }
     TouchMouseMode touchMouseMode() const { return m_touchMouseMode.load(); }
     uint32_t nextSeq() { return m_seq.fetch_add(1) + 1; }
@@ -238,10 +267,14 @@ class SwitchInputBridge {
     mutable std::mutex m_cbMu;
     SendPacketFn m_sendFn;
     OverlayComboFn m_overlayCb;
+    Player2PresenceFn m_p2PresenceCb;
 
     std::atomic<bool> m_running{false};
     std::atomic<bool> m_paused{false};
-    std::atomic<uint16_t> m_vpadId{1}; // Default controller 1 until cmd=34 updates it
+    std::atomic<uint16_t> m_vpadId{1};  // P1 controller (default 1 until cmd=34 updates it)
+    std::atomic<uint16_t> m_vpadId2{0}; // P2 controller (0 until 2nd cmd=34 allocates it)
+    std::atomic<bool> m_p2Connected{false};
+    std::atomic<bool> m_splitHandheldNo1{false};
     std::atomic<bool> m_invertStickY{false};
     std::atomic<bool> m_swapAbXy{false};
     std::atomic<TouchMouseMode> m_touchMouseMode{TouchMouseMode::Click};

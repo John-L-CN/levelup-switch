@@ -333,6 +333,25 @@ GamepadState mapSwitchHidToGamepad(uint64_t buttons,
     return st;
 }
 
+DualPadRouting resolveDualPadRouting(bool handheldActive,
+                                     bool no1Connected,
+                                     bool no2Connected,
+                                     bool splitHandheldNo1) {
+    DualPadRouting r;
+    if (no2Connected) {
+        r.p1HasHandheld = handheldActive;
+        r.p1HasNo1 = no1Connected;
+        r.p2HasNo2 = true;
+    } else if (splitHandheldNo1 && handheldActive && no1Connected) {
+        r.p1HasHandheld = true;
+        r.p2HasNo1 = true;
+    } else {
+        r.p1HasHandheld = handheldActive;
+        r.p1HasNo1 = no1Connected;
+    }
+    return r;
+}
+
 void TouchMouseProcessor::setOverlayRects(bool visible, TouchHitRect leftBtn, TouchHitRect rightBtn) {
     m_overlayVisible = visible;
     m_leftBtn = leftBtn;
@@ -547,10 +566,17 @@ void SwitchInputBridge::setOverlayComboCallback(OverlayComboFn fn) {
     m_overlayCb = std::move(fn);
 }
 
+void SwitchInputBridge::setPlayer2PresenceCallback(Player2PresenceFn fn) {
+    std::lock_guard lock(m_cbMu);
+    m_p2PresenceCb = std::move(fn);
+}
+
 void SwitchInputBridge::start() {
     stop();
     m_paused.store(false);
     m_vpadId.store(1);
+    m_vpadId2.store(0);
+    m_p2Connected.store(false);
     m_seq.store(0);
     m_running.store(true);
     m_thread = std::thread([this]() { workerLoop(); });
@@ -570,8 +596,12 @@ void SwitchInputBridge::stop() {
     }
     if (fn) {
         GamepadState zero;
-        fn(buildGamepadPacket(nextSeq(), static_cast<uint64_t>(unixMillisNow()),
-                              m_vpadId.load(), zero));
+        const uint64_t ts = static_cast<uint64_t>(unixMillisNow());
+        fn(buildGamepadPacket(nextSeq(), ts, m_vpadId.load(), zero, 0x0001U));
+        const uint16_t vpad2 = m_vpadId2.load();
+        if (vpad2 > 0) {
+            fn(buildGamepadPacket(nextSeq(), ts, vpad2, zero, 0x0001U));
+        }
     }
 }
 
@@ -585,16 +615,31 @@ void SwitchInputBridge::setPaused(bool paused) {
         }
         if (fn) {
             GamepadState zero;
-            fn(buildGamepadPacket(nextSeq(), static_cast<uint64_t>(unixMillisNow()),
-                                  m_vpadId.load(), zero));
+            const uint64_t ts = static_cast<uint64_t>(unixMillisNow());
+            const uint16_t vpad2 = m_vpadId2.load();
+            const uint16_t activeMask = (m_p2Connected.load() && vpad2 > 0) ? 0x0003U : 0x0001U;
+            fn(buildGamepadPacket(nextSeq(), ts, m_vpadId.load(), zero, activeMask));
+            if (vpad2 > 0 && m_p2Connected.load()) {
+                fn(buildGamepadPacket(nextSeq(), ts, vpad2, zero, activeMask));
+            }
         }
     }
 }
 
 void SwitchInputBridge::setVPadId(uint16_t vpadId) {
-    if (vpadId > 0) {
+    setPlayerVPadId(0, vpadId);
+}
+
+void SwitchInputBridge::setPlayerVPadId(size_t playerIndex, uint16_t vpadId) {
+    if (playerIndex == 1) {
+        m_vpadId2.store(vpadId);
+    } else if (vpadId > 0) {
         m_vpadId.store(vpadId);
     }
+}
+
+void SwitchInputBridge::setSplitHandheldNo1(bool split) {
+    m_splitHandheldNo1.store(split);
 }
 
 void SwitchInputBridge::setInvertStickY(bool invert) {
@@ -636,8 +681,10 @@ void SwitchInputBridge::workerLoop() {
 #if defined(__SWITCH__) && !defined(LEVELUP_HOST_TEST)
     PadState padHandheld{};
     PadState padNo1{};
+    PadState padNo2{};
     padInitialize(&padHandheld, HidNpadIdType_Handheld);
     padInitialize(&padNo1, HidNpadIdType_No1);
+    padInitialize(&padNo2, HidNpadIdType_No2);
     hidInitializeTouchScreen();
 
     HidSixAxisSensorHandle gyroHandheldHandle{};
@@ -676,6 +723,10 @@ void SwitchInputBridge::workerLoop() {
 
     GamepadState lastState{};
     int64_t lastSendMs = 0;
+    GamepadState lastState2{};
+    int64_t lastSendMs2 = 0;
+    bool wasP2Sending = false;
+    bool lastNotifiedP2 = false;
     int64_t lastGyroMs = 0;
     int64_t lastGyroLogMs = 0;
     uint64_t lastGyroSampleNum = 0;
@@ -706,22 +757,45 @@ void SwitchInputBridge::workerLoop() {
         if (cb) cb();
     };
 
+    auto fireP2Presence = [&](bool connected) {
+        Player2PresenceFn cb;
+        {
+            std::lock_guard lock(m_cbMu);
+            cb = m_p2PresenceCb;
+        }
+        if (cb) cb(connected);
+    };
+
     auto nextTick = std::chrono::steady_clock::now();
 
     while (m_running.load()) {
         padUpdate(&padHandheld);
         padUpdate(&padNo1);
+        padUpdate(&padNo2);
 
-        // Merge Handheld + No1 controller state seamlessly
+        const DualPadRouting routing = resolveDualPadRouting(
+            padHandheld.active_handheld != 0,
+            padNo1.style_set != 0,
+            padNo2.style_set != 0,
+            m_splitHandheldNo1.load());
+
+        const bool p2Now = routing.p2Connected();
+        m_p2Connected.store(p2Now);
+        if (p2Now != lastNotifiedP2) {
+            lastNotifiedP2 = p2Now;
+            fireP2Presence(p2Now);
+        }
+
+        // Collect 1P input according to routing
         u64 btns = 0;
         HidAnalogStickState stL{};
         HidAnalogStickState stR{};
-        if (padHandheld.active_handheld) {
+        if (routing.p1HasHandheld) {
             btns |= padGetButtons(&padHandheld);
             stL = padGetStickPos(&padHandheld, 0);
             stR = padGetStickPos(&padHandheld, 1);
         }
-        if (padNo1.style_set != 0) {
+        if (routing.p1HasNo1) {
             btns |= padGetButtons(&padNo1);
             const auto nL = padGetStickPos(&padNo1, 0);
             const auto nR = padGetStickPos(&padNo1, 1);
@@ -729,6 +803,20 @@ void SwitchInputBridge::workerLoop() {
             if (std::abs(nL.y) > std::abs(stL.y)) stL.y = nL.y;
             if (std::abs(nR.x) > std::abs(stR.x)) stR.x = nR.x;
             if (std::abs(nR.y) > std::abs(stR.y)) stR.y = nR.y;
+        }
+
+        // Collect 2P input according to routing
+        u64 btns2 = 0;
+        HidAnalogStickState stL2{};
+        HidAnalogStickState stR2{};
+        if (routing.p2HasNo2) {
+            btns2 = padGetButtons(&padNo2);
+            stL2 = padGetStickPos(&padNo2, 0);
+            stR2 = padGetStickPos(&padNo2, 1);
+        } else if (routing.p2HasNo1) {
+            btns2 = padGetButtons(&padNo1);
+            stL2 = padGetStickPos(&padNo1, 0);
+            stR2 = padGetStickPos(&padNo1, 1);
         }
 
         const int64_t nowMs = unixMillisNow();
@@ -914,11 +1002,36 @@ void SwitchInputBridge::workerLoop() {
                 lastGyroStickDy = 0;
             }
 
+            const uint16_t vpad1 = m_vpadId.load();
+            const uint16_t vpad2 = m_vpadId2.load();
+            const bool p2Active = p2Now && vpad2 > 0;
+            const uint16_t activeMask = p2Active ? 0x0003U : 0x0001U;
+
             if (cur != lastState || (nowMs - lastSendMs) >= 100) {
                 lastState = cur;
                 lastSendMs = nowMs;
                 sendPkt(buildGamepadPacket(
-                    nextSeq(), static_cast<uint64_t>(nowMs), m_vpadId.load(), cur));
+                    nextSeq(), static_cast<uint64_t>(nowMs), vpad1, cur, activeMask));
+            }
+
+            if (p2Active) {
+                const GamepadState cur2 = mapSwitchHidToGamepad(
+                    btns2, stL2.x, stL2.y, stR2.x, stR2.y, m_invertStickY.load(), m_swapAbXy.load());
+                if (!wasP2Sending || cur2 != lastState2 || (nowMs - lastSendMs2) >= 100) {
+                    lastState2 = cur2;
+                    lastSendMs2 = nowMs;
+                    wasP2Sending = true;
+                    sendPkt(buildGamepadPacket(
+                        nextSeq(), static_cast<uint64_t>(nowMs), vpad2, cur2, activeMask));
+                }
+            } else if (wasP2Sending) {
+                wasP2Sending = false;
+                lastState2 = GamepadState{};
+                lastSendMs2 = nowMs;
+                if (vpad2 > 0) {
+                    sendPkt(buildGamepadPacket(
+                        nextSeq(), static_cast<uint64_t>(nowMs), vpad2, GamepadState{}, 0x0001U));
+                }
             }
 
             {
