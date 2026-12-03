@@ -355,21 +355,27 @@ bool curlGetText(const std::string& url,
 
 } // namespace
 
+// 设备档案（CGReqLaunchGame.deviceInfo → protobuf field 7）：对齐真机 Y700 四代 TB322FC。
+// 官方 lp-sdk 在这里报的是「设备本体」字段（Build.* + DisplayMetrics），不是本次编码尺寸；
+// 实际编码分辨率仍由 streamInfo.desiredWidth/desiredHeight 决定，二者互不影响。
+// 真机取值来源：adb shell getprop / wm size（见 .devdocs/DEVICE_MODEL_SPOOF.md）。
 std::string buildDeviceInfoJson(int width, int height) {
+    (void)width;
+    (void)height;
     nlohmann::json j = {
-        {"board", "x86_64"},
-        {"brand", "Microsoft"},
-        {"cpu", "x86_64"},
-        {"hardware", "generic"},
-        {"manufacturer", "Microsoft"},
-        {"model", "Switch NX"},
+        {"board", "sun"},
+        {"brand", "Lenovo"},
+        {"cpu", "arm64-v8a"},
+        {"hardware", "qcom"},
+        {"manufacturer", "LENOVO"},
+        {"model", "TB322FC"},
         {"network", "Wifi"},
-        {"os_version", "10"},
-        {"produt", "levelup-switch"},
-        {"resolution_height", height},
-        {"resolution_width", width},
-        {"screen_size", 27.0},
-        {"sdk", "34"},
+        {"os_version", "16"},
+        {"produt", "TB322FC_PRC"},
+        {"resolution_height", 1904},
+        {"resolution_width", 3040},
+        {"screen_size", 8.8},
+        {"sdk", "36"},
     };
     return j.dump();
 }

@@ -176,15 +176,31 @@ bool performCurlRequest(const std::string& url,
 
 } // namespace
 
+// 设备档案（服务端机型判定唯一来源）：
+//   - clientInfo 全程按官方 Android 客户端逐字节同构，键顺序不可改（服务端取前 50 字符做签名与风控）
+//   - 下面这组值取自真机联想拯救者 Y700 四代（TB322FC）的 getprop / wm size，
+//     见 Switch/.devdocs/DEVICE_MODEL_SPOOF.md 的「真机指纹采集」一节
+//   - deviceId / androidId 由调用方传入（config.json 首次运行随机 32 hex，即"真机生成"语义），此处不拼接、不覆盖
+constexpr const char* kDeviceProfileY700Gen4 =
+    "{\"screen\":\"3040*1904\",\"os\":\"16\",\"sdkVersion\":36,\"deviceId\":\"";
+constexpr const char* kDeviceProfileY700Gen4Tail =
+    "\",\"androidId\":\"";
+constexpr const char* kDeviceProfileY700Gen4Tail2 =
+    "\",\"brand\":\"Lenovo\",\"model\":\"TB322FC\",\"manufacturer\":\"LENOVO\",\"device\":\"TB322FC\","
+    "\"product\":\"TB322FC_PRC\",\"board\":\"sun\",\"hardware\":\"qcom\","
+    "\"incremental\":\"TB322FC_CN_OPEN_USER_Q00041.1_W_ZUXOS_1.5.10.259_ST_260611\","
+    "\"isAdbEnabled\":true,\"isDeviceRooted\":false,\"cpuAbi\":\"arm64-v8a\","
+    "\"networkType\":\"WIFI\",\"carrier\":\"\",\"ipAddressIpv4\":\"\",\"ipAddress\":\"\"}";
+
 std::string buildClientInfoJson(std::string_view deviceId) {
     const std::string escaped = jsonEscapeInline(deviceId);
     std::string s;
-    s.reserve(380);
-    s += R"({"screen":"2560*1600","os":"14","sdkVersion":34,"deviceId":")";
+    s.reserve(480);
+    s += kDeviceProfileY700Gen4;
     s += escaped;
-    s += R"(","androidId":")";
+    s += kDeviceProfileY700Gen4Tail;
     s += escaped;
-    s += R"(","brand":"Lenovo","model":"TB320FC","manufacturer":"LENOVO","device":"TB320FC","product":"TB320FC_PRC","board":"kalama","hardware":"qcom","incremental":"V1","isAdbEnabled":true,"isDeviceRooted":false,"cpuAbi":"arm64-v8a","networkType":"WIFI","carrier":"","ipAddressIpv4":"","ipAddress":""})";
+    s += kDeviceProfileY700Gen4Tail2;
     return s;
 }
 

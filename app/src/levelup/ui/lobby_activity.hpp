@@ -41,10 +41,19 @@ class LevelUpLobbyActivity : public brls::Activity {
         int texMaxH = 180;
     };
 
+    struct ReadyCoverTask {
+        uint64_t generation = 0;
+        brls::Image* target = nullptr;
+        int imgW = 0;
+        int imgH = 0;
+        std::vector<uint8_t> rgba;
+    };
+
     void startCoverWorker();
     void stopCoverWorker();
     void coverWorkerLoop();
     void enqueueCover(const GameEntry& game, uint64_t gen, brls::Image* target, int texMaxW, int texMaxH);
+    void flushReadyCovers(size_t maxPerFrame);
 
     void syncThemeFromSystem(bool forceRebuild);
     void applyChromeTheme();
@@ -69,6 +78,7 @@ class LevelUpLobbyActivity : public brls::Activity {
     void checkForUpdatesAsync(bool userInitiated);
     void openUpdateModal(const updater::UpdateManifest& manifest);
     void refreshOnlineDataAsync(bool notifyResult);
+    void refreshUserInfoAsync();
 
     std::shared_ptr<std::atomic<bool>> m_alive = std::make_shared<std::atomic<bool>>(true);
 
@@ -127,9 +137,16 @@ class LevelUpLobbyActivity : public brls::Activity {
     std::deque<CoverTask> m_coverQueue;
     bool m_coverStop = false;
 
+    std::mutex m_readyCoverMu;
+    std::deque<ReadyCoverTask> m_readyCoverQueue;
+
     // Joinable online refresh & QR login workers
     std::thread m_netThread;
     std::atomic<bool> m_netBusy{false};
+
+    std::thread m_userInfoThread;
+    std::atomic<bool> m_userInfoBusy{false};
+    std::chrono::steady_clock::time_point m_lastUserInfoRefresh{};
 
     std::thread m_qrThread;
     std::atomic<bool> m_qrCancel{false};

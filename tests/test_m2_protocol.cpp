@@ -43,7 +43,7 @@ int main() {
         const std::string devId = "0123456789abcdef0123456789abcdef";
         const std::string ci = buildClientInfoJson(devId);
         const std::string expectedPrefix =
-            R"({"screen":"2560*1600","os":"14","sdkVersion":34,"deviceId":"0123456789abcdef0123456789abcdef")";
+            R"({"screen":"3040*1904","os":"16","sdkVersion":36,"deviceId":"0123456789abcdef0123456789abcdef")";
         assert(ci.rfind(expectedPrefix, 0) == 0);
         assert(ci.find(R"("ipAddressIpv4":"","ipAddress":""})") != std::string::npos);
 
@@ -54,13 +54,13 @@ int main() {
         // 公共参数 + 固定密钥参与签名：基准向量（改动任何公共参数都会让它失配）
         const auto params = buildSignedParams(
             nlohmann::json{{"gameId", "2zkaqmg1"}}, devId, cred, 1700000000123LL);
-        assert(params.at("sig") == "41e03a44e4733400adb7b82fd9f985b9");
+        assert(params.at("sig") == "cda194359bd9ee90c130f32a2c0715ed");
 
         const auto payloadJson = nlohmann::json::parse(
             buildSignedPayloadJson(nlohmann::json{{"gameId", "2zkaqmg1"}}, devId, cred, 1700000000123LL));
         assert(payloadJson.at("apiKey") == kApiKey);
         assert(payloadJson.at("appVer") == kAppVer);
-        assert(payloadJson.at("sig") == "41e03a44e4733400adb7b82fd9f985b9");
+        assert(payloadJson.at("sig") == "cda194359bd9ee90c130f32a2c0715ed");
 
         const std::map<std::string, std::string> prefixCase = {{"a", "9"}, {"a2", "1"}};
         assert(signParams(prefixCase) == "5515236751bece33f340b4e28ed5673a");

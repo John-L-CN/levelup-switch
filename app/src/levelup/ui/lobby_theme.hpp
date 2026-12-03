@@ -223,6 +223,9 @@ inline void installLevelUpBorealisThemes() {
     dark.addColor("brls/button/default_disabled_text", nvgRGB(116, 122, 135));
     dark.addColor("brls/button/highlight_enabled_text", nvgRGB(96, 182, 255));
     dark.addColor("brls/list/listItem_value_color", nvgRGB(96, 182, 255));
+
+    // 缩短焦点高亮与 ScrollingFrame 居中滚动动画时长（200ms -> 90ms），提升大厅导航跟手度
+    brls::Application::getStyle().addMetric("brls/animations/highlight", 90.0f);
 }
 
 /// 读取当前 Switch 系统主题（Basic White / Basic Black）并同步 Borealis 主题变体。
@@ -615,29 +618,46 @@ class StyledSurfaceBox : public brls::Box {
                 (focusedNow && m_focusedShadowColor.a > 0.001f) ? m_focusedShadowColor : m_shadowColor;
             const NVGcolor shCol = a(rawSh);
             if (shCol.a > 0.001f) {
-                const float spread = focusedNow ? (m_shadowSpread + 1.5f) : m_shadowSpread;
-                const float feather = focusedNow ? (m_shadowFeather + 3.0f) : m_shadowFeather;
-                const float offY = focusedNow ? (m_shadowOffsetY + 1.5f) : m_shadowOffsetY;
-                const float pad = spread + feather * 0.65f;
-                const NVGpaint shPaint = nvgBoxGradient(
-                    vg,
-                    x - spread,
-                    y - spread + offY,
-                    width + spread * 2.0f,
-                    height + spread * 2.0f,
-                    r + spread,
-                    feather,
-                    shCol,
-                    nvgRGBA(0, 0, 0, 0));
-                nvgBeginPath(vg);
-                nvgRoundedRect(vg,
-                               x - pad,
-                               y - pad + offY,
-                               width + pad * 2.0f,
-                               height + pad * 2.0f,
-                               r + pad * 0.5f);
-                nvgFillPaint(vg, shPaint);
-                nvgFill(vg);
+                if (focusedNow || m_shadowFeather > 18.0f) {
+                    const float spread = focusedNow ? (m_shadowSpread + 1.5f) : m_shadowSpread;
+                    const float feather = focusedNow ? (m_shadowFeather + 3.0f) : m_shadowFeather;
+                    const float offY = focusedNow ? (m_shadowOffsetY + 1.5f) : m_shadowOffsetY;
+                    const float pad = spread + feather * 0.65f;
+                    const NVGpaint shPaint = nvgBoxGradient(
+                        vg,
+                        x - spread,
+                        y - spread + offY,
+                        width + spread * 2.0f,
+                        height + spread * 2.0f,
+                        r + spread,
+                        feather,
+                        shCol,
+                        nvgRGBA(0, 0, 0, 0));
+                    nvgBeginPath(vg);
+                    nvgRoundedRect(vg,
+                                   x - pad,
+                                   y - pad + offY,
+                                   width + pad * 2.0f,
+                                   height + pad * 2.0f,
+                                   r + pad * 0.5f);
+                    nvgFillPaint(vg, shPaint);
+                    nvgFill(vg);
+                } else {
+                    // 未聚焦卡片使用轻量双层偏移投影，保持立体感同时避免 12~16 张卡片每帧跑 BoxGradient
+                    NVGcolor soft = shCol;
+                    soft.a *= 0.40f;
+                    nvgBeginPath(vg);
+                    nvgRoundedRect(vg, x - 1.0f, y + 2.0f, width + 2.0f, height + 2.0f, r + 1.0f);
+                    nvgFillColor(vg, soft);
+                    nvgFill(vg);
+
+                    NVGcolor inner = shCol;
+                    inner.a *= 0.60f;
+                    nvgBeginPath(vg);
+                    nvgRoundedRect(vg, x, y + 1.0f, width, height + 1.0f, r);
+                    nvgFillColor(vg, inner);
+                    nvgFill(vg);
+                }
             }
         }
 

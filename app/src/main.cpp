@@ -176,11 +176,9 @@ int main(int argc, char* argv[]) {
     // Keep the UI loop away from the hottest streaming worker core.
     preferSwitchCore(0);
 
-#ifndef LEVELUP_ENABLE_WEBRTC
     // Keep the main thread above others so that the program stays responsive
-    // when doing software decoding
+    // when doing background cover decoding or software work
     svcSetThreadPriority(CUR_THREAD_HANDLE, 0x20);
-#endif
 
     // auto at = appletGetAppletType();
     // g_application_mode = at == AppletType_Application || at == AppletType_SystemApplication;

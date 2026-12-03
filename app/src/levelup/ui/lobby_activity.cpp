@@ -374,6 +374,9 @@ LevelUpLobbyActivity::~LevelUpLobbyActivity() {
     if (m_netThread.joinable()) {
         m_netThread.join();
     }
+    if (m_userInfoThread.joinable()) {
+        m_userInfoThread.join();
+    }
     if (m_prewarmThread.joinable()) {
         m_prewarmThread.join();
     }
@@ -791,7 +794,13 @@ brls::View* LevelUpLobbyActivity::createContentView() {
     // OnFocusState 事件可能未触发或被合并；仅在前台大厅时每 500ms 检查一次系统主题。
     m_lastThemePollTime = std::chrono::steady_clock::now();
     m_runLoopSub = brls::Application::getRunLoopEvent()->subscribe([this, alive]() {
-        if (!alive->load() || !isForegroundActivity()) {
+        if (!alive->load()) {
+            return;
+        }
+        if (isForegroundActivity()) {
+            flushReadyCovers(2);
+        }
+        if (!isForegroundActivity()) {
             return;
         }
         const auto now = std::chrono::steady_clock::now();
@@ -800,6 +809,11 @@ brls::View* LevelUpLobbyActivity::createContentView() {
         }
         m_lastThemePollTime = now;
         syncThemeFromSystem(false);
+        if (!m_cfg.cred.sessionKey.empty() &&
+            (m_lastUserInfoRefresh.time_since_epoch().count() == 0 ||
+             now - m_lastUserInfoRefresh >= std::chrono::seconds(60))) {
+            refreshUserInfoAsync();
+        }
     });
     m_runLoopSubValid = true;
 
@@ -943,6 +957,13 @@ void LevelUpLobbyActivity::onResume() {
         m_needsGridRebuild = true;
     }
     updateHeaderUi();
+    if (!m_cfg.cred.sessionKey.empty()) {
+        const auto now = std::chrono::steady_clock::now();
+        if (m_lastUserInfoRefresh.time_since_epoch().count() == 0 ||
+            now - m_lastUserInfoRefresh >= std::chrono::seconds(5)) {
+            refreshUserInfoAsync();
+        }
+    }
     if (m_selectedCategory == "__RECENT__" || m_selectedCategory == "__FAVORITES__" ||
         m_needsGridRebuild || themeChanged) {
         m_needsGridRebuild = false;
@@ -995,6 +1016,10 @@ void LevelUpLobbyActivity::stopCoverWorker() {
         std::lock_guard lock(m_coverMu);
         m_coverStop = true;
         m_coverQueue.clear();
+    }
+    {
+        std::lock_guard lock(m_readyCoverMu);
+        m_readyCoverQueue.clear();
     }
     m_coverCv.notify_all();
     if (m_coverThread.joinable()) {
@@ -1056,19 +1081,41 @@ void LevelUpLobbyActivity::coverWorkerLoop() {
             continue;
         }
 
-        std::shared_ptr<std::atomic<bool>> alive = m_alive;
-        brls::sync([this,
-                    alive,
-                    gen = task.generation,
-                    img = task.target,
-                    imgW,
-                    imgH,
-                    rgbaData = std::move(rgba)]() {
-            if (!alive->load() || m_gridGeneration.load() != gen || !img) {
+        if (task.generation != m_gridGeneration.load()) {
+            continue;
+        }
+
+        {
+            std::lock_guard lock(m_readyCoverMu);
+            ReadyCoverTask ready;
+            ready.generation = task.generation;
+            ready.target = task.target;
+            ready.imgW = imgW;
+            ready.imgH = imgH;
+            ready.rgba = std::move(rgba);
+            m_readyCoverQueue.push_back(std::move(ready));
+        }
+    }
+}
+
+void LevelUpLobbyActivity::flushReadyCovers(size_t maxPerFrame) {
+    const uint64_t currentGen = m_gridGeneration.load();
+    for (size_t i = 0; i < maxPerFrame; ++i) {
+        ReadyCoverTask ready;
+        {
+            std::lock_guard lock(m_readyCoverMu);
+            while (!m_readyCoverQueue.empty() && m_readyCoverQueue.front().generation != currentGen) {
+                m_readyCoverQueue.pop_front();
+            }
+            if (m_readyCoverQueue.empty()) {
                 return;
             }
-            applyRgbaTexture(img, rgbaData, imgW, imgH);
-        });
+            ready = std::move(m_readyCoverQueue.front());
+            m_readyCoverQueue.pop_front();
+        }
+        if (ready.generation == m_gridGeneration.load() && ready.target) {
+            applyRgbaTexture(ready.target, ready.rgba, ready.imgW, ready.imgH);
+        }
     }
 }
 
@@ -1363,6 +1410,10 @@ void LevelUpLobbyActivity::rebuildGameGrid() {
         std::lock_guard lock(m_coverMu);
         m_coverQueue.clear();
     }
+    {
+        std::lock_guard lock(m_readyCoverMu);
+        m_readyCoverQueue.clear();
+    }
 
     const std::vector<GameEntry> games = currentFilteredGames();
     m_totalPages = std::max<size_t>(1, (games.size() + kGamesPerPage - 1) / kGamesPerPage);
@@ -1461,11 +1512,16 @@ void LevelUpLobbyActivity::rebuildGameGrid() {
                     std::to_string(covBounds.maxH) + " (uiScale=" +
                     std::to_string(m_coverTexScale) + ")");
         }
+        std::vector<std::vector<brls::View*>> gridCards;
+        brls::Button* prevBtn = nullptr;
+        brls::Button* nextBtn = nullptr;
+
         for (size_t i = startIdx; i < endIdx; i += kCols) {
             auto* row = new brls::Box(brls::Axis::ROW);
             row->setHeight(brls::View::AUTO);
             row->setJustifyContent(brls::JustifyContent::FLEX_START);
             row->setMarginBottom(4.0f);
+            std::vector<brls::View*> rowCards;
 
             for (size_t c = 0; c < kCols && (i + c) < endIdx; ++c) {
                 const GameEntry& game = games[i + c];
@@ -1537,9 +1593,13 @@ void LevelUpLobbyActivity::rebuildGameGrid() {
                 if (!firstCard) {
                     firstCard = card;
                 }
+                rowCards.push_back(card);
                 row->addView(card);
 
                 enqueueCover(game, gen, img, covBounds.maxW, covBounds.maxH);
+            }
+            if (!rowCards.empty()) {
+                gridCards.push_back(std::move(rowCards));
             }
             gridBox->addView(row);
         }
@@ -1552,7 +1612,7 @@ void LevelUpLobbyActivity::rebuildGameGrid() {
             pagerRow->setAlignItems(brls::AlignItems::CENTER);
 
             const bool hasPrev = m_currentPage > 0;
-            auto* prevBtn = new brls::Button();
+            prevBtn = new brls::Button();
             prevBtn->setStyle(hasPrev ? &brls::BUTTONSTYLE_PRIMARY : &brls::BUTTONSTYLE_DEFAULT);
             prevBtn->setText("上一页 (ZL)");
             if (!hasPrev) {
@@ -1576,7 +1636,7 @@ void LevelUpLobbyActivity::rebuildGameGrid() {
             pagerRow->addView(pageLbl);
 
             const bool hasNext = (m_currentPage + 1) < m_totalPages;
-            auto* nextBtn = new brls::Button();
+            nextBtn = new brls::Button();
             nextBtn->setStyle(hasNext ? &brls::BUTTONSTYLE_PRIMARY : &brls::BUTTONSTYLE_DEFAULT);
             nextBtn->setText("下一页 (ZR)");
             if (!hasNext) {
@@ -1591,6 +1651,28 @@ void LevelUpLobbyActivity::rebuildGameGrid() {
             pagerRow->addView(nextBtn);
 
             gridBox->addView(pagerRow);
+        }
+
+        // 显式绑定垂直导航路由，避免 Borealis Box::getDefaultFocus() 导致跨行上下翻时左右跳列
+        for (size_t r = 0; r < gridCards.size(); ++r) {
+            for (size_t c = 0; c < gridCards[r].size(); ++c) {
+                brls::View* card = gridCards[r][c];
+                if (r > 0) {
+                    card->setCustomNavigationRoute(brls::FocusDirection::UP, gridCards[r - 1][c]);
+                }
+                if (r + 1 < gridCards.size()) {
+                    const size_t nextCol = std::min(c, gridCards[r + 1].size() - 1);
+                    card->setCustomNavigationRoute(brls::FocusDirection::DOWN, gridCards[r + 1][nextCol]);
+                } else if (prevBtn && nextBtn) {
+                    card->setCustomNavigationRoute(
+                        brls::FocusDirection::DOWN, c < (kCols / 2) ? static_cast<brls::View*>(prevBtn)
+                                                                    : static_cast<brls::View*>(nextBtn));
+                }
+            }
+        }
+        if (!gridCards.empty() && !gridCards.back().empty() && prevBtn && nextBtn) {
+            prevBtn->setCustomNavigationRoute(brls::FocusDirection::UP, gridCards.back().front());
+            nextBtn->setCustomNavigationRoute(brls::FocusDirection::UP, gridCards.back().back());
         }
     }
 
@@ -3110,6 +3192,53 @@ void LevelUpLobbyActivity::openSettingsModal() {
     brls::Application::giveFocus(guideCell);
 }
 
+void LevelUpLobbyActivity::refreshUserInfoAsync() {
+    if (m_cfg.cred.sessionKey.empty() || m_userInfoBusy.exchange(true)) {
+        return;
+    }
+    if (m_userInfoThread.joinable()) {
+        m_userInfoThread.join();
+    }
+
+    const std::string deviceId = m_cfg.deviceId;
+    const api::Credentials cred = m_cfg.cred;
+    std::shared_ptr<std::atomic<bool>> alive = m_alive;
+
+    m_userInfoThread = std::thread([this, alive, deviceId, cred]() {
+        api::Client client(deviceId, cred);
+        api::UserInfo info;
+        std::string userErr;
+        const bool gotUser = client.getUserInfo(info, &userErr);
+
+        brls::sync([this, alive, gotUser, info]() {
+            m_userInfoBusy.store(false);
+            if (!alive->load()) {
+                return;
+            }
+            if (!gotUser || info.userId <= 0) {
+                return;
+            }
+            m_lastUserInfoRefresh = std::chrono::steady_clock::now();
+            const bool uidChanged = (m_cfg.cred.userId != info.userId);
+            m_userInfo = info;
+            m_hasUserInfo = true;
+            m_cfg.cred.userId = info.userId;
+            if (!info.nickName.empty()) {
+                m_cfg.cred.nickName = info.nickName;
+            }
+            if (!info.mobile.empty()) {
+                m_cfg.cred.mobile = info.mobile;
+            }
+            m_store.saveConfig(m_cfg);
+            if (uidChanged) {
+                m_recent = m_store.loadRecent(m_cfg.cred.userId);
+                m_favorites = m_store.loadFavorites(m_cfg.cred.userId);
+            }
+            updateHeaderUi();
+        });
+    });
+}
+
 void LevelUpLobbyActivity::refreshOnlineDataAsync(bool notifyResult) {
     if (m_netBusy.exchange(true)) {
         if (notifyResult) {
@@ -3174,6 +3303,7 @@ void LevelUpLobbyActivity::refreshOnlineDataAsync(bool notifyResult) {
             }
 
             if (gotUser && info.userId > 0) {
+                m_lastUserInfoRefresh = std::chrono::steady_clock::now();
                 const bool uidChanged = (m_cfg.cred.userId != info.userId);
                 m_userInfo = info;
                 m_hasUserInfo = true;
