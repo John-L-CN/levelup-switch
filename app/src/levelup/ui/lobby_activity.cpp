@@ -2589,6 +2589,7 @@ void LevelUpLobbyActivity::openAccountModal() {
     contentBox->setAlignItems(brls::AlignItems::STRETCH);
 
     auto* infoCard = new StyledSurfaceBox(brls::Axis::COLUMN);
+    infoCard->setGrow(1.0f);
     infoCard->setPadding(14.0f, 16.0f, 14.0f, 16.0f);
     infoCard->setMarginBottom(12.0f);
     infoCard->setSurfaceRadius(14.0f);
@@ -3549,20 +3550,6 @@ void LevelUpLobbyActivity::openSettingsModal() {
     settingsHeader->setTitle("串流与系统设置");
     list->addView(settingsHeader);
 
-    auto* historyCell = new brls::DetailCell();
-    historyCell->setText("游玩历史");
-    historyCell->setDetailText("查看最近游玩的游戏、累计时长与上次游玩时间");
-    historyCell->setDetailTextColor(pal.accentText);
-    historyCell->registerClickAction([this, alive, closeModal](brls::View*) {
-        closeModal([this, alive]() {
-            if (alive->load()) {
-                openPlayHistoryModal();
-            }
-        });
-        return true;
-    });
-    list->addView(historyCell);
-
     auto* autoUpdateCell = new brls::BooleanCell();
     autoUpdateCell->init("启动时自动检查更新", m_cfg.autoCheckUpdate, [this](bool on) {
         m_cfg.autoCheckUpdate = on;
@@ -3734,69 +3721,6 @@ void LevelUpLobbyActivity::openSettingsModal() {
         btn->setMargins(8.0f, 16.0f, 2.0f, 16.0f);
         return btn;
     };
-
-    auto* clearCacheBtn = makeActionBtn("清除本地封面缓存", &brls::BUTTONSTYLE_DEFAULT);
-    clearCacheBtn->registerClickAction([this, alive, closeModal](brls::View*) {
-        closeModal([this, alive]() {
-            if (!alive->load()) {
-                return;
-            }
-            m_store.clearCoversCache();
-            brls::Application::notify("已清除本地封面缓存");
-            rebuildGameGrid();
-        });
-        return true;
-    });
-    list->addView(clearCacheBtn);
-
-#ifdef __SWITCH__
-    auto* forwarderBtn = makeActionBtn("安装到 Switch 主界面（桌面图标）", &brls::BUTTONSTYLE_DEFAULT);
-    forwarderBtn->registerClickAction([alive, closeModal](brls::View*) {
-        closeModal([alive]() {
-            if (!alive->load()) {
-                return;
-            }
-            const int rc = makeAppForwarder("LevelUp-NX", "LevelUp-Switch");
-            if (rc == 0) {
-                logInfo("[Forwarder] installed LevelUp-NX home menu forwarder");
-                brls::Application::notify("已安装到 Switch 主界面（后续升级 NRO 无需重建），请返回桌面查看");
-            } else {
-                char buf[128];
-                std::snprintf(buf, sizeof(buf), "主界面安装失败 (0x%X)，需确认大气层签名补丁/sys-patch", rc);
-                logWarn(std::string("[Forwarder] ") + buf);
-                brls::Application::notify(buf);
-            }
-        });
-        return true;
-    });
-    list->addView(forwarderBtn);
-#endif
-
-    if (!m_cfg.cred.sessionKey.empty()) {
-        auto* logoutBtn = makeActionBtn("退出当前账号", &brls::BUTTONSTYLE_DEFAULT);
-        logoutBtn->setTextColor(pal.dangerText);
-        logoutBtn->registerClickAction([this, alive, closeModal](brls::View*) {
-            closeModal([this, alive]() {
-                if (!alive->load()) {
-                    return;
-                }
-                m_cfg.cred = {};
-                m_hasUserInfo = false;
-                m_userInfo = {};
-                m_hasPowerProducts = false;
-                m_powerProducts = {};
-                m_detailCache.clear();
-                m_store.saveConfig(m_cfg);
-                m_recent = m_store.loadRecent(0);
-                m_favorites = m_store.loadFavorites(0);
-                updateHeaderUi();
-                rebuildGameGrid();
-                brls::Application::notify("已退出登录");
-            });
-            return true;
-        });
-        list->addView(logoutBtn);
-    }
 
     auto* doneBtn = makeActionBtn("完成", &brls::BUTTONSTYLE_PRIMARY);
     doneBtn->setMarginBottom(10.0f);
@@ -4170,7 +4094,8 @@ void LevelUpLobbyActivity::openUpdateModal(const updater::UpdateManifest& manife
     backdrop->setBackgroundColor(pal.modalBackdrop);
 
     auto* panel = new StyledSurfaceBox(brls::Axis::COLUMN);
-    panel->setWidth(620.0f);
+    panel->setWidth(640.0f);
+    panel->setHeight(600.0f);
     panel->setPadding(24.0f);
     panel->setSurfaceRadius(20.0f);
     panel->setSurfaceColors(pal.modalBg, pal.modalBorder);
@@ -4211,6 +4136,7 @@ void LevelUpLobbyActivity::openUpdateModal(const updater::UpdateManifest& manife
     panel->addView(headerRow);
 
     auto* infoCard = new StyledSurfaceBox(brls::Axis::COLUMN);
+    infoCard->setGrow(1.0f);
     infoCard->setPadding(14.0f, 16.0f, 14.0f, 16.0f);
     infoCard->setMarginBottom(14.0f);
     infoCard->setSurfaceRadius(14.0f);
@@ -4239,12 +4165,20 @@ void LevelUpLobbyActivity::openUpdateModal(const updater::UpdateManifest& manife
     infoCard->addView(metaLbl);
 
     auto* notesScroll = new brls::ScrollingFrame();
-    notesScroll->setHeight(150.0f);
+    notesScroll->setGrow(1.0f);
+    notesScroll->setMinHeight(140.0f);
     notesScroll->setMarginBottom(8.0f);
     notesScroll->setScrollingBehavior(brls::ScrollingBehavior::CENTERED);
 
-    auto* notesBox = new brls::Box(brls::Axis::COLUMN);
+    auto* notesBox = new StyledSurfaceBox(brls::Axis::COLUMN);
     notesBox->setHeight(brls::View::AUTO);
+    notesBox->setPadding(6.0f, 8.0f, 6.0f, 8.0f);
+    notesBox->setSurfaceRadius(8.0f);
+    notesBox->setSurfaceColors(nvgRGBA(0, 0, 0, 0), nvgRGBA(0, 0, 0, 0), pal.cardBorderFocused);
+    notesBox->setSurfaceBorderWidth(0.0f);
+    notesBox->setFocusable(true);
+    notesBox->setHideHighlightBackground(true);
+    notesBox->setHighlightCornerRadius(8.0f);
     notesBox->setAlignItems(brls::AlignItems::STRETCH);
 
     auto* notesLbl = new brls::Label();

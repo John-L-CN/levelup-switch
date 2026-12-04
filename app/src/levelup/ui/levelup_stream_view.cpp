@@ -56,9 +56,9 @@ std::string formatCompactHud(const SessionStatsSnapshot& snap,
 
     char netBuf[32];
     if (snap.rtc.rttMs >= 0) {
-        std::snprintf(netBuf, sizeof(netBuf), "网络 %lldms", static_cast<long long>(snap.rtc.rttMs));
+        std::snprintf(netBuf, sizeof(netBuf), "RTT %lldms", static_cast<long long>(snap.rtc.rttMs));
     } else {
-        std::snprintf(netBuf, sizeof(netBuf), "网络 --");
+        std::snprintf(netBuf, sizeof(netBuf), "RTT --");
     }
 
     char decBuf[32];
@@ -1344,7 +1344,9 @@ void LevelUpStreamView::openPauseOverlay() {
             self->m_onConfigChanged(self->m_cfg);
         }
         const bool swapUi = isUiXboxAbxy(nextMode);
-        brls::sync([swapUi]() {
+        // 延迟 250ms 再切换 Borealis 的 A/B 键映射，避免当前按 A 切换的那一帧/抬起阶段
+        // 被立即映射为 B 键而误触发暂停菜单的「返回」关闭动作。
+        brls::delay(250, [swapUi]() {
             brls::Application::setSwapInputKeys(swapUi);
         });
         layoutBtn->setText(std::string("按键布局：") + abxyLayoutShortLabel(nextMode));
