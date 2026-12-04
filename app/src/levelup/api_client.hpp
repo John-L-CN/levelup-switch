@@ -83,6 +83,24 @@ struct GameListItem {
     bool collected = false;
 };
 
+struct GameDetailInfo {
+    GameListItem game;
+    bool collected = false;
+    int64_t playedDuration = 0; // seconds
+    int64_t remainDuration = 0; // seconds
+    std::string lastPlayTime;
+    std::string publishTime;
+    std::string supportHandle;
+    std::vector<std::string> publishers;
+    std::vector<std::string> textLang;
+    std::vector<std::string> voiceLang;
+};
+
+struct PowerProductsInfo {
+    std::string periodDesc;
+    std::string consumeDesc;
+};
+
 struct ListGamesResult {
     std::vector<GameListItem> list;
     int count = 0;
@@ -111,6 +129,12 @@ bool parseGameStartEnvelope(const nlohmann::json& data,
 bool parseGameListEnvelope(const nlohmann::json& data,
                            ListGamesResult& out,
                            std::string* errOut = nullptr);
+bool parseGameDetailEnvelope(const nlohmann::json& data,
+                             GameDetailInfo& out,
+                             std::string* errOut = nullptr);
+bool parsePowerProductsEnvelope(const nlohmann::json& data,
+                                PowerProductsInfo& out,
+                                std::string* errOut = nullptr);
 
 struct RequestOptions {
     long timeoutSec = 25;
@@ -149,8 +173,23 @@ class Client {
                    int size,
                    ListGamesResult& out,
                    std::string* errOut = nullptr,
-                   const std::atomic<bool>* cancel = nullptr) const;
+                   const std::atomic<bool>* cancel = nullptr,
+                   std::string_view channel = "all") const;
     bool getGameDetail(std::string_view gameId, GameListItem& out, std::string* errOut = nullptr) const;
+    bool getGameDetailFull(std::string_view gameId,
+                           GameDetailInfo& out,
+                           std::string* errOut = nullptr,
+                           const std::atomic<bool>* cancel = nullptr) const;
+    bool collectGame(std::string_view gameId,
+                     std::string* errOut = nullptr,
+                     const std::atomic<bool>* cancel = nullptr) const;
+    bool uncollectGame(std::string_view gameId,
+                       std::string* errOut = nullptr,
+                       const std::atomic<bool>* cancel = nullptr) const;
+    bool getPowerProducts(PowerProductsInfo& out,
+                          std::string* errOut = nullptr,
+                          const std::atomic<bool>* cancel = nullptr,
+                          long timeoutSec = 10) const;
     bool startGame(std::string_view gameId,
                    GameStartInfo& out,
                    std::string* errOut = nullptr,

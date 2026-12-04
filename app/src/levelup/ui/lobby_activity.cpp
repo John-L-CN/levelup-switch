@@ -276,11 +276,56 @@ CoverTexBounds coverTextureBounds(float frameLogicalWidth) {
     return b;
 }
 
-// 大厅卡片封面控件的逻辑尺寸（与 rebuildGameGrid 里的布局保持一处定义）
-constexpr float kCardCoverWidth = 290.0f;
-constexpr float kCardCoverHeight = 162.0f;
-constexpr float kDetailCoverWidth = 260.0f;
-constexpr float kDetailCoverHeight = 146.0f;
+// 大厅卡片封面控件的逻辑尺寸（竖版封面 5 列布局，与 rebuildGameGrid 里的布局保持一处定义）
+constexpr float kCardCoverWidth = 228.0f;
+constexpr float kCardCoverHeight = 310.0f;
+constexpr float kDetailCoverWidth = 195.0f;
+constexpr float kDetailCoverHeight = 264.0f;
+
+std::string formatNumberWithCommas(int value) {
+    const bool neg = value < 0;
+    uint64_t v = neg ? static_cast<uint64_t>(-static_cast<int64_t>(value))
+                     : static_cast<uint64_t>(value);
+    std::string raw = std::to_string(v);
+    std::string out;
+    out.reserve(raw.size() + raw.size() / 3 + 1);
+    int count = 0;
+    for (size_t i = raw.size(); i > 0; --i) {
+        if (count > 0 && count % 3 == 0) {
+            out.push_back(',');
+        }
+        out.push_back(raw[i - 1]);
+        ++count;
+    }
+    if (neg) {
+        out.push_back('-');
+    }
+    std::reverse(out.begin(), out.end());
+    return out;
+}
+
+std::string formatPlayedDuration(int64_t seconds) {
+    if (seconds <= 0) {
+        return "暂无记录";
+    }
+    if (seconds < 360) {
+        const int64_t mins = std::max<int64_t>(1, seconds / 60);
+        return std::to_string(mins) + " 分钟";
+    }
+    char buf[48];
+    std::snprintf(buf, sizeof(buf), "%.1f 小时", static_cast<double>(seconds) / 3600.0);
+    return buf;
+}
+
+std::string joinStrings(const std::vector<std::string>& items, const char* sep = "、") {
+    std::string out;
+    for (size_t i = 0; i < items.size(); ++i) {
+        if (items[i].empty()) continue;
+        if (!out.empty()) out += sep;
+        out += items[i];
+    }
+    return out;
+}
 
 std::string truncateUtf8(const std::string& s, size_t maxBytes) {
     if (s.size() <= maxBytes) {
@@ -378,6 +423,12 @@ LevelUpLobbyActivity::~LevelUpLobbyActivity() {
     }
     if (m_userInfoThread.joinable()) {
         m_userInfoThread.join();
+    }
+    if (m_favThread.joinable()) {
+        m_favThread.join();
+    }
+    if (m_detailThread.joinable()) {
+        m_detailThread.join();
     }
     if (m_prewarmThread.joinable()) {
         m_prewarmThread.join();
@@ -1251,21 +1302,23 @@ void LevelUpLobbyActivity::updateHeaderUi() {
             const std::string rawNick =
                 !m_userInfo.nickName.empty() ? m_userInfo.nickName
                                              : ("UID " + std::to_string(m_userInfo.userId));
-            const std::string nick = truncateUtf8(rawNick, 16);
+            const std::string nick = truncateUtf8(rawNick, 14);
+            const std::string hpStr = formatNumberWithCommas(m_userInfo.hpPower);
+            const std::string mpStr = formatNumberWithCommas(m_userInfo.mpPower);
             if (!m_userInfo.vipExpireTime.empty()) {
                 std::snprintf(buf,
                               sizeof(buf),
-                              "%s · VIP · HP %d分 · MP %d分",
+                              "%s · VIP · HP %s · MP %s",
                               nick.c_str(),
-                              m_userInfo.hpMinutes(),
-                              m_userInfo.mpMinutes());
+                              hpStr.c_str(),
+                              mpStr.c_str());
             } else {
                 std::snprintf(buf,
                               sizeof(buf),
-                              "%s · HP %d分 · MP %d分",
+                              "%s · HP %s · MP %s",
                               nick.c_str(),
-                              m_userInfo.hpMinutes(),
-                              m_userInfo.mpMinutes());
+                              hpStr.c_str(),
+                              mpStr.c_str());
             }
             m_accountLabel->setText(buf);
             m_accountLabel->setTextColor(pal.accountAuthedText);
@@ -1428,8 +1481,44 @@ bool LevelUpLobbyActivity::isFavoriteGame(std::string_view gameId) const {
 
 bool LevelUpLobbyActivity::toggleFavoriteGame(const GameEntry& game) {
     const bool added = m_store.toggleFavorite(m_cfg.cred.userId, game.gameId, m_favorites);
+    auto it = m_detailCache.find(game.gameId);
+    if (it != m_detailCache.end()) {
+        it->second.collected = added;
+        it->second.game.collected = added;
+    }
     m_needsGridRebuild = true;
+    syncFavoriteRemoteAsync(game.gameId, added);
     return added;
+}
+
+void LevelUpLobbyActivity::syncFavoriteRemoteAsync(const std::string& gameId, bool collect) {
+    if (m_cfg.cred.sessionKey.empty() || gameId.empty() || !isNetworkReady()) {
+        return;
+    }
+    if (m_favThread.joinable()) {
+        m_favThread.join();
+    }
+    const std::string deviceId = m_cfg.deviceId;
+    const api::Credentials cred = m_cfg.cred;
+    std::shared_ptr<std::atomic<bool>> alive = m_alive;
+
+    m_favThread = std::thread([this, alive, deviceId, cred, gameId, collect]() {
+        api::Client client(deviceId, cred);
+        std::string err;
+        const bool ok = collect
+                            ? client.collectGame(gameId, &err, &m_lobbyCancel)
+                            : client.uncollectGame(gameId, &err, &m_lobbyCancel);
+        if (!ok && !err.empty()) {
+            logWarn("[Lobby] syncFavoriteRemoteAsync(" + gameId + ", " +
+                    std::string(collect ? "collect" : "uncollect") + ") failed: " + err);
+            brls::sync([alive, collect, err]() {
+                if (alive->load()) {
+                    brls::Application::notify(
+                        std::string(collect ? "云端收藏同步失败: " : "云端取消收藏失败: ") + err);
+                }
+            });
+        }
+    });
 }
 
 void LevelUpLobbyActivity::rebuildGameGrid() {
@@ -1540,8 +1629,8 @@ void LevelUpLobbyActivity::rebuildGameGrid() {
 
         gridBox->addView(emptyBox);
     } else {
-        constexpr size_t kCols = 4;
-        // 卡片封面控件逻辑尺寸 290x162；按当前 UI 缩放换算成实际像素来解码封面纹理
+        constexpr size_t kCols = 5;
+        // 竖版封面卡片 228x310；按当前 UI 缩放换算成实际像素来解码封面纹理
         const CoverTexBounds covBounds = coverTextureBounds(kCardCoverWidth);
         if (std::fabs(m_coverTexScale - brls::Application::windowScale) > 0.01f) {
             m_coverTexScale = brls::Application::windowScale;
@@ -1564,8 +1653,8 @@ void LevelUpLobbyActivity::rebuildGameGrid() {
                 const GameEntry& game = games[i + c];
 
                 auto* card = new StyledSurfaceBox(brls::Axis::COLUMN);
-                card->setWidth(290.0f);
-                card->setHeight(230.0f);
+                card->setWidth(kCardCoverWidth);
+                card->setHeight(kCardCoverHeight);
                 card->setMargins(8.0f, 8.0f, 8.0f, 8.0f);
                 card->setSurfaceRadius(14.0f);
                 card->setSurfaceColors(pal.cardBg, pal.cardBorder, pal.cardBorderFocused);
@@ -1578,7 +1667,7 @@ void LevelUpLobbyActivity::rebuildGameGrid() {
                 card->setHideHighlightBackground(true);
                 card->setFocusable(true);
 
-                // 顶部封面裁剪框：顶部左右保留 14px 圆角，底边随 imgFrame 裁平与文字区自然衔接
+                // 竖版封面容器：全卡片铺满，圆角 14px 裁剪，底部叠加半透明游戏信息条
                 auto* imgFrame = new brls::Box(brls::Axis::COLUMN);
                 imgFrame->setWidth(kCardCoverWidth);
                 imgFrame->setHeight(kCardCoverHeight);
@@ -1587,39 +1676,44 @@ void LevelUpLobbyActivity::rebuildGameGrid() {
                 imgFrame->setClipsToBounds(true);
 
                 auto* img = new brls::Image();
-                img->setDimensions(kCardCoverWidth, kCardCoverHeight + 16.0f);
+                img->setDimensions(kCardCoverWidth, kCardCoverHeight);
                 img->setScalingType(brls::ImageScalingType::FILL);
                 img->setCornerRadius(14.0f);
                 imgFrame->addView(img);
-                card->addView(imgFrame);
 
-                auto* info = new brls::Box(brls::Axis::COLUMN);
-                info->setPadding(9.0f, 14.0f, 9.0f, 14.0f);
-                info->setJustifyContent(brls::JustifyContent::CENTER);
-                info->setGrow(1.0f);
+                auto* overlayBar = new brls::Box(brls::Axis::COLUMN);
+                overlayBar->setPositionType(brls::PositionType::ABSOLUTE);
+                overlayBar->setPositionBottom(0.0f);
+                overlayBar->setPositionLeft(0.0f);
+                overlayBar->setPositionRight(0.0f);
+                overlayBar->setPadding(8.0f, 10.0f, 9.0f, 10.0f);
+                overlayBar->setBackgroundColor(nvgRGBA(12, 16, 24, 196));
 
                 auto* title = new brls::Label();
                 title->setText(game.name.empty() ? game.fullName : game.name);
-                title->setFontSize(16.5f);
+                title->setFontSize(15.0f);
                 title->setSingleLine(true);
-                title->setTextColor(pal.inkPrimary);
-                title->setMarginBottom(3.0f);
-                info->addView(title);
+                title->setTextColor(nvgRGB(255, 255, 255));
+                title->setMarginBottom(2.0f);
+                overlayBar->addView(title);
 
                 auto* tag = new brls::Label();
                 const std::string catText = joinGameCategories(game.categories);
                 if (isFavoriteGame(game.gameId)) {
-                    tag->setText(catText.empty() ? "已收藏" : ("已收藏 · " + catText));
+                    tag->setText(catText.empty() ? "★ 已收藏" : ("★ 已收藏 · " + catText));
                 } else {
                     tag->setText(catText);
                 }
-                tag->setFontSize(12.5f);
+                tag->setFontSize(11.5f);
                 tag->setSingleLine(true);
-                tag->setTextColor(pal.inkTertiary);
-                info->addView(tag);
+                tag->setTextColor(nvgRGBA(215, 224, 240, 220));
+                overlayBar->addView(tag);
 
-                card->setFocusAccentLabel(tag, pal.inkTertiary, pal.accentText);
-                card->addView(info);
+                card->setFocusAccentLabel(
+                    tag, nvgRGBA(215, 224, 240, 220), nvgRGB(115, 190, 255));
+
+                imgFrame->addView(overlayBar);
+                card->addView(imgFrame);
 
                 card->registerClickAction([this, game](brls::View*) {
                     openGameDetailModal(game);
@@ -1792,7 +1886,7 @@ void LevelUpLobbyActivity::openGameDetailModal(const GameEntry& game) {
     backdrop->setBackgroundColor(pal.modalBackdrop);
 
     auto* panel = new StyledSurfaceBox(brls::Axis::COLUMN);
-    panel->setWidth(680.0f);
+    panel->setWidth(760.0f);
     panel->setPadding(24.0f);
     panel->setSurfaceRadius(20.0f);
     panel->setSurfaceColors(pal.modalBg, pal.modalBorder);
@@ -1802,13 +1896,13 @@ void LevelUpLobbyActivity::openGameDetailModal(const GameEntry& game) {
     panel->setAlignItems(brls::AlignItems::STRETCH);
 
     auto* topRow = new brls::Box(brls::Axis::ROW);
-    topRow->setMarginBottom(16.0f);
+    topRow->setMarginBottom(14.0f);
 
     auto* cover = new brls::Image();
     cover->setDimensions(kDetailCoverWidth, kDetailCoverHeight);
     cover->setScalingType(brls::ImageScalingType::FILL);
     cover->setCornerRadius(12.0f);
-    cover->setMarginRight(18.0f);
+    cover->setMarginRight(20.0f);
     std::vector<uint8_t> coverBytes;
     if (m_store.loadCoverBytes(game.gameId, coverBytes) && coverBytes.size() > 16) {
         std::vector<uint8_t> rgba;
@@ -1834,17 +1928,17 @@ void LevelUpLobbyActivity::openGameDetailModal(const GameEntry& game) {
 
     auto* title = new brls::Label();
     title->setText(game.name.empty() ? game.fullName : game.name);
-    title->setFontSize(24.0f);
+    title->setFontSize(23.0f);
     title->setTextColor(pal.inkPrimary);
-    title->setMarginBottom(6.0f);
+    title->setMarginBottom(4.0f);
     meta->addView(title);
 
     if (!game.fullName.empty() && game.fullName != game.name) {
         auto* sub = new brls::Label();
         sub->setText(game.fullName);
-        sub->setFontSize(14.0f);
+        sub->setFontSize(13.5f);
         sub->setTextColor(pal.inkSecondary);
-        sub->setMarginBottom(8.0f);
+        sub->setMarginBottom(6.0f);
         meta->addView(sub);
     }
 
@@ -1854,26 +1948,80 @@ void LevelUpLobbyActivity::openGameDetailModal(const GameEntry& game) {
     catPill->setSurfaceColors(pal.accentSoftBg, nvgRGBA(0, 0, 0, 0));
     catPill->setSurfaceBorderWidth(0.0f);
     catPill->setAlignSelf(brls::AlignSelf::FLEX_START);
+    catPill->setMarginBottom(8.0f);
 
     auto* catLbl = new brls::Label();
     catLbl->setText("分类: " + joinGameCategories(game.categories) + "  ·  ID: " + game.gameId);
-    catLbl->setFontSize(13.0f);
+    catLbl->setFontSize(12.5f);
     catLbl->setTextColor(pal.accentText);
     catPill->addView(catLbl);
     meta->addView(catPill);
 
+    auto formatDetailStats = [](const api::GameDetailInfo& d) -> std::string {
+        std::string s = "游玩时长: " + formatPlayedDuration(d.playedDuration);
+        s += "  ·  最后游玩: " + (d.lastPlayTime.empty() ? std::string("无") : d.lastPlayTime);
+        return s;
+    };
+    auto formatExtraMeta = [](const api::GameDetailInfo& d) -> std::string {
+        std::string s;
+        if (!d.publishers.empty()) {
+            s += "发行: " + joinStrings(d.publishers);
+        }
+        if (!d.publishTime.empty()) {
+            if (!s.empty()) s += "  ·  ";
+            s += "发售: " + d.publishTime;
+        }
+        if (!d.textLang.empty()) {
+            if (!s.empty()) s += "  ·  ";
+            s += "语言: " + joinStrings(d.textLang);
+        }
+        return s;
+    };
+
+    const auto cachedIt = m_detailCache.find(game.gameId);
+    const bool hasCached = (cachedIt != m_detailCache.end());
+    const bool canFetchRemote = !m_cfg.cred.sessionKey.empty() && isNetworkReady();
+
+    auto* playStatsLbl = new brls::Label();
+    if (hasCached) {
+        playStatsLbl->setText(formatDetailStats(cachedIt->second));
+    } else if (canFetchRemote) {
+        playStatsLbl->setText("游玩时长: 同步中...  ·  最后游玩: 同步中...");
+    } else {
+        playStatsLbl->setText("游玩时长: 暂无记录  ·  最后游玩: 无");
+    }
+    playStatsLbl->setFontSize(13.0f);
+    playStatsLbl->setTextColor(pal.inkPrimary);
+    playStatsLbl->setMarginBottom(4.0f);
+    meta->addView(playStatsLbl);
+
+    auto* extraMetaLbl = new brls::Label();
+    if (hasCached) {
+        const std::string extra = formatExtraMeta(cachedIt->second);
+        extraMetaLbl->setText(extra);
+        extraMetaLbl->setVisibility(extra.empty() ? brls::Visibility::GONE : brls::Visibility::VISIBLE);
+    } else {
+        extraMetaLbl->setVisibility(brls::Visibility::GONE);
+    }
+    extraMetaLbl->setFontSize(12.5f);
+    extraMetaLbl->setSingleLine(true);
+    extraMetaLbl->setTextColor(pal.inkTertiary);
+    extraMetaLbl->setMarginBottom(8.0f);
+    meta->addView(extraMetaLbl);
+
+    const std::string initialDesc =
+        (hasCached && !cachedIt->second.game.description.empty())
+            ? cachedIt->second.game.description
+            : game.description;
+    auto* descLbl = new brls::Label();
+    descLbl->setText(initialDesc.empty() ? std::string("暂无游戏介绍。") : truncateUtf8(initialDesc, 480));
+    descLbl->setFontSize(14.0f);
+    descLbl->setSingleLine(false);
+    descLbl->setTextColor(pal.inkSecondary);
+    meta->addView(descLbl);
+
     topRow->addView(meta);
     panel->addView(topRow);
-
-    if (!game.description.empty()) {
-        auto* desc = new brls::Label();
-        desc->setText(truncateUtf8(game.description, 260));
-        desc->setFontSize(15.0f);
-        desc->setSingleLine(false);
-        desc->setTextColor(pal.inkSecondary);
-        desc->setMarginBottom(14.0f);
-        panel->addView(desc);
-    }
 
     auto* cfgCard = new StyledSurfaceBox(brls::Axis::ROW);
     cfgCard->setPadding(10.0f, 14.0f, 10.0f, 14.0f);
@@ -1979,6 +2127,81 @@ void LevelUpLobbyActivity::openGameDetailModal(const GameEntry& game) {
     brls::Application::pushActivity(new TranslucentModalActivity(backdrop),
                                     brls::TransitionAnimation::NONE);
     brls::Application::giveFocus(startBtn);
+
+    if (canFetchRemote) {
+        if (m_detailThread.joinable()) {
+            m_detailThread.join();
+        }
+        const std::string deviceId = m_cfg.deviceId;
+        const api::Credentials cred = m_cfg.cred;
+        const std::string gameId = game.gameId;
+        m_detailThread = std::thread([this,
+                                      alive,
+                                      closed,
+                                      deviceId,
+                                      cred,
+                                      gameId,
+                                      playStatsLbl,
+                                      extraMetaLbl,
+                                      descLbl,
+                                      favBtn,
+                                      formatDetailStats,
+                                      formatExtraMeta]() {
+            api::Client client(deviceId, cred);
+            api::GameDetailInfo detail;
+            std::string err;
+            const bool ok = client.getGameDetailFull(gameId, detail, &err, &m_lobbyCancel);
+            brls::sync([this,
+                        alive,
+                        closed,
+                        ok,
+                        gameId,
+                        detail = std::move(detail),
+                        playStatsLbl,
+                        extraMetaLbl,
+                        descLbl,
+                        favBtn,
+                        formatDetailStats,
+                        formatExtraMeta]() {
+                if (!alive->load()) {
+                    return;
+                }
+                if (!ok) {
+                    if (!closed->load()) {
+                        playStatsLbl->setText("游玩时长: 暂无记录  ·  最后游玩: 无");
+                    }
+                    return;
+                }
+                m_detailCache[gameId] = detail;
+                // Sync favorite state from server detail
+                const bool currentlyFav = isFavoriteGame(gameId);
+                if (detail.collected != currentlyFav) {
+                    if (detail.collected) {
+                        m_favorites.insert(m_favorites.begin(), gameId);
+                    } else {
+                        m_favorites.erase(
+                            std::remove(m_favorites.begin(), m_favorites.end(), gameId),
+                            m_favorites.end());
+                    }
+                    m_store.saveFavorites(m_cfg.cred.userId, m_favorites);
+                    m_needsGridRebuild = true;
+                }
+                if (closed->load()) {
+                    return;
+                }
+                playStatsLbl->setText(formatDetailStats(detail));
+                const std::string extra = formatExtraMeta(detail);
+                if (!extra.empty()) {
+                    extraMetaLbl->setText(extra);
+                    extraMetaLbl->setVisibility(brls::Visibility::VISIBLE);
+                }
+                if (!detail.game.description.empty()) {
+                    descLbl->setText(truncateUtf8(detail.game.description, 480));
+                }
+                favBtn->setText(detail.collected ? "取消收藏 (X)" : "加入收藏 (X)");
+            });
+        });
+    }
 }
 
 void LevelUpLobbyActivity::launchGame(const GameEntry& game) {
@@ -2258,10 +2481,11 @@ void LevelUpLobbyActivity::openAccountModal() {
         summary += "VIP 到期: " +
                    (m_userInfo.vipExpireTime.empty() ? std::string("无/未知") : m_userInfo.vipExpireTime) +
                    "\n";
-        summary += "HP 时长: " + std::to_string(m_userInfo.hpMinutes()) + " 分钟  |  MP 时长: " +
-                   std::to_string(m_userInfo.mpMinutes()) + " 分钟";
+        summary += "HP: " + formatNumberWithCommas(m_userInfo.hpPower) +
+                   "  |  MP: " + formatNumberWithCommas(m_userInfo.mpPower) +
+                   "  (" + (m_userInfo.idleTime ? "当前闲时" : "当前忙时") + ")";
     } else {
-        summary += "点击下方“刷新账号与在线游戏库”获取最新 VIP / HP / MP 时长。";
+        summary += "点击下方“刷新账号与在线游戏库”获取最新 VIP / HP / MP 余额。";
     }
 
     auto* infoLbl = new brls::Label();
@@ -2271,6 +2495,31 @@ void LevelUpLobbyActivity::openAccountModal() {
     infoLbl->setTextColor(pal.inkPrimary);
     infoCard->addView(infoLbl);
     panel->addView(infoCard);
+
+    if (m_hasPowerProducts && (!m_powerProducts.periodDesc.empty() || !m_powerProducts.consumeDesc.empty())) {
+        auto* rateCard = new StyledSurfaceBox(brls::Axis::COLUMN);
+        rateCard->setPadding(12.0f, 14.0f, 12.0f, 14.0f);
+        rateCard->setMarginBottom(14.0f);
+        rateCard->setSurfaceRadius(12.0f);
+        rateCard->setSurfaceColors(pal.modalSurface, pal.hairline);
+        rateCard->setSurfaceBorderWidth(1.0f);
+
+        std::string rateText;
+        if (!m_powerProducts.periodDesc.empty()) {
+            rateText += m_powerProducts.periodDesc;
+        }
+        if (!m_powerProducts.consumeDesc.empty()) {
+            if (!rateText.empty()) rateText += "\n";
+            rateText += m_powerProducts.consumeDesc;
+        }
+        auto* rateLbl = new brls::Label();
+        rateLbl->setText(rateText);
+        rateLbl->setFontSize(13.5f);
+        rateLbl->setSingleLine(false);
+        rateLbl->setTextColor(pal.inkSecondary);
+        rateCard->addView(rateLbl);
+        panel->addView(rateCard);
+    }
 
     std::shared_ptr<std::atomic<bool>> alive = m_alive;
     auto closed = std::make_shared<std::atomic<bool>>(false);
@@ -2326,6 +2575,9 @@ void LevelUpLobbyActivity::openAccountModal() {
             m_cfg.cred = {};
             m_hasUserInfo = false;
             m_userInfo = {};
+            m_hasPowerProducts = false;
+            m_powerProducts = {};
+            m_detailCache.clear();
             m_store.saveConfig(m_cfg);
             m_recent = m_store.loadRecent(0);
             m_favorites = m_store.loadFavorites(0);
@@ -2908,6 +3160,57 @@ void LevelUpLobbyActivity::openSettingsModal() {
         });
         list->addView(accountCell);
 
+        auto* powerCell = new brls::DetailCell();
+        powerCell->setText("账户能量 (HP / MP)");
+        if (m_hasUserInfo) {
+            std::string powerStr = "HP " + formatNumberWithCommas(m_userInfo.hpPower) +
+                                   " · MP " + formatNumberWithCommas(m_userInfo.mpPower) +
+                                   (m_userInfo.idleTime ? " (当前闲时)" : " (当前忙时)");
+            if (!m_userInfo.vipExpireTime.empty()) {
+                powerStr += " · VIP至 " + m_userInfo.vipExpireTime;
+            }
+            powerCell->setDetailText(powerStr);
+            powerCell->setDetailTextColor(pal.accentText);
+        } else {
+            powerCell->setDetailText("刷新在线数据后显示");
+            powerCell->setDetailTextColor(pal.inkSecondary);
+        }
+        powerCell->registerClickAction([this, closeModal](brls::View*) {
+            closeModal([this]() {
+                openAccountModal();
+            });
+            return true;
+        });
+        list->addView(powerCell);
+
+        auto* rateCard = new StyledSurfaceBox(brls::Axis::COLUMN);
+        rateCard->setPadding(10.0f, 14.0f, 10.0f, 14.0f);
+        rateCard->setMargins(4.0f, 0.0f, 8.0f, 0.0f);
+        rateCard->setSurfaceRadius(12.0f);
+        rateCard->setSurfaceColors(pal.modalSurface, pal.hairline);
+        rateCard->setSurfaceBorderWidth(1.0f);
+
+        std::string rateText;
+        if (m_hasPowerProducts &&
+            (!m_powerProducts.periodDesc.empty() || !m_powerProducts.consumeDesc.empty())) {
+            if (!m_powerProducts.periodDesc.empty()) {
+                rateText += m_powerProducts.periodDesc;
+            }
+            if (!m_powerProducts.consumeDesc.empty()) {
+                if (!rateText.empty()) rateText += "\n";
+                rateText += m_powerProducts.consumeDesc;
+            }
+        } else {
+            rateText = "闲时/忙时定义与费用：刷新在线数据后从云端同步显示";
+        }
+        auto* rateLbl = new brls::Label();
+        rateLbl->setText(rateText);
+        rateLbl->setFontSize(13.0f);
+        rateLbl->setSingleLine(false);
+        rateLbl->setTextColor(pal.inkSecondary);
+        rateCard->addView(rateLbl);
+        list->addView(rateCard);
+
         auto* logoutCell = new brls::DetailCell();
         logoutCell->setText("退出登录 (登出)");
         logoutCell->setDetailText("清除本机登录凭据并恢复未登录状态");
@@ -2917,6 +3220,9 @@ void LevelUpLobbyActivity::openSettingsModal() {
                 m_cfg.cred = {};
                 m_hasUserInfo = false;
                 m_userInfo = {};
+                m_hasPowerProducts = false;
+                m_powerProducts = {};
+                m_detailCache.clear();
                 m_store.saveConfig(m_cfg);
                 m_recent = m_store.loadRecent(0);
                 m_favorites = m_store.loadFavorites(0);
@@ -3198,6 +3504,9 @@ void LevelUpLobbyActivity::openSettingsModal() {
                 m_cfg.cred = {};
                 m_hasUserInfo = false;
                 m_userInfo = {};
+                m_hasPowerProducts = false;
+                m_powerProducts = {};
+                m_detailCache.clear();
                 m_store.saveConfig(m_cfg);
                 m_recent = m_store.loadRecent(0);
                 m_favorites = m_store.loadFavorites(0);
@@ -3250,18 +3559,30 @@ void LevelUpLobbyActivity::refreshUserInfoAsync() {
 
     const std::string deviceId = m_cfg.deviceId;
     const api::Credentials cred = m_cfg.cred;
+    const bool needPowerProducts = !m_hasPowerProducts;
     std::shared_ptr<std::atomic<bool>> alive = m_alive;
 
-    m_userInfoThread = std::thread([this, alive, deviceId, cred]() {
+    m_userInfoThread = std::thread([this, alive, deviceId, cred, needPowerProducts]() {
         api::Client client(deviceId, cred);
         api::UserInfo info;
         std::string userErr;
         const bool gotUser = client.getUserInfo(info, &userErr, &m_lobbyCancel, 10L);
 
-        brls::sync([this, alive, gotUser, info]() {
+        api::PowerProductsInfo powerProd;
+        bool gotPowerProd = false;
+        if (needPowerProducts && !m_lobbyCancel.load()) {
+            std::string ppErr;
+            gotPowerProd = client.getPowerProducts(powerProd, &ppErr, &m_lobbyCancel, 8L);
+        }
+
+        brls::sync([this, alive, gotUser, info, gotPowerProd, powerProd]() {
             m_userInfoBusy.store(false);
             if (!alive->load()) {
                 return;
+            }
+            if (gotPowerProd) {
+                m_powerProducts = powerProd;
+                m_hasPowerProducts = true;
             }
             const auto doneNow = std::chrono::steady_clock::now();
             if (!gotUser || info.userId <= 0) {
@@ -3282,6 +3603,7 @@ void LevelUpLobbyActivity::refreshUserInfoAsync() {
             }
             m_store.saveConfig(m_cfg);
             if (uidChanged) {
+                m_detailCache.clear();
                 m_recent = m_store.loadRecent(m_cfg.cred.userId);
                 m_favorites = m_store.loadFavorites(m_cfg.cred.userId);
             }
@@ -3318,8 +3640,47 @@ void LevelUpLobbyActivity::refreshOnlineDataAsync(bool notifyResult) {
         api::UserInfo info;
         bool gotUser = false;
         std::string userErr;
+        api::PowerProductsInfo powerProd;
+        bool gotPowerProd = false;
+        std::vector<RecentEntry> remoteRecent;
+        bool gotRecent = false;
+        std::vector<std::string> remoteFavorites;
+        bool gotFavorites = false;
+
         if (!cred.sessionKey.empty() && !m_lobbyCancel.load()) {
             gotUser = client.getUserInfo(info, &userErr, &m_lobbyCancel, 10L);
+            if (!m_lobbyCancel.load()) {
+                std::string ppErr;
+                gotPowerProd = client.getPowerProducts(powerProd, &ppErr, &m_lobbyCancel, 8L);
+            }
+            if (!m_lobbyCancel.load()) {
+                api::ListGamesResult recentRes;
+                std::string recentErr;
+                if (client.listGames(1, 100, recentRes, &recentErr, &m_lobbyCancel, "recent")) {
+                    gotRecent = true;
+                    const int64_t nowSec = static_cast<int64_t>(std::time(nullptr));
+                    remoteRecent.reserve(recentRes.list.size());
+                    for (size_t idx = 0; idx < recentRes.list.size(); ++idx) {
+                        if (!recentRes.list[idx].gameId.empty()) {
+                            remoteRecent.push_back(
+                                {recentRes.list[idx].gameId, nowSec - static_cast<int64_t>(idx)});
+                        }
+                    }
+                }
+            }
+            if (!m_lobbyCancel.load()) {
+                api::ListGamesResult favRes;
+                std::string favErr;
+                if (client.listGames(1, 100, favRes, &favErr, &m_lobbyCancel, "collected")) {
+                    gotFavorites = true;
+                    remoteFavorites.reserve(favRes.list.size());
+                    for (const auto& item : favRes.list) {
+                        if (!item.gameId.empty()) {
+                            remoteFavorites.push_back(item.gameId);
+                        }
+                    }
+                }
+            }
         }
 
         std::vector<api::GameListItem> allOnline;
@@ -3353,6 +3714,12 @@ void LevelUpLobbyActivity::refreshOnlineDataAsync(bool notifyResult) {
                     gotUser,
                     info,
                     userErr,
+                    gotPowerProd,
+                    powerProd,
+                    gotRecent,
+                    remoteRecent = std::move(remoteRecent),
+                    gotFavorites,
+                    remoteFavorites = std::move(remoteFavorites),
                     gotGames,
                     onlineCount = allOnline.size(),
                     merged = std::move(merged),
@@ -3360,6 +3727,11 @@ void LevelUpLobbyActivity::refreshOnlineDataAsync(bool notifyResult) {
             m_netBusy.store(false);
             if (!alive->load()) {
                 return;
+            }
+
+            if (gotPowerProd) {
+                m_powerProducts = powerProd;
+                m_hasPowerProducts = true;
             }
 
             if (gotUser && info.userId > 0) {
@@ -3378,14 +3750,31 @@ void LevelUpLobbyActivity::refreshOnlineDataAsync(bool notifyResult) {
                 }
                 m_store.saveConfig(m_cfg);
                 if (uidChanged) {
+                    m_detailCache.clear();
                     m_recent = m_store.loadRecent(m_cfg.cred.userId);
                     m_favorites = m_store.loadFavorites(m_cfg.cred.userId);
                 }
             }
 
+            bool listChanged = false;
+            if (gotRecent) {
+                m_recent = std::move(remoteRecent);
+                m_store.saveRecent(m_cfg.cred.userId, m_recent);
+                listChanged = true;
+            }
+            if (gotFavorites) {
+                m_favorites = std::move(remoteFavorites);
+                m_store.saveFavorites(m_cfg.cred.userId, m_favorites);
+                listChanged = true;
+            }
+
             if (gotGames && !merged.games.empty()) {
                 m_library = std::move(merged);
                 m_store.saveLibrary(m_library);
+                listChanged = true;
+            }
+
+            if (listChanged) {
                 const auto& stack = brls::Application::getActivitiesStack();
                 if (!stack.empty() && stack.back() == this) {
                     rebuildCategoryStrip();

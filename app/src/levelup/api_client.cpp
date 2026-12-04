@@ -334,6 +334,52 @@ bool parseApiEnvelope(std::string_view rawResp, nlohmann::json& outData, std::st
     return true;
 }
 
+namespace {
+
+int anyJsonToInt(const nlohmann::json& obj, const char* key, int fallback = 0) {
+    if (!obj.contains(key)) return fallback;
+    const auto& v = obj[key];
+    if (v.is_number_integer()) return v.get<int>();
+    if (v.is_number_float()) return static_cast<int>(v.get<double>());
+    if (v.is_string()) {
+        const auto s = v.get<std::string>();
+        if (s.empty()) return fallback;
+        return static_cast<int>(std::strtoll(s.c_str(), nullptr, 10));
+    }
+    return fallback;
+}
+
+int64_t anyJsonToInt64(const nlohmann::json& obj, const char* key, int64_t fallback = 0) {
+    if (!obj.contains(key)) return fallback;
+    const auto& v = obj[key];
+    if (v.is_number_integer()) return v.get<int64_t>();
+    if (v.is_number_float()) return static_cast<int64_t>(v.get<double>());
+    if (v.is_string()) {
+        const auto s = v.get<std::string>();
+        if (s.empty()) return fallback;
+        return std::strtoll(s.c_str(), nullptr, 10);
+    }
+    return fallback;
+}
+
+std::vector<std::string> parseStringArrayOrNames(const nlohmann::json& obj, const char* key) {
+    std::vector<std::string> out;
+    if (!obj.contains(key) || !obj[key].is_array()) return out;
+    for (const auto& item : obj[key]) {
+        if (item.is_string()) {
+            const auto s = item.get<std::string>();
+            if (!s.empty()) out.push_back(s);
+        } else if (item.is_object()) {
+            std::string name = item.value("name", "");
+            if (name.empty()) name = item.value("tagName", "");
+            if (!name.empty()) out.push_back(std::move(name));
+        }
+    }
+    return out;
+}
+
+} // namespace
+
 bool parseUserInfoEnvelope(const nlohmann::json& data, UserInfo& out, std::string* errOut) {
     if (!data.is_object()) {
         if (errOut) *errOut = "userInfo data is not object";
@@ -343,19 +389,19 @@ bool parseUserInfoEnvelope(const nlohmann::json& data, UserInfo& out, std::strin
     const auto ui = data.contains("userInfo") && data["userInfo"].is_object() ? data["userInfo"] : nlohmann::json::object();
     const auto pi = data.contains("powerInfo") && data["powerInfo"].is_object() ? data["powerInfo"] : nlohmann::json::object();
 
-    out.userId = ui.value("userId", int64_t{0});
+    out.userId = anyJsonToInt64(ui, "userId", 0);
     out.nickName = ui.value("nickName", "");
     out.mobile = ui.value("mobile", "");
     out.headImg = ui.value("headImg", "");
 
     out.vipExpireTime = pi.value("vipExpireTime", "");
     out.idleTime = pi.value("idleTime", false);
-    out.hpTotalPower = pi.value("hpTotalPower", 0);
-    out.mpTotalPower = pi.value("mpTotalPower", 0);
-    out.hpPower = pi.value("hpPower", 0);
-    out.hpPowerDuration = pi.value("hpPowerDuration", 0);
-    out.mpPower = pi.value("mpPower", 0);
-    out.mpPowerDuration = pi.value("mpPowerDuration", 0);
+    out.hpTotalPower = anyJsonToInt(pi, "hpTotalPower", 0);
+    out.mpTotalPower = anyJsonToInt(pi, "mpTotalPower", 0);
+    out.hpPower = anyJsonToInt(pi, "hpPower", 0);
+    out.hpPowerDuration = anyJsonToInt(pi, "hpPowerDuration", 0);
+    out.mpPower = anyJsonToInt(pi, "mpPower", 0);
+    out.mpPowerDuration = anyJsonToInt(pi, "mpPowerDuration", 0);
     return true;
 }
 
@@ -433,6 +479,57 @@ bool parseGameListEnvelope(const nlohmann::json& data, ListGamesResult& out, std
             }
         }
     }
+    return true;
+}
+
+bool parseGameDetailEnvelope(const nlohmann::json& data, GameDetailInfo& out, std::string* errOut) {
+    if (!data.is_object()) {
+        if (errOut) *errOut = "game detail data is not object";
+        return false;
+    }
+    if (!data.contains("gameInfo") || !data["gameInfo"].is_object()) {
+        if (errOut) *errOut = "missing gameInfo in detail response";
+        return false;
+    }
+    out = GameDetailInfo{};
+    const auto& gi = data["gameInfo"];
+    out.game = parseGameItem(gi, true);
+    out.collected = data.value("collected", out.game.collected);
+    out.game.collected = out.collected;
+    out.playedDuration = anyJsonToInt64(data, "playedDuration", 0);
+    out.remainDuration = anyJsonToInt64(data, "remainDuration", 0);
+    out.lastPlayTime = data.value("lastPlayTime", "");
+    out.publishTime = gi.value("publishTime", "");
+    out.supportHandle = gi.value("supportHandle", "");
+    out.publishers = parseStringArrayOrNames(gi, "publishers");
+    out.textLang = parseStringArrayOrNames(gi, "textLang");
+    out.voiceLang = parseStringArrayOrNames(gi, "voiceLang");
+
+    if (out.game.categories.empty() && gi.contains("tags") && gi["tags"].is_array()) {
+        for (const auto& t : gi["tags"]) {
+            if (!t.is_object()) continue;
+            GameCategoryTag tag;
+            if (t.contains("id")) tag.id = anyIdToString(t["id"]);
+            tag.name = t.value("tagName", "");
+            if (tag.name.empty()) tag.name = t.value("name", "");
+            if (!tag.name.empty()) out.game.categories.push_back(std::move(tag));
+        }
+    }
+    if (out.game.gameId.empty() && out.game.gameName.empty()) {
+        if (errOut) *errOut = "empty game detail";
+        return false;
+    }
+    return true;
+}
+
+bool parsePowerProductsEnvelope(const nlohmann::json& data, PowerProductsInfo& out, std::string* errOut) {
+    if (!data.is_object()) {
+        if (errOut) *errOut = "powerProducts data is not object";
+        return false;
+    }
+    out = PowerProductsInfo{};
+    out.periodDesc = data.value("periodDesc", "");
+    out.consumeDesc = data.value("consumeDesc", "");
     return true;
 }
 
@@ -561,12 +658,14 @@ bool Client::listGames(int page,
                        int size,
                        ListGamesResult& out,
                        std::string* errOut,
-                       const std::atomic<bool>* cancel) const {
+                       const std::atomic<bool>* cancel,
+                       std::string_view channel) const {
     nlohmann::json data;
     nlohmann::json body = {
-        {"channel", "all"},
+        {"channel", std::string(channel)},
         {"categoryId", ""},
         {"searchKey", ""},
+        {"rankType", ""},
         {"page", std::to_string(page)},
         {"size", std::to_string(size)},
     };
@@ -581,20 +680,64 @@ bool Client::listGames(int page,
 }
 
 bool Client::getGameDetail(std::string_view gameId, GameListItem& out, std::string* errOut) const {
-    nlohmann::json data;
-    if (!call("v1/app/game/detail", nlohmann::json{{"gameId", std::string(gameId)}}, &data, errOut)) {
+    GameDetailInfo full;
+    if (!getGameDetailFull(gameId, full, errOut)) {
         return false;
     }
-    if (!data.contains("gameInfo") || !data["gameInfo"].is_object()) {
-        if (errOut) *errOut = "missing gameInfo in detail response";
-        return false;
-    }
-    out = parseGameItem(data["gameInfo"], true);
-    if (out.gameId.empty() && out.gameName.empty()) {
-        if (errOut) *errOut = "empty game detail";
-        return false;
-    }
+    out = std::move(full.game);
     return true;
+}
+
+bool Client::getGameDetailFull(std::string_view gameId,
+                               GameDetailInfo& out,
+                               std::string* errOut,
+                               const std::atomic<bool>* cancel) const {
+    nlohmann::json data;
+    RequestOptions opts;
+    opts.timeoutSec = 12L;
+    opts.connectTimeoutSec = 6L;
+    opts.cancel = cancel;
+    if (!call("v1/app/game/detail", nlohmann::json{{"gameId", std::string(gameId)}}, &data, errOut, nullptr, opts)) {
+        return false;
+    }
+    return parseGameDetailEnvelope(data, out, errOut);
+}
+
+bool Client::collectGame(std::string_view gameId,
+                         std::string* errOut,
+                         const std::atomic<bool>* cancel) const {
+    nlohmann::json data;
+    RequestOptions opts;
+    opts.timeoutSec = 10L;
+    opts.connectTimeoutSec = 6L;
+    opts.cancel = cancel;
+    return call("v1/app/game/collect", nlohmann::json{{"gameId", std::string(gameId)}}, &data, errOut, nullptr, opts);
+}
+
+bool Client::uncollectGame(std::string_view gameId,
+                           std::string* errOut,
+                           const std::atomic<bool>* cancel) const {
+    nlohmann::json data;
+    RequestOptions opts;
+    opts.timeoutSec = 10L;
+    opts.connectTimeoutSec = 6L;
+    opts.cancel = cancel;
+    return call("v1/app/game/uncollect", nlohmann::json{{"gameId", std::string(gameId)}}, &data, errOut, nullptr, opts);
+}
+
+bool Client::getPowerProducts(PowerProductsInfo& out,
+                              std::string* errOut,
+                              const std::atomic<bool>* cancel,
+                              long timeoutSec) const {
+    nlohmann::json data;
+    RequestOptions opts;
+    opts.timeoutSec = timeoutSec;
+    opts.connectTimeoutSec = std::min<long>(timeoutSec, 6L);
+    opts.cancel = cancel;
+    if (!call("v1/app/recharge/powerProducts", nlohmann::json::object(), &data, errOut, nullptr, opts)) {
+        return false;
+    }
+    return parsePowerProductsEnvelope(data, out, errOut);
 }
 
 bool Client::startGame(std::string_view gameId,

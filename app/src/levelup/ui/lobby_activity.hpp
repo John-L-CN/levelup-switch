@@ -17,6 +17,7 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 namespace levelup::ui {
@@ -80,6 +81,7 @@ class LevelUpLobbyActivity : public brls::Activity {
     void openUpdateModal(const updater::UpdateManifest& manifest);
     void refreshOnlineDataAsync(bool notifyResult);
     void refreshUserInfoAsync();
+    void syncFavoriteRemoteAsync(const std::string& gameId, bool collect);
 
     std::shared_ptr<std::atomic<bool>> m_alive = std::make_shared<std::atomic<bool>>(true);
 
@@ -90,12 +92,15 @@ class LevelUpLobbyActivity : public brls::Activity {
     std::vector<std::string> m_favorites;
     api::UserInfo m_userInfo;
     bool m_hasUserInfo = false;
+    api::PowerProductsInfo m_powerProducts;
+    bool m_hasPowerProducts = false;
+    std::unordered_map<std::string, api::GameDetailInfo> m_detailCache;
 
     std::string m_selectedCategory = "__ALL__";
     std::string m_searchQuery;
     size_t m_currentPage = 0;
     size_t m_totalPages = 1;
-    static constexpr size_t kGamesPerPage = 24;
+    static constexpr size_t kGamesPerPage = 20;
     std::atomic<uint64_t> m_gridGeneration{0};
     bool m_needsGridRebuild = false;
     bool m_isDarkTheme = false;
@@ -149,6 +154,9 @@ class LevelUpLobbyActivity : public brls::Activity {
     std::atomic<bool> m_userInfoBusy{false};
     std::chrono::steady_clock::time_point m_lastUserInfoRefresh{};
     std::chrono::steady_clock::time_point m_nextUserInfoRefreshAllowed{};
+
+    std::thread m_favThread;
+    std::thread m_detailThread;
 
     std::thread m_qrThread;
     std::atomic<bool> m_qrCancel{false};
