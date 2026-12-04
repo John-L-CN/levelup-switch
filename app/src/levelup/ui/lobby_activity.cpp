@@ -327,6 +327,110 @@ std::string joinStrings(const std::vector<std::string>& items, const char* sep =
     return out;
 }
 
+std::string stripHtmlToPlainText(std::string_view html) {
+    if (html.empty()) return {};
+    std::string raw;
+    raw.reserve(html.size());
+
+    auto startsWithCI = [](std::string_view s, std::string_view prefix) {
+        if (s.size() < prefix.size()) return false;
+        for (size_t i = 0; i < prefix.size(); ++i) {
+            const char a = s[i];
+            const char b = prefix[i];
+            const char la = (a >= 'A' && a <= 'Z') ? static_cast<char>(a + 32) : a;
+            const char lb = (b >= 'A' && b <= 'Z') ? static_cast<char>(b + 32) : b;
+            if (la != lb) return false;
+        }
+        return true;
+    };
+
+    size_t i = 0;
+    while (i < html.size()) {
+        if (html[i] == '<') {
+            const size_t close = html.find('>', i + 1);
+            if (close == std::string_view::npos) {
+                break;
+            }
+            const std::string_view tag = html.substr(i + 1, close - i - 1);
+            if (startsWithCI(tag, "br") || startsWithCI(tag, "/p") ||
+                startsWithCI(tag, "/div") || startsWithCI(tag, "/li") ||
+                startsWithCI(tag, "/tr") || startsWithCI(tag, "/h")) {
+                raw.push_back('\n');
+            } else if (startsWithCI(tag, "li")) {
+                raw += "• ";
+            }
+            i = close + 1;
+            continue;
+        }
+        if (html[i] == '&') {
+            const std::string_view rem = html.substr(i);
+            if (startsWithCI(rem, "&nbsp;")) {
+                raw.push_back(' ');
+                i += 6;
+                continue;
+            }
+            if (startsWithCI(rem, "&lt;")) {
+                raw.push_back('<');
+                i += 4;
+                continue;
+            }
+            if (startsWithCI(rem, "&gt;")) {
+                raw.push_back('>');
+                i += 4;
+                continue;
+            }
+            if (startsWithCI(rem, "&amp;")) {
+                raw.push_back('&');
+                i += 5;
+                continue;
+            }
+            if (startsWithCI(rem, "&quot;")) {
+                raw.push_back('"');
+                i += 6;
+                continue;
+            }
+            if (startsWithCI(rem, "&#39;") || startsWithCI(rem, "&apos;")) {
+                raw.push_back('\'');
+                i += (rem[1] == '#') ? 5 : 6;
+                continue;
+            }
+        }
+        if (html[i] != '\r') {
+            raw.push_back(html[i]);
+        }
+        ++i;
+    }
+
+    // Trim whitespace per line and collapse blank lines
+    std::string out;
+    out.reserve(raw.size());
+    size_t pos = 0;
+    while (pos <= raw.size()) {
+        const size_t nl = raw.find('\n', pos);
+        const size_t end = (nl == std::string::npos) ? raw.size() : nl;
+        size_t l = pos;
+        while (l < end && (raw[l] == ' ' || raw[l] == '\t')) ++l;
+        size_t r = end;
+        while (r > l && (raw[r - 1] == ' ' || raw[r - 1] == '\t')) --r;
+        if (r > l) {
+            if (!out.empty()) out.push_back('\n');
+            out.append(raw, l, r - l);
+        }
+        if (nl == std::string::npos) break;
+        pos = nl + 1;
+    }
+    return out;
+}
+
+std::string formatPowerRateSummary(const api::PowerProductsInfo& info) {
+    const std::string p = stripHtmlToPlainText(info.periodDesc);
+    const std::string c = stripHtmlToPlainText(info.consumeDesc);
+    if (!p.empty() && !c.empty()) {
+        return p + "\n" + c;
+    }
+    return !p.empty() ? p : c;
+}
+
 std::string truncateUtf8(const std::string& s, size_t maxBytes) {
     if (s.size() <= maxBytes) {
         return s;
@@ -1661,7 +1765,7 @@ void LevelUpLobbyActivity::rebuildGameGrid() {
                 card->setSurfaceBorderWidth(1.0f);
                 card->setDrawBorderAfterChildren(true);
                 card->setSurfaceShadow(
-                    true, pal.cardShadowInner, pal.cardShadowFocused, 5.0f, 16.0f, 1.0f);
+                    true, pal.cardShadowInner, pal.cardShadowFocused, 3.0f, 19.0f, 3.0f);
                 card->setHighlightCornerRadius(16.0f);
                 card->setHighlightPadding(2.0f);
                 card->setHideHighlightBackground(true);
@@ -2441,8 +2545,9 @@ void LevelUpLobbyActivity::openAccountModal() {
     backdrop->setBackgroundColor(pal.modalBackdrop);
 
     auto* panel = new StyledSurfaceBox(brls::Axis::COLUMN);
-    panel->setWidth(540.0f);
-    panel->setPadding(24.0f);
+    panel->setWidth(640.0f);
+    panel->setHeight(620.0f);
+    panel->setPadding(22.0f);
     panel->setSurfaceRadius(20.0f);
     panel->setSurfaceColors(pal.modalBg, pal.modalBorder);
     panel->setSurfaceBorderWidth(1.0f);
@@ -2453,7 +2558,7 @@ void LevelUpLobbyActivity::openAccountModal() {
     auto* headerRow = new brls::Box(brls::Axis::ROW);
     headerRow->setJustifyContent(brls::JustifyContent::CENTER);
     headerRow->setAlignItems(brls::AlignItems::CENTER);
-    headerRow->setMarginBottom(14.0f);
+    headerRow->setMarginBottom(12.0f);
 
     auto* avatarIcon = new VectorIconView(VectorIconKind::User, 24.0f, pal.accountAuthedIcon);
     avatarIcon->setMarginRight(10.0f);
@@ -2466,17 +2571,25 @@ void LevelUpLobbyActivity::openAccountModal() {
     headerRow->addView(title);
     panel->addView(headerRow);
 
+    auto* contentScroll = new brls::ScrollingFrame();
+    contentScroll->setGrow(1.0f);
+    contentScroll->setMarginBottom(12.0f);
+    contentScroll->setScrollingBehavior(brls::ScrollingBehavior::CENTERED);
+
+    auto* contentBox = new brls::Box(brls::Axis::COLUMN);
+    contentBox->setHeight(brls::View::AUTO);
+    contentBox->setAlignItems(brls::AlignItems::STRETCH);
+
     auto* infoCard = new StyledSurfaceBox(brls::Axis::COLUMN);
     infoCard->setPadding(14.0f, 16.0f, 14.0f, 16.0f);
-    infoCard->setMarginBottom(16.0f);
+    infoCard->setMarginBottom(12.0f);
     infoCard->setSurfaceRadius(14.0f);
     infoCard->setSurfaceColors(pal.modalSurface, pal.hairline);
     infoCard->setSurfaceBorderWidth(1.0f);
 
     std::string summary;
     const std::string nick = !m_cfg.cred.nickName.empty() ? m_cfg.cred.nickName : "未知";
-    summary += "昵称: " + nick + "\n";
-    summary += "UID: " + std::to_string(m_cfg.cred.userId) + "\n";
+    summary += "昵称: " + nick + "    UID: " + std::to_string(m_cfg.cred.userId) + "\n";
     if (m_hasUserInfo) {
         summary += "VIP 到期: " +
                    (m_userInfo.vipExpireTime.empty() ? std::string("无/未知") : m_userInfo.vipExpireTime) +
@@ -2490,36 +2603,33 @@ void LevelUpLobbyActivity::openAccountModal() {
 
     auto* infoLbl = new brls::Label();
     infoLbl->setText(summary);
-    infoLbl->setFontSize(16.0f);
+    infoLbl->setFontSize(15.5f);
     infoLbl->setSingleLine(false);
     infoLbl->setTextColor(pal.inkPrimary);
     infoCard->addView(infoLbl);
-    panel->addView(infoCard);
+    contentBox->addView(infoCard);
 
-    if (m_hasPowerProducts && (!m_powerProducts.periodDesc.empty() || !m_powerProducts.consumeDesc.empty())) {
-        auto* rateCard = new StyledSurfaceBox(brls::Axis::COLUMN);
-        rateCard->setPadding(12.0f, 14.0f, 12.0f, 14.0f);
-        rateCard->setMarginBottom(14.0f);
-        rateCard->setSurfaceRadius(12.0f);
-        rateCard->setSurfaceColors(pal.modalSurface, pal.hairline);
-        rateCard->setSurfaceBorderWidth(1.0f);
+    if (m_hasPowerProducts) {
+        const std::string rateText = formatPowerRateSummary(m_powerProducts);
+        if (!rateText.empty()) {
+            auto* rateCard = new StyledSurfaceBox(brls::Axis::COLUMN);
+            rateCard->setPadding(12.0f, 14.0f, 12.0f, 14.0f);
+            rateCard->setSurfaceRadius(12.0f);
+            rateCard->setSurfaceColors(pal.modalSurface, pal.hairline);
+            rateCard->setSurfaceBorderWidth(1.0f);
 
-        std::string rateText;
-        if (!m_powerProducts.periodDesc.empty()) {
-            rateText += m_powerProducts.periodDesc;
+            auto* rateLbl = new brls::Label();
+            rateLbl->setText(rateText);
+            rateLbl->setFontSize(13.5f);
+            rateLbl->setSingleLine(false);
+            rateLbl->setTextColor(pal.inkSecondary);
+            rateCard->addView(rateLbl);
+            contentBox->addView(rateCard);
         }
-        if (!m_powerProducts.consumeDesc.empty()) {
-            if (!rateText.empty()) rateText += "\n";
-            rateText += m_powerProducts.consumeDesc;
-        }
-        auto* rateLbl = new brls::Label();
-        rateLbl->setText(rateText);
-        rateLbl->setFontSize(13.5f);
-        rateLbl->setSingleLine(false);
-        rateLbl->setTextColor(pal.inkSecondary);
-        rateCard->addView(rateLbl);
-        panel->addView(rateCard);
     }
+
+    contentScroll->setContentView(contentBox);
+    panel->addView(contentScroll);
 
     std::shared_ptr<std::atomic<bool>> alive = m_alive;
     auto closed = std::make_shared<std::atomic<bool>>(false);
@@ -2538,12 +2648,16 @@ void LevelUpLobbyActivity::openAccountModal() {
         auto* btn = new brls::Button();
         btn->setStyle(style);
         btn->setText(label);
-        btn->setHeight(48.0f);
-        btn->setMargins(5.0f, 0.0f, 5.0f, 0.0f);
+        btn->setHeight(46.0f);
+        btn->setGrow(1.0f);
         return btn;
     };
 
+    auto* btnRow1 = new brls::Box(brls::Axis::ROW);
+    btnRow1->setMarginBottom(8.0f);
+
     auto* refreshBtn = makeBtn("刷新账号与在线游戏库", &brls::BUTTONSTYLE_PRIMARY);
+    refreshBtn->setMarginRight(10.0f);
     refreshBtn->registerClickAction([this, alive, closeModal](brls::View*) {
         closeModal([this, alive]() {
             if (alive->load()) {
@@ -2552,9 +2666,9 @@ void LevelUpLobbyActivity::openAccountModal() {
         });
         return true;
     });
-    panel->addView(refreshBtn);
+    btnRow1->addView(refreshBtn);
 
-    auto* rescanBtn = makeBtn("切换账号 (扫码登录新账号)", &brls::BUTTONSTYLE_DEFAULT);
+    auto* rescanBtn = makeBtn("切换账号 (扫码登录)", &brls::BUTTONSTYLE_DEFAULT);
     rescanBtn->registerClickAction([this, alive, closeModal](brls::View*) {
         closeModal([this, alive]() {
             if (alive->load()) {
@@ -2563,9 +2677,13 @@ void LevelUpLobbyActivity::openAccountModal() {
         });
         return true;
     });
-    panel->addView(rescanBtn);
+    btnRow1->addView(rescanBtn);
+    panel->addView(btnRow1);
 
-    auto* logoutBtn = makeBtn("退出登录 (登出当前账号)", &brls::BUTTONSTYLE_DEFAULT);
+    auto* btnRow2 = new brls::Box(brls::Axis::ROW);
+
+    auto* logoutBtn = makeBtn("退出登录 (登出)", &brls::BUTTONSTYLE_DEFAULT);
+    logoutBtn->setMarginRight(10.0f);
     logoutBtn->setTextColor(pal.dangerText);
     logoutBtn->registerClickAction([this, alive, closeModal](brls::View*) {
         closeModal([this, alive]() {
@@ -2587,14 +2705,15 @@ void LevelUpLobbyActivity::openAccountModal() {
         });
         return true;
     });
-    panel->addView(logoutBtn);
+    btnRow2->addView(logoutBtn);
 
     auto* closeBtn = makeBtn("返回", &brls::BUTTONSTYLE_DEFAULT);
     closeBtn->registerClickAction([closeModal](brls::View*) {
         closeModal();
         return true;
     });
-    panel->addView(closeBtn);
+    btnRow2->addView(closeBtn);
+    panel->addView(btnRow2);
 
     backdrop->addView(panel);
     backdrop->registerAction("返回", brls::BUTTON_B, [closeModal](brls::View*) {
@@ -3160,28 +3279,51 @@ void LevelUpLobbyActivity::openSettingsModal() {
         });
         list->addView(accountCell);
 
-        auto* powerCell = new brls::DetailCell();
-        powerCell->setText("账户能量 (HP / MP)");
+        auto* hpCell = new brls::DetailCell();
+        hpCell->setText("HP 能量");
         if (m_hasUserInfo) {
-            std::string powerStr = "HP " + formatNumberWithCommas(m_userInfo.hpPower) +
-                                   " · MP " + formatNumberWithCommas(m_userInfo.mpPower) +
-                                   (m_userInfo.idleTime ? " (当前闲时)" : " (当前忙时)");
-            if (!m_userInfo.vipExpireTime.empty()) {
-                powerStr += " · VIP至 " + m_userInfo.vipExpireTime;
-            }
-            powerCell->setDetailText(powerStr);
-            powerCell->setDetailTextColor(pal.accentText);
+            hpCell->setDetailText(formatNumberWithCommas(m_userInfo.hpPower) +
+                                  (m_userInfo.idleTime ? " (当前闲时)" : " (当前忙时)"));
+            hpCell->setDetailTextColor(pal.accentText);
         } else {
-            powerCell->setDetailText("刷新在线数据后显示");
-            powerCell->setDetailTextColor(pal.inkSecondary);
+            hpCell->setDetailText("刷新后显示");
+            hpCell->setDetailTextColor(pal.inkSecondary);
         }
-        powerCell->registerClickAction([this, closeModal](brls::View*) {
+        hpCell->registerClickAction([this, closeModal](brls::View*) {
             closeModal([this]() {
                 openAccountModal();
             });
             return true;
         });
-        list->addView(powerCell);
+        list->addView(hpCell);
+
+        if (m_hasUserInfo) {
+            auto* mpCell = new brls::DetailCell();
+            mpCell->setText("MP 能量");
+            mpCell->setDetailText(formatNumberWithCommas(m_userInfo.mpPower));
+            mpCell->setDetailTextColor(pal.accentText);
+            mpCell->registerClickAction([this, closeModal](brls::View*) {
+                closeModal([this]() {
+                    openAccountModal();
+                });
+                return true;
+            });
+            list->addView(mpCell);
+
+            if (!m_userInfo.vipExpireTime.empty()) {
+                auto* vipCell = new brls::DetailCell();
+                vipCell->setText("VIP 到期");
+                vipCell->setDetailText(m_userInfo.vipExpireTime);
+                vipCell->setDetailTextColor(pal.successText);
+                vipCell->registerClickAction([this, closeModal](brls::View*) {
+                    closeModal([this]() {
+                        openAccountModal();
+                    });
+                    return true;
+                });
+                list->addView(vipCell);
+            }
+        }
 
         auto* rateCard = new StyledSurfaceBox(brls::Axis::COLUMN);
         rateCard->setPadding(10.0f, 14.0f, 10.0f, 14.0f);
@@ -3190,17 +3332,8 @@ void LevelUpLobbyActivity::openSettingsModal() {
         rateCard->setSurfaceColors(pal.modalSurface, pal.hairline);
         rateCard->setSurfaceBorderWidth(1.0f);
 
-        std::string rateText;
-        if (m_hasPowerProducts &&
-            (!m_powerProducts.periodDesc.empty() || !m_powerProducts.consumeDesc.empty())) {
-            if (!m_powerProducts.periodDesc.empty()) {
-                rateText += m_powerProducts.periodDesc;
-            }
-            if (!m_powerProducts.consumeDesc.empty()) {
-                if (!rateText.empty()) rateText += "\n";
-                rateText += m_powerProducts.consumeDesc;
-            }
-        } else {
+        std::string rateText = m_hasPowerProducts ? formatPowerRateSummary(m_powerProducts) : std::string();
+        if (rateText.empty()) {
             rateText = "闲时/忙时定义与费用：刷新在线数据后从云端同步显示";
         }
         auto* rateLbl = new brls::Label();
