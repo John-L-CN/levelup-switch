@@ -75,6 +75,7 @@ class LevelUpLobbyActivity : public brls::Activity {
     void openQrLoginModal();
     void openAccountModal();
     void openQuickMenuModal();
+    void openPlayHistoryModal();
     void openSettingsModal();
     void openControlsGuideModal();
     void checkForUpdatesAsync(bool userInitiated);
@@ -157,6 +158,7 @@ class LevelUpLobbyActivity : public brls::Activity {
 
     std::thread m_favThread;
     std::thread m_detailThread;
+    std::thread m_historyThread;
 
     std::thread m_qrThread;
     std::atomic<bool> m_qrCancel{false};

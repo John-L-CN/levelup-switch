@@ -1,36 +1,36 @@
 {
   "schema_version": 1,
-  "version": "0.4.7",
-  "tag": "v0.4.7",
-  "filename": "LevelUp-NX-v0.4.7.nro",
-  "size": 21107897,
-  "sha256": "9c4e65e786971c0623dab00c546c6408fb89d0cc8a7bddc02998d805f0214fe5",
-  "published_at": "2026-12-04T14:20:00Z",
-  "changelog": "- **优化设置与账号信息显示**：\n  - 修复设置与账号管理中的闲时/忙时说明直接显示 HTML 标签的问题，现已转为纯文本清晰排版。\n  - 将设置中的「HP 能量」「MP 能量」与「VIP 到期」拆分为独立条目，解决单行文字过长导致的重叠问题。\n  - 优化「账号管理」弹窗布局为可滚动双栏按钮，避免内容过多时上方卡片被遮挡。\n- **恢复竖版封面卡片圆角投影**：\n  - 为竖版游戏封面卡片恢复柔和圆角矩形阴影，增强卡片层次感。",
+  "version": "0.4.8",
+  "tag": "v0.4.8",
+  "filename": "LevelUp-NX-v0.4.8.nro",
+  "size": 21116089,
+  "sha256": "cb122115b9d838fdf60e1aae627d3542e3bd4a30dec6be72c0f1bd2315152c73",
+  "published_at": "2026-12-04T14:56:02Z",
+  "changelog": "- **新增「游玩历史」页面**：\n  - 在快捷菜单与设置中心新增「游玩历史」，可浏览最近游玩的游戏列表、云端累计游玩时长（`X小时Y分钟`）与上次游玩时间，点击条目可直接进入游戏详情。\n- **竖版封面卡片与弹窗体验优化**：\n  - 修复竖版封面底部半透明遮罩下边缘未对齐圆角的问题，增大遮罩高度并放大游戏名称字号。\n  - 热更新弹窗的更新说明支持上下滚动浏览，更新完成后统一提供「立即重启 / 立即退出重启」主按钮。\n  - 按 `+` 键直接打开与右上角一致的快捷菜单，精简「设置中心」仅保留系统与串流设置项。\n  - 「操作说明」补充体感陀螺仪辅助瞄准使用指南。",
   "mirrors": [
     {
       "name": "Cloudflare CDN (主节点 · 压缩)",
-      "url": "https://levelup.niujuyan.de5.net/releases/v0.4.7/LevelUp-NX-v0.4.7.nro.zst",
+      "url": "https://levelup.niujuyan.de5.net/releases/v0.4.8/LevelUp-NX-v0.4.8.nro.zst",
       "encoding": "zstd",
-      "download_size": 8770335
+      "download_size": 8774249
     },
     {
       "name": "GitHub 加速节点 1 (gh-proxy)",
-      "url": "https://gh-proxy.com/https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.7/LevelUp-NX-v0.4.7.nro",
+      "url": "https://gh-proxy.com/https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.8/LevelUp-NX-v0.4.8.nro",
       "encoding": "raw",
-      "download_size": 21107897
+      "download_size": 21116089
     },
     {
       "name": "GitHub 加速节点 2 (ghproxy.net)",
-      "url": "https://ghproxy.net/https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.7/LevelUp-NX-v0.4.7.nro",
+      "url": "https://ghproxy.net/https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.8/LevelUp-NX-v0.4.8.nro",
       "encoding": "raw",
-      "download_size": 21107897
+      "download_size": 21116089
     },
     {
       "name": "GitHub 官方直连",
-      "url": "https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.7/LevelUp-NX-v0.4.7.nro",
+      "url": "https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.8/LevelUp-NX-v0.4.8.nro",
       "encoding": "raw",
-      "download_size": 21107897
+      "download_size": 21116089
     }
   ]
 }

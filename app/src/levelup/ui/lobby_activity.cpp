@@ -308,13 +308,16 @@ std::string formatPlayedDuration(int64_t seconds) {
     if (seconds <= 0) {
         return "暂无记录";
     }
-    if (seconds < 360) {
-        const int64_t mins = std::max<int64_t>(1, seconds / 60);
-        return std::to_string(mins) + " 分钟";
+    const int64_t totalMins = std::max<int64_t>(1, seconds / 60);
+    const int64_t hours = totalMins / 60;
+    const int64_t mins = totalMins % 60;
+    if (hours <= 0) {
+        return std::to_string(mins) + "分钟";
     }
-    char buf[48];
-    std::snprintf(buf, sizeof(buf), "%.1f 小时", static_cast<double>(seconds) / 3600.0);
-    return buf;
+    if (mins == 0) {
+        return std::to_string(hours) + "小时";
+    }
+    return std::to_string(hours) + "小时" + std::to_string(mins) + "分钟";
 }
 
 std::string joinStrings(const std::vector<std::string>& items, const char* sep = "、") {
@@ -533,6 +536,9 @@ LevelUpLobbyActivity::~LevelUpLobbyActivity() {
     }
     if (m_detailThread.joinable()) {
         m_detailThread.join();
+    }
+    if (m_historyThread.joinable()) {
+        m_historyThread.join();
     }
     if (m_prewarmThread.joinable()) {
         m_prewarmThread.join();
@@ -2830,10 +2836,18 @@ void LevelUpLobbyActivity::openQuickMenuModal() {
         return row;
     };
 
-    auto* settingsItem = addItem(VectorIconKind::Settings, pal.accent, "设置中心", "+", [this, alive, closeMenu]() {
+    auto* settingsItem = addItem(VectorIconKind::Settings, pal.accent, "设置中心", "", [this, alive, closeMenu]() {
         closeMenu([this, alive]() {
             if (alive->load()) {
                 openSettingsModal();
+            }
+        });
+    });
+
+    addItem(VectorIconKind::Guide, pal.accent, "游玩历史", "时长记录", [this, alive, closeMenu]() {
+        closeMenu([this, alive]() {
+            if (alive->load()) {
+                openPlayHistoryModal();
             }
         });
     });
@@ -2948,6 +2962,298 @@ void LevelUpLobbyActivity::openQuickMenuModal() {
     brls::Application::pushActivity(new TranslucentModalActivity(backdrop),
                                     brls::TransitionAnimation::NONE);
     brls::Application::giveFocus(settingsItem);
+}
+
+void LevelUpLobbyActivity::openPlayHistoryModal() {
+    const LobbyPalette& pal = currentLobbyPalette(m_isDarkTheme);
+
+    auto* backdrop = new brls::Box(brls::Axis::COLUMN);
+    backdrop->setJustifyContent(brls::JustifyContent::CENTER);
+    backdrop->setAlignItems(brls::AlignItems::CENTER);
+    backdrop->setBackgroundColor(pal.modalBackdrop);
+
+    auto* panel = new StyledSurfaceBox(brls::Axis::COLUMN);
+    panel->setWidth(760.0f);
+    panel->setHeight(620.0f);
+    panel->setPadding(24.0f);
+    panel->setSurfaceRadius(20.0f);
+    panel->setSurfaceColors(pal.modalBg, pal.modalBorder);
+    panel->setSurfaceBorderWidth(1.0f);
+    panel->setSurfaceShadow(
+        true, pal.modalShadowInner, nvgRGBA(0, 0, 0, 0), 12.0f, 30.0f, 2.0f);
+    panel->setAlignItems(brls::AlignItems::STRETCH);
+
+    auto* headerRow = new brls::Box(brls::Axis::ROW);
+    headerRow->setJustifyContent(brls::JustifyContent::SPACE_BETWEEN);
+    headerRow->setAlignItems(brls::AlignItems::CENTER);
+    headerRow->setMarginBottom(6.0f);
+
+    auto* titleLeft = new brls::Box(brls::Axis::ROW);
+    titleLeft->setAlignItems(brls::AlignItems::CENTER);
+    auto* histIcon = new VectorIconView(VectorIconKind::Guide, 24.0f, pal.accent);
+    histIcon->setMarginRight(10.0f);
+    titleLeft->addView(histIcon);
+
+    auto* title = new brls::Label();
+    title->setText("游玩历史");
+    title->setFontSize(22.5f);
+    title->setTextColor(pal.inkPrimary);
+    titleLeft->addView(title);
+    headerRow->addView(titleLeft);
+
+    auto* escPill = new StyledSurfaceBox(brls::Axis::ROW);
+    escPill->setPadding(4.0f, 10.0f, 4.0f, 10.0f);
+    escPill->setSurfaceRadius(10.0f);
+    escPill->setSurfaceColors(pal.modalSurface, pal.hairline);
+    escPill->setSurfaceBorderWidth(1.0f);
+    auto* escLbl = new brls::Label();
+    escLbl->setText("按 B 返回");
+    escLbl->setFontSize(12.5f);
+    escLbl->setTextColor(pal.inkSecondary);
+    escPill->addView(escLbl);
+    headerRow->addView(escPill);
+    panel->addView(headerRow);
+
+    auto* subtitle = new brls::Label();
+    subtitle->setText("最近游玩的游戏、云端累计游玩时长与上次游玩时间（点击可进入详情）");
+    subtitle->setFontSize(13.5f);
+    subtitle->setTextColor(pal.inkSecondary);
+    subtitle->setMarginBottom(12.0f);
+    panel->addView(subtitle);
+
+    auto* scroll = new brls::ScrollingFrame();
+    scroll->setGrow(1.0f);
+    scroll->setScrollingBehavior(brls::ScrollingBehavior::CENTERED);
+
+    auto* list = new brls::Box(brls::Axis::COLUMN);
+    list->setHeight(brls::View::AUTO);
+    list->setPadding(2.0f, 4.0f, 6.0f, 4.0f);
+    list->setAlignItems(brls::AlignItems::STRETCH);
+
+    std::shared_ptr<std::atomic<bool>> alive = m_alive;
+    auto modalOpen = std::make_shared<std::atomic<bool>>(true);
+    auto closeModal = [modalOpen](std::function<void()> afterClose = nullptr) {
+        if (modalOpen->exchange(false)) {
+            brls::sync([after = std::move(afterClose)]() {
+                brls::Application::popActivity(brls::TransitionAnimation::NONE);
+                if (after) {
+                    after();
+                }
+            });
+        }
+    };
+
+    std::unordered_map<std::string, const GameEntry*> byId;
+    byId.reserve(m_library.games.size());
+    for (const auto& g : m_library.games) {
+        byId[g.gameId] = &g;
+    }
+
+    struct PendingHistoryRow {
+        std::string gameId;
+        brls::Label* playTimeLbl = nullptr;
+        brls::Label* lastPlayLbl = nullptr;
+    };
+    std::vector<PendingHistoryRow> pendingFetch;
+
+    const bool canFetchRemote = !m_cfg.cred.sessionKey.empty() && isNetworkReady();
+    brls::View* firstFocusView = nullptr;
+
+    size_t shownCount = 0;
+    for (const auto& r : m_recent) {
+        if (shownCount >= 30) {
+            break;
+        }
+        auto it = byId.find(r.gameId);
+        if (it == byId.end()) {
+            continue;
+        }
+        const GameEntry& game = *it->second;
+        ++shownCount;
+
+        auto* row = new StyledSurfaceBox(brls::Axis::ROW);
+        row->setPadding(10.0f, 14.0f, 10.0f, 14.0f);
+        row->setMarginBottom(10.0f);
+        row->setSurfaceRadius(14.0f);
+        row->setSurfaceColors(pal.modalSurface, pal.hairline, pal.cardBorderFocused);
+        row->setSurfaceBorderWidth(1.0f);
+        row->setAlignItems(brls::AlignItems::CENTER);
+        row->setFocusable(true);
+        row->setHideHighlightBackground(true);
+        row->setHighlightCornerRadius(14.0f);
+        row->setHighlightPadding(2.0f);
+
+        auto* thumbFrame = new brls::Box(brls::Axis::COLUMN);
+        thumbFrame->setDimensions(64.0f, 86.0f);
+        thumbFrame->setShrink(0.0f);
+        thumbFrame->setMarginRight(16.0f);
+        thumbFrame->setBackgroundColor(pal.cardCoverPh);
+        thumbFrame->setCornerRadius(10.0f);
+        thumbFrame->setClipsToBounds(true);
+
+        auto* thumb = new brls::Image();
+        thumb->setDimensions(64.0f, 86.0f);
+        thumb->setScalingType(brls::ImageScalingType::FILL);
+        thumb->setCornerRadius(10.0f);
+        std::vector<uint8_t> coverBytes;
+        if (m_store.loadCoverBytes(game.gameId, coverBytes) && coverBytes.size() > 16) {
+            std::vector<uint8_t> rgba;
+            int imgW = 0;
+            int imgH = 0;
+            if (decodeDownscaleToRgba(coverBytes.data(), coverBytes.size(), 128, 172, rgba, imgW, imgH)) {
+                applyRgbaTexture(thumb, rgba, imgW, imgH);
+            }
+        }
+        thumbFrame->addView(thumb);
+        row->addView(thumbFrame);
+
+        auto* info = new brls::Box(brls::Axis::COLUMN);
+        info->setGrow(1.0f);
+        info->setJustifyContent(brls::JustifyContent::CENTER);
+
+        auto* gTitle = new brls::Label();
+        gTitle->setText(game.name.empty() ? game.fullName : game.name);
+        gTitle->setFontSize(18.0f);
+        gTitle->setSingleLine(true);
+        gTitle->setTextColor(pal.inkPrimary);
+        gTitle->setMarginBottom(6.0f);
+        info->addView(gTitle);
+
+        const auto cachedIt = m_detailCache.find(game.gameId);
+        const bool hasCached = (cachedIt != m_detailCache.end());
+
+        auto* playTimeLbl = new brls::Label();
+        if (hasCached) {
+            playTimeLbl->setText("累计游玩：" + formatPlayedDuration(cachedIt->second.playedDuration));
+        } else if (canFetchRemote) {
+            playTimeLbl->setText("累计游玩：同步中...");
+        } else {
+            playTimeLbl->setText("累计游玩：暂无记录");
+        }
+        playTimeLbl->setFontSize(14.0f);
+        playTimeLbl->setSingleLine(true);
+        playTimeLbl->setTextColor(pal.inkSecondary);
+        playTimeLbl->setMarginBottom(3.0f);
+        info->addView(playTimeLbl);
+
+        auto* lastPlayLbl = new brls::Label();
+        if (hasCached) {
+            lastPlayLbl->setText(
+                "上次游玩：" +
+                (cachedIt->second.lastPlayTime.empty() ? std::string("无") : cachedIt->second.lastPlayTime));
+        } else if (canFetchRemote) {
+            lastPlayLbl->setText("上次游玩：同步中...");
+        } else {
+            lastPlayLbl->setText("上次游玩：无");
+        }
+        lastPlayLbl->setFontSize(13.5f);
+        lastPlayLbl->setSingleLine(true);
+        lastPlayLbl->setTextColor(pal.inkTertiary);
+        info->addView(lastPlayLbl);
+
+        row->addView(info);
+
+        if (!hasCached && canFetchRemote) {
+            pendingFetch.push_back({game.gameId, playTimeLbl, lastPlayLbl});
+        }
+
+        row->registerClickAction([this, alive, closeModal, game](brls::View*) {
+            closeModal([this, alive, game]() {
+                if (alive->load()) {
+                    openGameDetailModal(game);
+                }
+            });
+            return true;
+        });
+        row->addGestureRecognizer(new brls::TapGestureRecognizer(row));
+        list->addView(row);
+
+        if (!firstFocusView) {
+            firstFocusView = row;
+        }
+    }
+
+    if (shownCount == 0) {
+        auto* emptyBox = new brls::Box(brls::Axis::COLUMN);
+        emptyBox->setHeight(240.0f);
+        emptyBox->setJustifyContent(brls::JustifyContent::CENTER);
+        emptyBox->setAlignItems(brls::AlignItems::CENTER);
+        auto* emptyLbl = new brls::Label();
+        emptyLbl->setText(m_cfg.cred.sessionKey.empty()
+                              ? "请先登录后查看云端游玩历史"
+                              : "暂无最近游玩记录，启动游戏后将自动同步");
+        emptyLbl->setFontSize(16.0f);
+        emptyLbl->setTextColor(pal.inkSecondary);
+        emptyBox->addView(emptyLbl);
+        list->addView(emptyBox);
+    }
+
+    scroll->setContentView(list);
+    panel->addView(scroll);
+
+    auto* bottomRow = new brls::Box(brls::Axis::ROW);
+    bottomRow->setMarginTop(12.0f);
+    bottomRow->setJustifyContent(brls::JustifyContent::FLEX_END);
+    auto* closeBtn = new brls::Button();
+    closeBtn->setStyle(&brls::BUTTONSTYLE_DEFAULT);
+    closeBtn->setText("返回 (B)");
+    closeBtn->setHeight(42.0f);
+    closeBtn->setMinWidth(140.0f);
+    closeBtn->registerClickAction([closeModal](brls::View*) {
+        closeModal();
+        return true;
+    });
+    bottomRow->addView(closeBtn);
+    panel->addView(bottomRow);
+
+    backdrop->addView(panel);
+    backdrop->registerAction("返回", brls::BUTTON_B, [closeModal](brls::View*) {
+        closeModal();
+        return true;
+    });
+
+    brls::Application::pushActivity(new TranslucentModalActivity(backdrop),
+                                    brls::TransitionAnimation::NONE);
+    brls::Application::giveFocus(firstFocusView ? firstFocusView : static_cast<brls::View*>(closeBtn));
+
+    if (!pendingFetch.empty() && canFetchRemote) {
+        if (m_historyThread.joinable()) {
+            m_historyThread.join();
+        }
+        const std::string deviceId = m_cfg.deviceId;
+        const api::Credentials cred = m_cfg.cred;
+        m_historyThread = std::thread([this, alive, modalOpen, deviceId, cred, pending = std::move(pendingFetch)]() {
+            api::Client client(deviceId, cred);
+            for (const auto& item : pending) {
+                if (!alive->load() || !modalOpen->load() || m_lobbyCancel.load()) {
+                    break;
+                }
+                api::GameDetailInfo detail;
+                std::string err;
+                const bool ok = client.getGameDetailFull(item.gameId, detail, &err, &m_lobbyCancel);
+                brls::sync([this, alive, modalOpen, ok, item, detail = std::move(detail)]() {
+                    if (!alive->load()) {
+                        return;
+                    }
+                    if (ok) {
+                        m_detailCache[item.gameId] = detail;
+                    }
+                    if (!modalOpen->load()) {
+                        return;
+                    }
+                    if (ok) {
+                        item.playTimeLbl->setText("累计游玩：" + formatPlayedDuration(detail.playedDuration));
+                        item.lastPlayLbl->setText(
+                            "上次游玩：" +
+                            (detail.lastPlayTime.empty() ? std::string("无") : detail.lastPlayTime));
+                    } else {
+                        item.playTimeLbl->setText("累计游玩：暂无记录");
+                        item.lastPlayLbl->setText("上次游玩：无");
+                    }
+                });
+            }
+        });
+    }
 }
 
 void LevelUpLobbyActivity::openControlsGuideModal() {
@@ -3242,6 +3548,20 @@ void LevelUpLobbyActivity::openSettingsModal() {
     auto* settingsHeader = new brls::Header();
     settingsHeader->setTitle("串流与系统设置");
     list->addView(settingsHeader);
+
+    auto* historyCell = new brls::DetailCell();
+    historyCell->setText("游玩历史");
+    historyCell->setDetailText("查看最近游玩的游戏、累计时长与上次游玩时间");
+    historyCell->setDetailTextColor(pal.accentText);
+    historyCell->registerClickAction([this, alive, closeModal](brls::View*) {
+        closeModal([this, alive]() {
+            if (alive->load()) {
+                openPlayHistoryModal();
+            }
+        });
+        return true;
+    });
+    list->addView(historyCell);
 
     auto* autoUpdateCell = new brls::BooleanCell();
     autoUpdateCell->init("启动时自动检查更新", m_cfg.autoCheckUpdate, [this](bool on) {
