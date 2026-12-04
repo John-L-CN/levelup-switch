@@ -8,6 +8,7 @@
 #include <borealis.hpp>
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
@@ -147,6 +148,7 @@ class LevelUpLobbyActivity : public brls::Activity {
     std::thread m_userInfoThread;
     std::atomic<bool> m_userInfoBusy{false};
     std::chrono::steady_clock::time_point m_lastUserInfoRefresh{};
+    std::chrono::steady_clock::time_point m_nextUserInfoRefreshAllowed{};
 
     std::thread m_qrThread;
     std::atomic<bool> m_qrCancel{false};
@@ -180,6 +182,10 @@ class LevelUpLobbyActivity : public brls::Activity {
     brls::VoidEvent::Subscription m_runLoopSub;
     bool m_runLoopSubValid = false;
     std::chrono::steady_clock::time_point m_lastThemePollTime{};
+    std::atomic<bool> m_lobbyCancel{false};
+    uint64_t m_seenResumeEpoch = 0;
+    int64_t m_lastPollWallMs = 0;
+    int64_t m_lastPollSteadyMs = 0;
 };
 
 } // namespace levelup::ui

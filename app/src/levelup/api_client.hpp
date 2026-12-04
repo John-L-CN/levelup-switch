@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <map>
 #include <nlohmann/json.hpp>
@@ -111,6 +112,13 @@ bool parseGameListEnvelope(const nlohmann::json& data,
                            ListGamesResult& out,
                            std::string* errOut = nullptr);
 
+struct RequestOptions {
+    long timeoutSec = 25;
+    long connectTimeoutSec = 8;
+    const std::atomic<bool>* cancel = nullptr;
+    bool critical = false;
+};
+
 class Client {
   public:
     Client() = default;
@@ -125,22 +133,40 @@ class Client {
               const nlohmann::json& body,
               nlohmann::json* outData,
               std::string* errOut = nullptr,
-              std::string* rawDataOut = nullptr) const;
+              std::string* rawDataOut = nullptr,
+              RequestOptions opts = {},
+              bool* outTransportError = nullptr) const;
 
     bool getQRCode(QRCodeResult& out, std::string* errOut = nullptr) const;
     bool pollQRCodeState(std::string_view codeId,
                          LoginStateResult& out,
                          std::string* errOut = nullptr) const;
-    bool getUserInfo(UserInfo& out, std::string* errOut = nullptr) const;
-    bool listGames(int page, int size, ListGamesResult& out, std::string* errOut = nullptr) const;
+    bool getUserInfo(UserInfo& out,
+                     std::string* errOut = nullptr,
+                     const std::atomic<bool>* cancel = nullptr,
+                     long timeoutSec = 10) const;
+    bool listGames(int page,
+                   int size,
+                   ListGamesResult& out,
+                   std::string* errOut = nullptr,
+                   const std::atomic<bool>* cancel = nullptr) const;
     bool getGameDetail(std::string_view gameId, GameListItem& out, std::string* errOut = nullptr) const;
-    bool startGame(std::string_view gameId, GameStartInfo& out, std::string* errOut = nullptr) const;
-    bool stopGame(std::string_view gameId = {}, std::string* errOut = nullptr) const;
+    bool startGame(std::string_view gameId,
+                   GameStartInfo& out,
+                   std::string* errOut = nullptr,
+                   const std::atomic<bool>* cancel = nullptr,
+                   bool* outTransportError = nullptr) const;
+    bool stopGame(std::string_view gameId = {},
+                  std::string* errOut = nullptr,
+                  const std::atomic<bool>* cancel = nullptr,
+                  long timeoutSec = 25,
+                  bool critical = true) const;
 
     static bool downloadBinary(std::string_view url,
                                std::vector<uint8_t>& outBytes,
                                std::string* errOut = nullptr,
-                               size_t maxBytes = 4 * 1024 * 1024);
+                               size_t maxBytes = 4 * 1024 * 1024,
+                               const std::atomic<bool>* cancel = nullptr);
 
   private:
     std::string m_deviceId;

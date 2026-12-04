@@ -53,8 +53,12 @@ std::string injectH264FeedbackAndProfile(std::string sdp, bool preferHighProfile
 
 /// 退出收尾时静默 libdatachannel 日志回调，避免后台线程在日志文件关闭后继续访问 logger。
 void silenceRtcLoggingForExit();
+/// 标记本次运行已初始化过 libdatachannel（存在常驻后台线程，退出不能走 post-main 卸载路径）。
+void markRtcRuntimeActive();
 /// 本次运行是否已初始化过 libdatachannel（存在常驻后台线程，退出不能走 post-main 卸载路径）。
 bool hasActiveRtcRuntime();
+/// 将已停用的 libdatachannel 对象停放进进程生命周期墓地，避免析构在 Switch 上触发 std::terminate。
+void retireRtcObject(std::shared_ptr<void> obj);
 
 class RtcSession {
   public:
@@ -78,7 +82,9 @@ class RtcSession {
     void setPacketLossCallback(PacketLossCallback cb);
     void setRumbleCallback(RumbleCallback cb);
 
-    bool start(int timeoutMs = 15000, std::string* errOut = nullptr);
+    bool start(int timeoutMs = 15000,
+               std::string* errOut = nullptr,
+               const std::atomic<bool>* cancel = nullptr);
     /// Fast, allocation/exception-free shutdown: stops media delivery and the background
     /// loop so the orchestrator can release the cloud instance. The heavy libdatachannel
     /// teardown stays in close(); it never destroys the transport objects (see close()).

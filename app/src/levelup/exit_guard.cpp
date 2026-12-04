@@ -21,6 +21,7 @@
 #include "levelup/rumble_switch.hpp"
 
 #include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <string>
 
@@ -105,6 +106,15 @@ void armHardExitDeadline()
 void onExitAppletHook(AppletHookType hook, void* arg)
 {
     (void)arg;
+    if (hook == AppletHookType_OnResume) {
+        const auto nowSteadyMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                     std::chrono::steady_clock::now().time_since_epoch())
+                                     .count();
+        recordSystemResume(nowSteadyMs);
+        logInfo("[POWER] OnResume received (epoch=" + std::to_string(resumeEpoch()) + ")");
+        input::zeroAllVibrationDevices("system-resume");
+        return;
+    }
     if (hook != AppletHookType_OnExitRequest) {
         return;
     }

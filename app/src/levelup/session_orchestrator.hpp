@@ -45,6 +45,7 @@ struct SessionLaunchConfig {
 
 enum class SessionPhase {
     Idle,
+    WaitingNetwork,
     StoppingPrevious,
     StartingGame,
     ApplyingUnion,
@@ -136,6 +137,7 @@ class SessionOrchestrator {
 
     std::atomic<bool> m_stopRequested{false};
     std::atomic<bool> m_active{false};
+    std::atomic<bool> m_gameStarted{false};
     std::atomic<bool> m_firstFrame{false};
     std::atomic<int32_t> m_vpadId{1};
     std::atomic<bool> m_allocatedVPad{false};
@@ -177,7 +179,7 @@ class SessionOrchestrator {
     std::string m_cSessionId;
 
     // Owned streaming components
-    std::unique_ptr<api::Client> m_api;
+    std::shared_ptr<api::Client> m_api;
     std::unique_ptr<ytcx::BEClient> m_be;
     std::unique_ptr<net::RtcSession> m_rtc;
     video::VideoPipeline m_video;

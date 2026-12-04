@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <cstdint>
 
 namespace levelup {
 
@@ -9,7 +10,40 @@ namespace detail {
 // 缺符号。
 inline std::atomic<bool> g_exiting{false};
 inline std::atomic<int> g_criticalRequests{0};
+inline std::atomic<uint64_t> g_resumeEpoch{0};
+inline std::atomic<int64_t> g_lastResumeSteadyMs{0};
 } // namespace detail
+
+/// 当前已观察到的系统唤醒计数（AppletHookType_OnResume 或墙钟跳变兜底递增）。
+inline uint64_t resumeEpoch() {
+    return detail::g_resumeEpoch.load(std::memory_order_acquire);
+}
+
+/// 最近一次系统唤醒的 steady_clock 毫秒时间戳；尚未发生唤醒时为 0。
+inline int64_t lastResumeSteadyMs() {
+    return detail::g_lastResumeSteadyMs.load(std::memory_order_acquire);
+}
+
+/// 距离最近一次系统唤醒经过的毫秒数；尚未发生唤醒时返回 -1。
+inline int64_t msSinceLastResume(int64_t nowSteadyMs) {
+    const int64_t last = lastResumeSteadyMs();
+    if (last <= 0) {
+        return -1;
+    }
+    return nowSteadyMs > last ? (nowSteadyMs - last) : 0;
+}
+
+/// 记录一次系统唤醒，并递增唤醒代次（线程安全）。
+inline void recordSystemResume(int64_t nowSteadyMs) {
+    detail::g_lastResumeSteadyMs.store(nowSteadyMs, std::memory_order_release);
+    detail::g_resumeEpoch.fetch_add(1, std::memory_order_acq_rel);
+}
+
+/// 仅用于宿主单元测试重置唤醒状态。
+inline void resetSystemResumeStateForTest() {
+    detail::g_lastResumeSteadyMs.store(0, std::memory_order_release);
+    detail::g_resumeEpoch.store(0, std::memory_order_release);
+}
 
 /// 是否已经收到系统的退出请求（Horizon 的「关闭软件」）。
 /// 退出路径上（析构、join、curl 中断）用它判断要不要走快速路径。

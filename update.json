@@ -1,36 +1,36 @@
 {
   "schema_version": 1,
-  "version": "0.4.4",
-  "tag": "v0.4.4",
-  "filename": "LevelUp-NX-v0.4.4.nro",
-  "size": 21025977,
-  "sha256": "5b0c357687b7e98f28f32cc3b016b95deb599931a9c3070842da9a2d7b50f259",
-  "published_at": "2026-12-03T20:31:11Z",
-  "changelog": "- 修复双手柄同被识别为 1P 的问题，正式支持双人同屏游玩：\n- 双无线手柄、或掌机加外接手柄，在双人游戏中默认自动分配为 1P 与 2P，并支持各自独立震动。\n- 串流暂停菜单支持在「自动（支持双人）」与「单人（合并为 1P）」之间切换，顶部状态栏可查看 1P / 2P 连接状态。",
+  "version": "0.4.5",
+  "tag": "v0.4.5",
+  "filename": "LevelUp-NX-v0.4.5.nro",
+  "size": 21058745,
+  "sha256": "c8d29d7149477deef381a90cb81c8f2c20da364b47dbdebbe553e20c5a018bf1",
+  "published_at": "2026-12-04T09:37:42Z",
+  "changelog": "- 修复 Switch 长时间休眠唤醒后直接进游戏卡死或进不去游戏的问题：\n- 休眠唤醒后不再卡死在启动加载画面，也不再出现需重启软件才能重新进入游戏的情况。\n- 唤醒后自动等待 Wi-Fi 网络重新就绪再发起连接，并支持在连接或等待网络恢复期间随时按 B 取消返回大厅。",
   "mirrors": [
     {
       "name": "Cloudflare CDN (主节点 · 压缩)",
-      "url": "https://levelup.niujuyan.de5.net/releases/v0.4.4/LevelUp-NX-v0.4.4.nro.zst",
+      "url": "https://levelup.niujuyan.de5.net/releases/v0.4.5/LevelUp-NX-v0.4.5.nro.zst",
       "encoding": "zstd",
-      "download_size": 8736818
+      "download_size": 8749913
     },
     {
       "name": "GitHub 加速节点 1 (gh-proxy)",
-      "url": "https://gh-proxy.com/https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.4/LevelUp-NX-v0.4.4.nro",
+      "url": "https://gh-proxy.com/https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.5/LevelUp-NX-v0.4.5.nro",
       "encoding": "raw",
-      "download_size": 21025977
+      "download_size": 21058745
     },
     {
       "name": "GitHub 加速节点 2 (ghproxy.net)",
-      "url": "https://ghproxy.net/https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.4/LevelUp-NX-v0.4.4.nro",
+      "url": "https://ghproxy.net/https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.5/LevelUp-NX-v0.4.5.nro",
       "encoding": "raw",
-      "download_size": 21025977
+      "download_size": 21058745
     },
     {
       "name": "GitHub 官方直连",
-      "url": "https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.4/LevelUp-NX-v0.4.4.nro",
+      "url": "https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.5/LevelUp-NX-v0.4.5.nro",
       "encoding": "raw",
-      "download_size": 21025977
+      "download_size": 21058745
     }
   ]
 }

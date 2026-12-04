@@ -3,6 +3,7 @@
 #include "levelup/crypto_util.hpp"
 #include "levelup/exit_guard.hpp"
 #include "levelup/log.hpp"
+#include "levelup/net_readiness.hpp"
 #include "levelup/rumble_switch.hpp"
 #include "levelup/ui/levelup_stream_view.hpp"
 #include "levelup/ytcx_client.hpp"
@@ -344,6 +345,7 @@ LevelUpLobbyActivity::LevelUpLobbyActivity() = default;
 
 LevelUpLobbyActivity::~LevelUpLobbyActivity() {
     m_alive->store(false);
+    m_lobbyCancel.store(true);
     m_qrCancel.store(true);
     m_updateCancel.store(true);
     if (m_prewarmCancel) {
@@ -793,6 +795,9 @@ brls::View* LevelUpLobbyActivity::createContentView() {
     // 兜底轮询：在 SuspendHomeSleep 或部分引导环境下，从系统设置切回前台时
     // OnFocusState 事件可能未触发或被合并；仅在前台大厅时每 500ms 检查一次系统主题。
     m_lastThemePollTime = std::chrono::steady_clock::now();
+    m_seenResumeEpoch = resumeEpoch();
+    m_lastPollWallMs = unixMillisNow();
+    m_lastPollSteadyMs = steadyMillisNow();
     m_runLoopSub = brls::Application::getRunLoopEvent()->subscribe([this, alive]() {
         if (!alive->load()) {
             return;
@@ -808,10 +813,39 @@ brls::View* LevelUpLobbyActivity::createContentView() {
             return;
         }
         m_lastThemePollTime = now;
+
+        const int64_t nowWallMs = unixMillisNow();
+        const int64_t nowSteadyMs = steadyMillisNow();
+        const uint64_t curResumeEpoch = resumeEpoch();
+        bool wokeNow = (curResumeEpoch != m_seenResumeEpoch);
+        if (m_lastPollWallMs > 0 && m_lastPollSteadyMs > 0 &&
+            nowWallMs > m_lastPollWallMs && nowSteadyMs >= m_lastPollSteadyMs) {
+            const int64_t wallDelta = nowWallMs - m_lastPollWallMs;
+            const int64_t steadyDelta = nowSteadyMs - m_lastPollSteadyMs;
+            if ((wallDelta - steadyDelta) >= 15000) {
+                if (!wokeNow) {
+                    recordSystemResume(nowSteadyMs);
+                }
+                wokeNow = true;
+            }
+        }
+        m_lastPollWallMs = nowWallMs;
+        m_lastPollSteadyMs = nowSteadyMs;
+
+        if (wokeNow) {
+            m_seenResumeEpoch = resumeEpoch();
+            m_nextUserInfoRefreshAllowed = now + std::chrono::seconds(4);
+            logInfo("[Lobby] system wake detected (epoch=" + std::to_string(m_seenResumeEpoch) +
+                    "), deferring background poll 4s");
+            input::zeroAllVibrationDevices("lobby-wake");
+        }
+
         syncThemeFromSystem(false);
         if (!m_cfg.cred.sessionKey.empty() &&
+            now >= m_nextUserInfoRefreshAllowed &&
             (m_lastUserInfoRefresh.time_since_epoch().count() == 0 ||
-             now - m_lastUserInfoRefresh >= std::chrono::seconds(60))) {
+             now - m_lastUserInfoRefresh >= std::chrono::seconds(60)) &&
+            isNetworkReady()) {
             refreshUserInfoAsync();
         }
     });
@@ -959,8 +993,10 @@ void LevelUpLobbyActivity::onResume() {
     updateHeaderUi();
     if (!m_cfg.cred.sessionKey.empty()) {
         const auto now = std::chrono::steady_clock::now();
-        if (m_lastUserInfoRefresh.time_since_epoch().count() == 0 ||
-            now - m_lastUserInfoRefresh >= std::chrono::seconds(5)) {
+        if (now >= m_nextUserInfoRefreshAllowed &&
+            (m_lastUserInfoRefresh.time_since_epoch().count() == 0 ||
+             now - m_lastUserInfoRefresh >= std::chrono::seconds(5)) &&
+            isNetworkReady()) {
             refreshUserInfoAsync();
         }
     }
@@ -1054,9 +1090,10 @@ void LevelUpLobbyActivity::coverWorkerLoop() {
         bool ok = m_store.loadCoverBytes(task.gameId, bytes);
         if (!ok || bytes.size() <= 16) {
             bytes.clear();
-            if (!task.url.empty()) {
+            if (!task.url.empty() && !m_lobbyCancel.load() && isNetworkReady()) {
                 std::string err;
-                if (api::Client::downloadBinary(task.url, bytes, &err, 2 * 1024 * 1024) &&
+                if (api::Client::downloadBinary(task.url, bytes, &err, 2 * 1024 * 1024,
+                                                &m_lobbyCancel) &&
                     bytes.size() > 16) {
                     m_store.saveCoverBytes(task.gameId, bytes);
                     ok = true;
@@ -1945,6 +1982,9 @@ void LevelUpLobbyActivity::openGameDetailModal(const GameEntry& game) {
 }
 
 void LevelUpLobbyActivity::launchGame(const GameEntry& game) {
+    if (m_prewarmCancel) {
+        m_prewarmCancel->store(true);
+    }
     m_recent = m_store.recordRecent(m_cfg.cred.userId, game.gameId);
     auto* streamView = new LevelUpStreamView(
         game,
@@ -3193,7 +3233,15 @@ void LevelUpLobbyActivity::openSettingsModal() {
 }
 
 void LevelUpLobbyActivity::refreshUserInfoAsync() {
-    if (m_cfg.cred.sessionKey.empty() || m_userInfoBusy.exchange(true)) {
+    if (m_cfg.cred.sessionKey.empty()) {
+        return;
+    }
+    if (!isNetworkReady()) {
+        m_nextUserInfoRefreshAllowed =
+            std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        return;
+    }
+    if (m_userInfoBusy.exchange(true)) {
         return;
     }
     if (m_userInfoThread.joinable()) {
@@ -3208,17 +3256,20 @@ void LevelUpLobbyActivity::refreshUserInfoAsync() {
         api::Client client(deviceId, cred);
         api::UserInfo info;
         std::string userErr;
-        const bool gotUser = client.getUserInfo(info, &userErr);
+        const bool gotUser = client.getUserInfo(info, &userErr, &m_lobbyCancel, 10L);
 
         brls::sync([this, alive, gotUser, info]() {
             m_userInfoBusy.store(false);
             if (!alive->load()) {
                 return;
             }
+            const auto doneNow = std::chrono::steady_clock::now();
             if (!gotUser || info.userId <= 0) {
+                m_nextUserInfoRefreshAllowed = doneNow + std::chrono::seconds(15);
                 return;
             }
-            m_lastUserInfoRefresh = std::chrono::steady_clock::now();
+            m_lastUserInfoRefresh = doneNow;
+            m_nextUserInfoRefreshAllowed = doneNow + std::chrono::seconds(60);
             const bool uidChanged = (m_cfg.cred.userId != info.userId);
             m_userInfo = info;
             m_hasUserInfo = true;
@@ -3240,6 +3291,12 @@ void LevelUpLobbyActivity::refreshUserInfoAsync() {
 }
 
 void LevelUpLobbyActivity::refreshOnlineDataAsync(bool notifyResult) {
+    if (!isNetworkReady()) {
+        if (notifyResult) {
+            brls::Application::notify("网络未连接，请等待 Wi-Fi 重连");
+        }
+        return;
+    }
     if (m_netBusy.exchange(true)) {
         if (notifyResult) {
             brls::Application::notify("正在刷新，请稍候...");
@@ -3261,16 +3318,19 @@ void LevelUpLobbyActivity::refreshOnlineDataAsync(bool notifyResult) {
         api::UserInfo info;
         bool gotUser = false;
         std::string userErr;
-        if (!cred.sessionKey.empty()) {
-            gotUser = client.getUserInfo(info, &userErr);
+        if (!cred.sessionKey.empty() && !m_lobbyCancel.load()) {
+            gotUser = client.getUserInfo(info, &userErr, &m_lobbyCancel, 10L);
         }
 
         std::vector<api::GameListItem> allOnline;
         bool gotGames = false;
         std::string listErr;
         for (int page = 1; page <= 5; ++page) {
+            if (m_lobbyCancel.load()) {
+                break;
+            }
             api::ListGamesResult pageRes;
-            if (!client.listGames(page, 100, pageRes, &listErr)) {
+            if (!client.listGames(page, 100, pageRes, &listErr, &m_lobbyCancel)) {
                 break;
             }
             gotGames = true;
@@ -3303,7 +3363,9 @@ void LevelUpLobbyActivity::refreshOnlineDataAsync(bool notifyResult) {
             }
 
             if (gotUser && info.userId > 0) {
-                m_lastUserInfoRefresh = std::chrono::steady_clock::now();
+                const auto doneNow = std::chrono::steady_clock::now();
+                m_lastUserInfoRefresh = doneNow;
+                m_nextUserInfoRefreshAllowed = doneNow + std::chrono::seconds(60);
                 const bool uidChanged = (m_cfg.cred.userId != info.userId);
                 m_userInfo = info;
                 m_hasUserInfo = true;

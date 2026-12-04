@@ -1,6 +1,7 @@
 #include "levelup/rtc_session.hpp"
 
 #include "levelup/crypto_util.hpp"
+#include "levelup/exit_guard.hpp"
 #include "levelup/h264_depacketizer.hpp"
 #include "levelup/log.hpp"
 
@@ -156,7 +157,7 @@ void RtcSession::setAudioOpusCallback(AudioOpusCallback) {}
 void RtcSession::setStateCallback(StateCallback) {}
 void RtcSession::setPacketLossCallback(PacketLossCallback) {}
 void RtcSession::setRumbleCallback(RumbleCallback) {}
-bool RtcSession::start(int, std::string* errOut) {
+bool RtcSession::start(int, std::string* errOut, const std::atomic<bool>*) {
     if (errOut) *errOut = "libdatachannel disabled in host test";
     return false;
 }
@@ -172,7 +173,9 @@ bool RtcSession::isControlConnected() const { return false; }
 bool RtcSession::isDead(std::string*) const { return false; }
 RtcStatsSnapshot RtcSession::stats() const { return {}; }
 void silenceRtcLoggingForExit() {}
+void markRtcRuntimeActive() {}
 bool hasActiveRtcRuntime() { return false; }
+void retireRtcObject(std::shared_ptr<void>) {}
 
 #else
 
@@ -819,7 +822,14 @@ struct RtcSession::Impl : std::enable_shared_from_this<RtcSession::Impl> {
 
     /// Creates a fresh signaling WebSocket and starts connecting.
     /// Used by start() (with waitForOpen=true) and by the reconnect path in bgLoop().
-    bool openSignaling(bool waitForOpen, int timeoutMs, std::string* errOut) {
+    bool openSignaling(bool waitForOpen,
+                       int timeoutMs,
+                       std::string* errOut,
+                       const std::atomic<bool>* cancel = nullptr) {
+        if (isExiting() || (cancel && cancel->load(std::memory_order_relaxed))) {
+            if (errOut) *errOut = "已取消连接";
+            return false;
+        }
         std::weak_ptr<Impl> weakImpl = weak_from_this();
 
         std::shared_ptr<rtc::WebSocket> wsNew;
@@ -906,6 +916,7 @@ struct RtcSession::Impl : std::enable_shared_from_this<RtcSession::Impl> {
         try {
             wsNew->open(wsUrl);
         } catch (const std::exception& e) {
+            retire(std::move(wsNew));
             if (errOut) *errOut = std::string("signaling WS open exception: ") + e.what();
             return false;
         }
@@ -935,9 +946,44 @@ struct RtcSession::Impl : std::enable_shared_from_this<RtcSession::Impl> {
         }
 
         std::unique_lock lock(stateMu);
-        const bool ok = stateCv.wait_for(lock, std::chrono::milliseconds(timeoutMs),
-                                        [this]() { return wsOpenDone.load(); });
-        if (!ok || !wsConnected.load()) {
+        const auto deadline =
+            std::chrono::steady_clock::now() + std::chrono::milliseconds(std::max(1, timeoutMs));
+        bool cancelled = false;
+        while (!wsOpenDone.load() && !closing.load()) {
+            if (isExiting() || (cancel && cancel->load(std::memory_order_relaxed))) {
+                cancelled = true;
+                break;
+            }
+            const auto now = std::chrono::steady_clock::now();
+            if (now >= deadline) {
+                break;
+            }
+            const auto slice = std::min<std::chrono::steady_clock::duration>(
+                std::chrono::milliseconds(100), deadline - now);
+            stateCv.wait_for(lock, slice);
+        }
+        if (cancelled || (cancel && cancel->load(std::memory_order_relaxed))) {
+            lock.unlock();
+            std::shared_ptr<rtc::WebSocket> cancelledWs;
+            {
+                std::lock_guard wlock(wsWriteMu);
+                cancelledWs = std::move(ws);
+            }
+            if (cancelledWs) {
+                try {
+                    cancelledWs->onOpen(nullptr);
+                    cancelledWs->onError(nullptr);
+                    cancelledWs->onClosed(nullptr);
+                    cancelledWs->onMessage(nullptr);
+                    cancelledWs->forceClose();
+                } catch (...) {
+                }
+                retire(std::move(cancelledWs));
+            }
+            if (errOut) *errOut = "已取消连接";
+            return false;
+        }
+        if (!wsOpenDone.load() || !wsConnected.load()) {
             if (errOut) {
                 *errOut = wsOpenError.empty() ? "signaling WebSocket connect timeout/failed"
                                               : wsOpenError;
@@ -1408,8 +1454,12 @@ void RtcSession::setRumbleCallback(RumbleCallback cb) {
     m_impl->onRumble = std::move(cb);
 }
 
-bool RtcSession::start(int timeoutMs, std::string* errOut) {
+bool RtcSession::start(int timeoutMs, std::string* errOut, const std::atomic<bool>* cancel) {
     close();
+    if (isExiting() || (cancel && cancel->load(std::memory_order_relaxed))) {
+        if (errOut) *errOut = "已取消连接";
+        return false;
+    }
     initRtcLoggingOnce();
 
     m_impl->closing.store(false);
@@ -1724,7 +1774,7 @@ bool RtcSession::start(int timeoutMs, std::string* errOut) {
         }
     });
 
-    if (!m_impl->openSignaling(true, timeoutMs, errOut)) {
+    if (!m_impl->openSignaling(true, timeoutMs, errOut, cancel)) {
         close();
         return false;
     }
@@ -1953,8 +2003,16 @@ void silenceRtcLoggingForExit() {
     g_rtcLogSilenced.store(true, std::memory_order_relaxed);
 }
 
+void markRtcRuntimeActive() {
+    g_rtcRuntimeActive.store(true, std::memory_order_relaxed);
+}
+
 bool hasActiveRtcRuntime() {
     return g_rtcRuntimeActive.load(std::memory_order_relaxed) || graveyardSize() > 0;
+}
+
+void retireRtcObject(std::shared_ptr<void> obj) {
+    retire(std::move(obj));
 }
 
 #endif // LEVELUP_NO_RTC

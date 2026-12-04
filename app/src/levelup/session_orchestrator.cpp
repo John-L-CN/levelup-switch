@@ -1,7 +1,9 @@
 #include "levelup/session_orchestrator.hpp"
 
 #include "levelup/crypto_util.hpp"
+#include "levelup/exit_guard.hpp"
 #include "levelup/log.hpp"
+#include "levelup/net_readiness.hpp"
 
 #if defined(__SWITCH__) && defined(BOREALIS_USE_DEKO3D)
 #include "AVFrameHolder.hpp"
@@ -132,6 +134,7 @@ void SessionOrchestrator::start(const SessionLaunchConfig& cfg) {
 
     m_stopRequested.store(false);
     m_active.store(true);
+    m_gameStarted.store(false);
     m_firstFrame.store(false);
     m_vpadId.store(1);
     m_allocatedVPad.store(false);
@@ -200,7 +203,7 @@ void SessionOrchestrator::stop() {
 
     std::unique_ptr<net::RtcSession> rtc;
     std::unique_ptr<ytcx::BEClient> be;
-    std::unique_ptr<api::Client> api;
+    std::shared_ptr<api::Client> api;
     std::string gid;
     {
         std::lock_guard lock(m_compMu);
@@ -240,6 +243,8 @@ void SessionOrchestrator::stop() {
         logWarn("[Session] stop(): media teardown threw (unknown)");
     }
 
+    const bool wasStarted = m_gameStarted.exchange(false);
+    const bool netOnline = isNetworkReady();
     const bool hadVPad = m_allocatedVPad.exchange(false);
     const int32_t vid = m_vpadId.exchange(0);
     const int32_t did1 = m_dpadId1.exchange(0);
@@ -272,8 +277,14 @@ void SessionOrchestrator::stop() {
             return;
         }
         if (fromLs && !edgeIp.empty() && edgeBasePort > 0 && !edgeFlowId.empty() && !edgeCSessionId.empty()) {
+            if (!netOnline) {
+                logWarn(std::string("[Session] stop(): network offline, skipping edge /removeVPad2 ") +
+                        tag);
+                return;
+            }
             std::string remErr;
-            if (ytcx::edgeRemoveVPad(edgeIp, edgeBasePort, edgeFlowId, edgeCSessionId, vpad, dpad, &remErr)) {
+            if (ytcx::edgeRemoveVPad(edgeIp, edgeBasePort, edgeFlowId, edgeCSessionId,
+                                     vpad, dpad, &remErr, 2L)) {
                 logInfo(std::string("[Session] stop(): edge /removeVPad2 ") + tag +
                         " OK vpad=" + std::to_string(vpad) + " dpad=" + std::to_string(dpad));
             } else {
@@ -305,20 +316,26 @@ void SessionOrchestrator::stop() {
     }
 
     bool released = false;
-    try {
-        if (api && !gid.empty() && !api->credentials().sessionKey.empty()) {
-            logInfo("[Session] stop(): calling api->stopGame");
-            std::string stopErr;
-            released = api->stopGame(gid, &stopErr);
-            if (released) {
-                logInfo("[Session] stop(): api->stopGame OK, cloud instance released");
-            } else {
-                logWarn("[Session] stop(): api->stopGame failed: " + stopErr +
-                        " (kept pending marker for next launch)");
+    if (!wasStarted) {
+        logInfo("[Session] stop(): cloud instance not started, skipping stopGame");
+    } else if (!netOnline) {
+        logWarn("[Session] stop(): network offline, skipping stopGame (kept pending marker for next launch)");
+    } else {
+        try {
+            if (api && !gid.empty() && !api->credentials().sessionKey.empty()) {
+                logInfo("[Session] stop(): calling api->stopGame");
+                std::string stopErr;
+                released = api->stopGame(gid, &stopErr, nullptr, 6L, true);
+                if (released) {
+                    logInfo("[Session] stop(): api->stopGame OK, cloud instance released");
+                } else {
+                    logWarn("[Session] stop(): api->stopGame failed: " + stopErr +
+                            " (kept pending marker for next launch)");
+                }
             }
+        } catch (...) {
+            logWarn("[Session] stop(): stopGame threw (unknown)");
         }
-    } catch (...) {
-        logWarn("[Session] stop(): stopGame threw (unknown)");
     }
     if (released && api && !gid.empty()) {
         const PendingRelease pending = readPendingRelease();
@@ -343,11 +360,15 @@ void SessionOrchestrator::stop() {
             m_flowId.clear();
         }
         if (!flowId.empty()) {
-            std::string relErr;
-            if (ytcx::unionRelease(flowId, lpUuid, devId, unionPkg, false, &relErr)) {
-                logInfo("[Session] stop(): union release OK flow=" + flowId);
+            if (!netOnline) {
+                logWarn("[Session] stop(): network offline, skipping union release flow=" + flowId);
             } else {
-                logWarn("[Session] stop(): union release failed: " + relErr);
+                std::string relErr;
+                if (ytcx::unionRelease(flowId, lpUuid, devId, unionPkg, false, &relErr, nullptr, 3L)) {
+                    logInfo("[Session] stop(): union release OK flow=" + flowId);
+                } else {
+                    logWarn("[Session] stop(): union release failed: " + relErr);
+                }
             }
         }
     }
@@ -429,19 +450,64 @@ void SessionOrchestrator::stop() {
 }
 
 void SessionOrchestrator::runLifecycle(SessionLaunchConfig cfg) {
-    auto aborted = [this]() -> bool { return m_stopRequested.load(); };
+    auto aborted = [this]() -> bool { return m_stopRequested.load() || isExiting(); };
 
-    auto apiClient = std::make_unique<api::Client>(cfg.deviceId, cfg.cred);
+    auto localApi = std::make_shared<api::Client>(cfg.deviceId, cfg.cred);
     {
         std::lock_guard lock(m_compMu);
-        m_api = std::move(apiClient);
+        m_api = localApi;
     }
 
     auto sleepInterruptible = [this](int ms) -> bool {
         std::unique_lock lock(m_stateMu);
         return !m_stopCv.wait_for(lock, std::chrono::milliseconds(ms),
-                                  [this]() { return m_stopRequested.load(); });
+                                  [this]() { return m_stopRequested.load() || isExiting(); });
     };
+
+    // 0. Network readiness gate: after long Switch sleep Wi-Fi / nifm needs 1-5s to re-associate.
+    {
+        const int64_t sinceRes = msSinceLastResume(steadyMillisNow());
+        const NetSnapshot initialNet = queryNetworkStatus();
+        logInfo("[Session] launch start gameId=" + cfg.gameId +
+                " resumeEpoch=" + std::to_string(resumeEpoch()) +
+                " sinceResumeMs=" + std::to_string(sinceRes) +
+                " net=" + describeNetworkSnapshot(initialNet));
+
+        WaitNetworkPolicy netPolicy;
+        bool loggedWait = false;
+        NetSnapshot lastWaitSnap = initialNet;
+        const WaitNetworkStatus netWait = waitForNetworkReady(
+            netPolicy,
+            &m_stopRequested,
+            [&](const NetSnapshot& snap, int elapsedMs) {
+                if (!loggedWait) {
+                    loggedWait = true;
+                    setPhase(SessionPhase::WaitingNetwork, "等待 Switch 网络恢复...");
+                    logInfo("[NET] waiting for network recovery: " +
+                            describeNetworkSnapshot(snap));
+                } else if ((elapsedMs % 2000) < netPolicy.pollIntervalMs) {
+                    logInfo("[NET] still waiting (" + std::to_string(elapsedMs) + "ms): " +
+                            describeNetworkSnapshot(snap));
+                }
+            },
+            &lastWaitSnap);
+        if (netWait == WaitNetworkStatus::Cancelled || aborted()) {
+            logInfo("[Session] cancelled while waiting for network");
+            return;
+        }
+        if (netWait == WaitNetworkStatus::TimedOut) {
+            logWarn("[NET] waitForNetworkReady timed out: " +
+                    describeNetworkSnapshot(lastWaitSnap));
+            setPhase(SessionPhase::Failed,
+                     "网络未连接",
+                     "Switch 网络尚未恢复 (" + describeNetworkSnapshot(lastWaitSnap) +
+                         ")，请等待 Wi-Fi 重连后重试");
+            return;
+        }
+        if (loggedWait) {
+            logInfo("[NET] network ready for launch: " + describeNetworkSnapshot(lastWaitSnap));
+        }
+    }
 
     // 1. Pre-cleanup stale cloud session
     setPhase(SessionPhase::StoppingPrevious, "清理上次残留云端实例...");
@@ -462,15 +528,21 @@ void SessionOrchestrator::runLifecycle(SessionLaunchConfig cfg) {
 
         bool pendingCleared = !pending.valid();
         for (const auto& gid : targets) {
+            if (aborted()) {
+                return;
+            }
             std::string tmpErr;
-            bool ok = m_api->stopGame(gid, &tmpErr);
+            bool ok = localApi->stopGame(gid, &tmpErr, &m_stopRequested, 10L, false);
             if (!ok && !aborted()) {
                 logWarn("[Session] pre-cleanup stopGame(" + gid + ") failed: " + tmpErr +
                         ", retrying once");
-                if (sleepInterruptible(700)) {
+                if (sleepInterruptible(700) && !aborted()) {
                     tmpErr.clear();
-                    ok = m_api->stopGame(gid, &tmpErr);
+                    ok = localApi->stopGame(gid, &tmpErr, &m_stopRequested, 10L, false);
                 }
+            }
+            if (aborted()) {
+                return;
             }
             logInfo(std::string("[Session] pre-cleanup stopGame(") + gid + ") " +
                     (ok ? "OK" : ("FAILED: " + tmpErr)));
@@ -487,15 +559,28 @@ void SessionOrchestrator::runLifecycle(SessionLaunchConfig cfg) {
         return;
     }
 
-    // 2. startGame -> proData + pkgName
+    // 2. startGame -> proData + pkgName (never hold m_compMu across network I/O!)
     setPhase(SessionPhase::StartingGame, "申请云端游戏实例 (startGame)...");
     api::GameStartInfo startInfo;
     std::string err;
     {
-        bool started = false;
-        {
-            std::lock_guard lock(m_compMu);
-            started = m_api->startGame(cfg.gameId, startInfo, &err);
+        bool transportErr = false;
+        bool started = localApi->startGame(
+            cfg.gameId, startInfo, &err, &m_stopRequested, &transportErr);
+        if (!started && !aborted() &&
+            (transportErr || isLikelyTransientNetworkError(err))) {
+            logWarn("[Session] startGame transient network error (" + err +
+                    "), re-checking network and retrying once");
+            WaitNetworkPolicy retryNetPolicy;
+            retryNetPolicy.maxWaitMs = 6000;
+            retryNetPolicy.postResumeGuardWindowMs = 0;
+            if (waitForNetworkReady(retryNetPolicy, &m_stopRequested) == WaitNetworkStatus::Ready &&
+                sleepInterruptible(800) && !aborted()) {
+                err.clear();
+                transportErr = false;
+                started = localApi->startGame(
+                    cfg.gameId, startInfo, &err, &m_stopRequested, &transportErr);
+            }
         }
         if (!started && !aborted() &&
             (err.find("1001") != std::string::npos || err.find("运行中") != std::string::npos ||
@@ -505,21 +590,23 @@ void SessionOrchestrator::runLifecycle(SessionLaunchConfig cfg) {
             logWarn("[Session] startGame blocked by a running instance: " + err +
                     " -> forced release + retry");
             std::string tmpErr;
-            {
-                std::lock_guard lock(m_compMu);
-                m_api->stopGame(cfg.gameId, &tmpErr);
-            }
+            localApi->stopGame(cfg.gameId, &tmpErr, &m_stopRequested, 10L, false);
             if (sleepInterruptible(900) && !aborted()) {
                 err.clear();
-                std::lock_guard lock(m_compMu);
-                started = m_api->startGame(cfg.gameId, startInfo, &err);
+                transportErr = false;
+                started = localApi->startGame(
+                    cfg.gameId, startInfo, &err, &m_stopRequested, &transportErr);
             }
+        }
+        if (aborted()) {
+            return;
         }
         if (!started) {
             setPhase(SessionPhase::Failed, "申请实例失败", err);
             return;
         }
     }
+    m_gameStarted.store(true);
     m_pkgName.store(startInfo.pkgName);
     writePendingRelease(cfg.gameId, startInfo.pkgName);
     logInfo("[Session] startGame OK pkg=" + std::to_string(startInfo.pkgName) +
@@ -548,11 +635,35 @@ void SessionOrchestrator::runLifecycle(SessionLaunchConfig cfg) {
             " tryArea=" + std::to_string(secondaryArea) +
             " score=" + std::to_string(bestScore));
     ytcx::ApplyResult applyRes;
-    if (!ytcx::unionApply(startInfo.proData, startInfo.pkgName, cfg.deviceId, startInfo.userId,
-                          cfg.width, cfg.height, pbLaunch, applyRes, &err, dialHistory,
-                          preferredArea, secondaryArea)) {
-        setPhase(SessionPhase::Failed, "调度申请失败", err);
-        return;
+    {
+        bool applyTransportErr = false;
+        bool applied = ytcx::unionApply(
+            startInfo.proData, startInfo.pkgName, cfg.deviceId, startInfo.userId,
+            cfg.width, cfg.height, pbLaunch, applyRes, &err, dialHistory,
+            preferredArea, secondaryArea, &m_stopRequested, &applyTransportErr);
+        if (!applied && !aborted() &&
+            (applyTransportErr || isLikelyTransientNetworkError(err))) {
+            logWarn("[Session] unionApply transient error (" + err + "), retrying once");
+            WaitNetworkPolicy retryNetPolicy;
+            retryNetPolicy.maxWaitMs = 5000;
+            retryNetPolicy.postResumeGuardWindowMs = 0;
+            if (waitForNetworkReady(retryNetPolicy, &m_stopRequested) == WaitNetworkStatus::Ready &&
+                sleepInterruptible(800) && !aborted()) {
+                err.clear();
+                applyTransportErr = false;
+                applied = ytcx::unionApply(
+                    startInfo.proData, startInfo.pkgName, cfg.deviceId, startInfo.userId,
+                    cfg.width, cfg.height, pbLaunch, applyRes, &err, dialHistory,
+                    preferredArea, secondaryArea, &m_stopRequested, &applyTransportErr);
+            }
+        }
+        if (aborted()) {
+            return;
+        }
+        if (!applied) {
+            setPhase(SessionPhase::Failed, "调度申请失败", err);
+            return;
+        }
     }
     m_applyOkMs.store(unixMillisNow());
     const std::string realUserId = ytcx::extractRealUserIdFromToken(applyRes.token);
@@ -654,21 +765,25 @@ void SessionOrchestrator::runLifecycle(SessionLaunchConfig cfg) {
     });
 
     bool beConnected = beClient->connect(applyRes.accessIp, applyRes.accessPort, applyRes.token,
-                                        cfg.deviceId, 15000, &err);
-    if (!beConnected) {
+                                        cfg.deviceId, 15000, &err, &m_stopRequested);
+    if (!beConnected && !aborted()) {
         // access_info.spare_address：同一区域机房的备用接入地址，官方在主地址连不上时逐个尝试
         for (const auto& [spareIp, sparePort] : applyRes.spareAddresses) {
             if (aborted()) break;
             logWarn("[Session] BE connect failed on " + applyRes.accessIp + " (" + err +
                     "), trying spare " + spareIp + ":" + std::to_string(sparePort));
             err.clear();
-            if (beClient->connect(spareIp, sparePort, applyRes.token, cfg.deviceId, 10000, &err)) {
+            if (beClient->connect(spareIp, sparePort, applyRes.token, cfg.deviceId, 10000, &err,
+                                  &m_stopRequested)) {
                 beConnected = true;
                 logInfo("[Session] BE connected via spare " + spareIp + ":" +
                         std::to_string(sparePort));
                 break;
             }
         }
+    }
+    if (aborted()) {
+        return;
     }
     if (!beConnected) {
         setPhase(SessionPhase::Failed, "BE 连接失败", err);
@@ -687,7 +802,10 @@ void SessionOrchestrator::runLifecycle(SessionLaunchConfig cfg) {
     }
 
     ytcx::GameResource res;
-    if (!m_be->waitResource(40000, res, &err)) {
+    if (!m_be->waitResource(40000, res, &err, &m_stopRequested)) {
+        if (aborted()) {
+            return;
+        }
         setPhase(SessionPhase::Failed, "等待边缘资源失败", err);
         return;
     }
@@ -741,9 +859,25 @@ void SessionOrchestrator::runLifecycle(SessionLaunchConfig cfg) {
     lp.vibration = true;
 
     ytcx::EdgeLaunchResult launchRes;
-    if (!ytcx::edgeLaunch(lp, launchRes, &err)) {
-        setPhase(SessionPhase::Failed, "边缘容器启动失败", err);
-        return;
+    {
+        bool edgeTransportErr = false;
+        bool launched = ytcx::edgeLaunch(lp, launchRes, &err, &m_stopRequested, &edgeTransportErr);
+        if (!launched && !aborted() &&
+            (edgeTransportErr || isLikelyTransientNetworkError(err))) {
+            logWarn("[Session] edge /launch transient error (" + err + "), retrying once");
+            if (sleepInterruptible(600) && !aborted()) {
+                err.clear();
+                edgeTransportErr = false;
+                launched = ytcx::edgeLaunch(lp, launchRes, &err, &m_stopRequested, &edgeTransportErr);
+            }
+        }
+        if (aborted()) {
+            return;
+        }
+        if (!launched) {
+            setPhase(SessionPhase::Failed, "边缘容器启动失败", err);
+            return;
+        }
     }
     const std::string effectiveCSessionId =
         launchRes.cSessionId.empty() ? res.cSessionId : launchRes.cSessionId;
@@ -864,12 +998,14 @@ void SessionOrchestrator::runLifecycle(SessionLaunchConfig cfg) {
         m_rumble.submit(ev);
     });
 
-    if (!rtcSess->start(15000, &err)) {
+    if (!rtcSess->start(15000, &err, &m_stopRequested)) {
         m_input.stop();
         m_rumble.stop();
         m_video.stop();
         m_audio.stop();
-        setPhase(SessionPhase::Failed, "WebRTC 信令连接失败", err);
+        if (!aborted()) {
+            setPhase(SessionPhase::Failed, "WebRTC 信令连接失败", err);
+        }
         return;
     }
 
@@ -903,7 +1039,8 @@ void SessionOrchestrator::runLifecycle(SessionLaunchConfig cfg) {
             std::string clientIp;
             std::string dialErr;
             std::vector<ytcx::DialSample> points;
-            if (!ytcx::dialFetchPoints(lpUuid, dialPkg, flowId, points, &clientIp, &dialErr)) {
+            if (!ytcx::dialFetchPoints(lpUuid, dialPkg, flowId, points, &clientIp, &dialErr,
+                                       &m_stopRequested)) {
                 logWarn("[Dial] fetch dialpoints failed: " + dialErr);
                 return;
             }
@@ -977,7 +1114,8 @@ void SessionOrchestrator::runLifecycle(SessionLaunchConfig cfg) {
                 std::string vpErr;
                 const char* vpadName = (playerIdx == 0) ? "Switch-P1" : "Switch-P2";
                 const bool ok = ytcx::edgeAddVPad(edgeIp, edgeBasePort, flowId, cSessionId,
-                                                  dpadId, vpadName, vpRes, &vpErr);
+                                                  dpadId, vpadName, vpRes, &vpErr,
+                                                  &m_stopRequested);
                 if (ok && vpRes.retCode == 0 && vpRes.vpadId > 0) {
                     if (playerIdx == 0) {
                         m_vpadId.store(vpRes.vpadId);

@@ -31,6 +31,7 @@
 #endif
 
 #ifndef LEVELUP_NO_RTC
+#include "levelup/rtc_session.hpp"
 #include <rtc/rtc.hpp>
 #endif
 
@@ -239,17 +240,20 @@ size_t curlWriteCb(char* ptr, size_t size, size_t nmemb, void* userdata) {
     return total;
 }
 
-// 退出请求到达后立刻中断在途请求，避免退出路径 join 网络线程时把系统关闭超时拖爆。
+// 会话/大厅主动取消或退出请求到达后立刻中断在途请求，避免退出/取消路径阻塞 UI。
 int curlAbortOnExitCb(void* clientp,
                       curl_off_t dltotal,
                       curl_off_t dlnow,
                       curl_off_t ultotal,
                       curl_off_t ulnow) {
-    (void)clientp;
     (void)dltotal;
     (void)dlnow;
     (void)ultotal;
     (void)ulnow;
+    const auto* cancel = static_cast<const std::atomic<bool>*>(clientp);
+    if (cancel && cancel->load(std::memory_order_relaxed)) {
+        return 1;
+    }
     return (isExiting() && !inCriticalRequest()) ? 1 : 0;
 }
 
@@ -261,9 +265,19 @@ bool curlPostJson(const std::string& url,
                   long& outHttpCode,
                   std::string& outResp,
                   CURLcode& outCurlCode,
-                  std::string* errOut) {
+                  std::string* errOut,
+                  const std::atomic<bool>* cancel = nullptr) {
+    if (cancel && cancel->load(std::memory_order_relaxed)) {
+        outCurlCode = CURLE_ABORTED_BY_CALLBACK;
+        outHttpCode = 0;
+        if (errOut) *errOut = "request cancelled";
+        return false;
+    }
+
     CURL* curl = curl_easy_init();
     if (!curl) {
+        outCurlCode = CURLE_FAILED_INIT;
+        outHttpCode = 0;
         if (errOut) *errOut = "curl_easy_init failed";
         return false;
     }
@@ -272,13 +286,25 @@ bool curlPostJson(const std::string& url,
     struct curl_slist* headers = nullptr;
     headers = curl_slist_append(headers, "Content-Type: application/json");
 
+    const long safeTimeout = std::max<long>(1L, timeoutSec);
+    const long safeConnect = std::max<long>(1L, std::min<long>(safeTimeout, 8L));
+    const long lowSpeedTime = std::max<long>(2L, std::min<long>(safeTimeout, 12L));
+
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);
-    curl_easy_setopt(curl, CURLOPT_TIMEOUT, timeoutSec);
+    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, safeConnect);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, safeTimeout);
+    curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 1L);
+    curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, lowSpeedTime);
+    curl_easy_setopt(curl, CURLOPT_FORBID_REUSE, 1L);
+    curl_easy_setopt(curl, CURLOPT_FRESH_CONNECT, 1L);
+#ifdef __SWITCH__
+    curl_easy_setopt(curl, CURLOPT_IPRESOLVE, CURL_IPRESOLVE_V4);
+#endif
     curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
     curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, curlAbortOnExitCb);
+    curl_easy_setopt(curl, CURLOPT_XFERINFODATA, const_cast<std::atomic<bool>*>(cancel));
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, curlWriteCb);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &buf);
     if (userAgent) {
@@ -318,21 +344,43 @@ bool curlGetText(const std::string& url,
                  long& outHttpCode,
                  std::string& outResp,
                  CURLcode& outCurlCode,
-                 std::string* errOut) {
+                 std::string* errOut,
+                 const std::atomic<bool>* cancel = nullptr) {
+    if (cancel && cancel->load(std::memory_order_relaxed)) {
+        outCurlCode = CURLE_ABORTED_BY_CALLBACK;
+        outHttpCode = 0;
+        if (errOut) *errOut = "request cancelled";
+        return false;
+    }
+
     CURL* curl = curl_easy_init();
     if (!curl) {
+        outCurlCode = CURLE_FAILED_INIT;
+        outHttpCode = 0;
         if (errOut) *errOut = "curl_easy_init failed";
         return false;
     }
 
     CurlBuffer buf;
+    const long safeTimeout = std::max<long>(1L, timeoutSec);
+    const long safeConnect = std::max<long>(1L, std::min<long>(safeTimeout, 8L));
+    const long lowSpeedTime = std::max<long>(2L, std::min<long>(safeTimeout, 12L));
+
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 8L);
-    curl_easy_setopt(curl, CURLOPT_TIMEOUT, timeoutSec);
+    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, safeConnect);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, safeTimeout);
+    curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 1L);
+    curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, lowSpeedTime);
+    curl_easy_setopt(curl, CURLOPT_FORBID_REUSE, 1L);
+    curl_easy_setopt(curl, CURLOPT_FRESH_CONNECT, 1L);
+#ifdef __SWITCH__
+    curl_easy_setopt(curl, CURLOPT_IPRESOLVE, CURL_IPRESOLVE_V4);
+#endif
     curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
     curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, curlAbortOnExitCb);
+    curl_easy_setopt(curl, CURLOPT_XFERINFODATA, const_cast<std::atomic<bool>*>(cancel));
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, curlWriteCb);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &buf);
     if (userAgent) {
@@ -1193,7 +1241,12 @@ bool unionApply(std::string_view proData,
                 std::string* errOut,
                 const std::vector<DialSample>& dialHistory,
                 int areaType,
-                int tryAreaType) {
+                int tryAreaType,
+                const std::atomic<bool>* cancel,
+                bool* outTransportError) {
+    if (outTransportError) {
+        *outTransportError = false;
+    }
 #ifdef LEVELUP_NO_CURL
     (void)proData;
     (void)pkgName;
@@ -1206,6 +1259,7 @@ bool unionApply(std::string_view proData,
     (void)dialHistory;
     (void)areaType;
     (void)tryAreaType;
+    (void)cancel;
     if (errOut) *errOut = "curl disabled in host test build";
     return false;
 #else
@@ -1219,15 +1273,23 @@ bool unionApply(std::string_view proData,
     std::string transportErr;
 
     bool ok = curlPostJson(req.url, req.bodyJson, "okhttp/3.12.0", false, 15L,
-                           httpCode, respStr, curlCode, &transportErr);
-    if (!ok && (curlCode == CURLE_PEER_FAILED_VERIFICATION ||
-                curlCode == CURLE_SSL_CACERT_BADFILE ||
-                curlCode == CURLE_SSL_CONNECT_ERROR)) {
+                           httpCode, respStr, curlCode, &transportErr, cancel);
+    auto wasCancelled = [&]() {
+        return curlCode == CURLE_ABORTED_BY_CALLBACK ||
+               (cancel && cancel->load(std::memory_order_relaxed));
+    };
+    if (!ok && !wasCancelled() &&
+        (curlCode == CURLE_PEER_FAILED_VERIFICATION ||
+         curlCode == CURLE_SSL_CACERT_BADFILE ||
+         curlCode == CURLE_SSL_CONNECT_ERROR)) {
         logWarn("union-access TLS verify failed (" + transportErr + "), retrying insecure fallback");
         ok = curlPostJson(req.url, req.bodyJson, "okhttp/3.12.0", true, 15L,
-                          httpCode, respStr, curlCode, &transportErr);
+                          httpCode, respStr, curlCode, &transportErr, cancel);
     }
     if (!ok) {
+        if (outTransportError) {
+            *outTransportError = !wasCancelled();
+        }
         if (errOut) *errOut = "unionApply request failed: " + transportErr;
         return false;
     }
@@ -1244,13 +1306,17 @@ bool unionRelease(std::string_view flowId,
                   std::string_view deviceId,
                   int64_t pkgName,
                   bool kickRunning,
-                  std::string* errOut) {
+                  std::string* errOut,
+                  const std::atomic<bool>* cancel,
+                  long timeoutSec) {
 #ifdef LEVELUP_NO_CURL
     (void)flowId;
     (void)lpUuid;
     (void)deviceId;
     (void)pkgName;
     (void)kickRunning;
+    (void)cancel;
+    (void)timeoutSec;
     if (errOut) *errOut = "curl disabled in host test build";
     return false;
 #else
@@ -1316,8 +1382,8 @@ bool unionRelease(std::string_view flowId,
     std::string resp;
     CURLcode curlCode = CURLE_OK;
     std::string transportErr;
-    if (!curlPostJson(url, bodyJson, "okhttp/3.12.0", false, 10L, httpCode, resp, curlCode,
-                      &transportErr)) {
+    if (!curlPostJson(url, bodyJson, "okhttp/3.12.0", false, std::max<long>(1L, timeoutSec),
+                      httpCode, resp, curlCode, &transportErr, cancel)) {
         if (errOut) *errOut = "union release request failed: " + transportErr;
         return false;
     }
@@ -1352,13 +1418,15 @@ bool dialFetchPoints(std::string_view lpUuid,
                      std::string_view flowId,
                      std::vector<DialSample>& out,
                      std::string* clientInfoOut,
-                     std::string* errOut) {
+                     std::string* errOut,
+                     const std::atomic<bool>* cancel) {
     out.clear();
     if (clientInfoOut) clientInfoOut->clear();
 #ifdef LEVELUP_NO_CURL
     (void)lpUuid;
     (void)pkgName;
     (void)flowId;
+    (void)cancel;
     if (errOut) *errOut = "curl disabled in host test build";
     return false;
 #else
@@ -1371,7 +1439,7 @@ bool dialFetchPoints(std::string_view lpUuid,
     std::string resp;
     CURLcode curlCode = CURLE_OK;
     std::string transportErr;
-    if (!curlGetText(url, "okhttp/3.12.0", 8L, httpCode, resp, curlCode, &transportErr)) {
+    if (!curlGetText(url, "okhttp/3.12.0", 8L, httpCode, resp, curlCode, &transportErr, cancel)) {
         if (errOut) *errOut = "dialpoints request failed: " + transportErr;
         return false;
     }
@@ -1560,8 +1628,11 @@ int dialPrewarm(std::string_view lpUuid,
     std::string clientIp;
     std::string err;
     std::vector<DialSample> points;
-    if (!dialFetchPoints(lpUuid, ugid, "", points, &clientIp, &err)) {
+    if (!dialFetchPoints(lpUuid, ugid, "", points, &clientIp, &err, cancel)) {
         logWarn("[Dial] prewarm fetch failed: " + err);
+        return 0;
+    }
+    if (cancel && cancel->load()) {
         return 0;
     }
     logInfo("[Dial] prewarm points=" + std::to_string(points.size()) +
@@ -1586,10 +1657,18 @@ int dialPrewarm(std::string_view lpUuid,
 #endif
 }
 
-bool edgeLaunch(const EdgeLaunchParams& params, EdgeLaunchResult& out, std::string* errOut) {
+bool edgeLaunch(const EdgeLaunchParams& params,
+                EdgeLaunchResult& out,
+                std::string* errOut,
+                const std::atomic<bool>* cancel,
+                bool* outTransportError) {
+    if (outTransportError) {
+        *outTransportError = false;
+    }
 #ifdef LEVELUP_NO_CURL
     (void)params;
     (void)out;
+    (void)cancel;
     if (errOut) *errOut = "curl disabled in host test build";
     return false;
 #else
@@ -1603,7 +1682,11 @@ bool edgeLaunch(const EdgeLaunchParams& params, EdgeLaunchResult& out, std::stri
     std::string transportErr;
 
     if (!curlPostJson(url, bodyJson, "okhttp/3.12.0", true, 20L,
-                      httpCode, respStr, curlCode, &transportErr)) {
+                      httpCode, respStr, curlCode, &transportErr, cancel)) {
+        if (outTransportError) {
+            *outTransportError = (curlCode != CURLE_ABORTED_BY_CALLBACK) &&
+                                 !(cancel && cancel->load(std::memory_order_relaxed));
+        }
         if (errOut) *errOut = "edge /launch failed: " + transportErr;
         return false;
     }
@@ -1670,7 +1753,8 @@ bool edgeAddVPad(std::string_view edgeIp,
                  int dpadId,
                  std::string_view vpadName,
                  EdgeVPadResult& out,
-                 std::string* errOut) {
+                 std::string* errOut,
+                 const std::atomic<bool>* cancel) {
 #ifdef LEVELUP_NO_CURL
     (void)edgeIp;
     (void)basePort;
@@ -1679,6 +1763,7 @@ bool edgeAddVPad(std::string_view edgeIp,
     (void)dpadId;
     (void)vpadName;
     (void)out;
+    (void)cancel;
     if (errOut) *errOut = "curl disabled in host test build";
     return false;
 #else
@@ -1690,7 +1775,7 @@ bool edgeAddVPad(std::string_view edgeIp,
     CURLcode curlCode = CURLE_OK;
     std::string transportErr;
     if (!curlPostJson(url, bodyJson, "okhttp/3.12.0", true, 8L,
-                      httpCode, respStr, curlCode, &transportErr)) {
+                      httpCode, respStr, curlCode, &transportErr, cancel)) {
         if (errOut) *errOut = "edge /addVPad2 failed: " + transportErr;
         return false;
     }
@@ -1718,7 +1803,8 @@ bool edgeRemoveVPad(std::string_view edgeIp,
                     std::string_view cSessionId,
                     int vpadId,
                     int dpadId,
-                    std::string* errOut) {
+                    std::string* errOut,
+                    long timeoutSec) {
 #ifdef LEVELUP_NO_CURL
     (void)edgeIp;
     (void)basePort;
@@ -1726,6 +1812,7 @@ bool edgeRemoveVPad(std::string_view edgeIp,
     (void)cSessionId;
     (void)vpadId;
     (void)dpadId;
+    (void)timeoutSec;
     if (errOut) *errOut = "curl disabled in host test build";
     return false;
 #else
@@ -1736,8 +1823,8 @@ bool edgeRemoveVPad(std::string_view edgeIp,
     std::string respStr;
     CURLcode curlCode = CURLE_OK;
     std::string transportErr;
-    if (!curlPostJson(url, bodyJson, "okhttp/3.12.0", true, 3L,
-                      httpCode, respStr, curlCode, &transportErr)) {
+    if (!curlPostJson(url, bodyJson, "okhttp/3.12.0", true, std::max<long>(1L, timeoutSec),
+                      httpCode, respStr, curlCode, &transportErr, nullptr)) {
         if (errOut) *errOut = "edge /removeVPad2 failed: " + transportErr;
         return false;
     }
@@ -1771,16 +1858,22 @@ bool BEClient::connect(std::string_view host,
                        std::string_view token,
                        std::string_view deviceId,
                        int timeoutMs,
-                       std::string* errOut) {
+                       std::string* errOut,
+                       const std::atomic<bool>* cancel) {
 #ifdef LEVELUP_NO_RTC
     (void)host;
     (void)port;
     (void)token;
     (void)deviceId;
     (void)timeoutMs;
+    (void)cancel;
     if (errOut) *errOut = "libdatachannel disabled in host test build";
     return false;
 #else
+    if (isExiting() || (cancel && cancel->load(std::memory_order_relaxed))) {
+        if (errOut) *errOut = "已取消连接";
+        return false;
+    }
     close();
 
     m_deviceId = std::string(deviceId);
@@ -1804,6 +1897,8 @@ bool BEClient::connect(std::string_view host,
                             "/v1/endpoint?token=" + urlEncodeStrict(m_token) +
                             "&dev_type=2&dev_id=" + urlEncodeStrict(m_deviceId) +
                             "&conn_id=" + connId + "&conn_seq=1";
+
+    levelup::net::markRtcRuntimeActive();
 
     rtc::WebSocket::Configuration cfg;
     cfg.pingInterval = std::chrono::milliseconds(0); // App sends cmd=5 CGReqHeartbeat manually
@@ -1876,15 +1971,35 @@ bool BEClient::connect(std::string_view host,
         m_ws->open(url);
     } catch (const std::exception& e) {
         if (errOut) *errOut = std::string("BE WebSocket open exception: ") + e.what();
+        levelup::net::retireRtcObject(std::move(m_ws));
         m_ws.reset();
         return false;
     }
 
     std::unique_lock lock(m_stateMu);
-    const bool ready = m_stateCv.wait_for(
-        lock, std::chrono::milliseconds(timeoutMs),
-        [this]() { return m_openDone.load(); });
-    if (!ready) {
+    const auto deadline =
+        std::chrono::steady_clock::now() + std::chrono::milliseconds(std::max(1, timeoutMs));
+    bool cancelled = false;
+    while (!m_openDone.load()) {
+        if (isExiting() || (cancel && cancel->load(std::memory_order_relaxed))) {
+            cancelled = true;
+            break;
+        }
+        const auto now = std::chrono::steady_clock::now();
+        if (now >= deadline) {
+            break;
+        }
+        const auto slice = std::min<std::chrono::steady_clock::duration>(
+            std::chrono::milliseconds(100), deadline - now);
+        m_stateCv.wait_for(lock, slice);
+    }
+    if (cancelled || (cancel && cancel->load(std::memory_order_relaxed))) {
+        if (errOut) *errOut = "已取消连接";
+        lock.unlock();
+        close();
+        return false;
+    }
+    if (!m_openDone.load()) {
         if (errOut) *errOut = "BE WebSocket connect timeout";
         lock.unlock();
         close();
@@ -1918,6 +2033,7 @@ void BEClient::close() {
             ws->forceClose();
         } catch (...) {
         }
+        levelup::net::retireRtcObject(std::move(ws));
     }
 #endif
     m_connected.store(false);
@@ -2080,11 +2196,27 @@ void BEClient::handleIncomingBinary(const uint8_t* data, size_t len) {
     }
 }
 
-bool BEClient::waitResource(int timeoutMs, GameResource& out, std::string* errOut) {
+bool BEClient::waitResource(int timeoutMs,
+                            GameResource& out,
+                            std::string* errOut,
+                            const std::atomic<bool>* cancel) {
     std::unique_lock lock(m_stateMu);
-    const bool ok = m_stateCv.wait_for(
-        lock, std::chrono::milliseconds(timeoutMs),
-        [this]() { return m_hasResource || m_hasFatalLaunchError || m_closing.load(); });
+    const auto deadline =
+        std::chrono::steady_clock::now() + std::chrono::milliseconds(std::max(1, timeoutMs));
+    bool cancelled = false;
+    while (!m_hasResource && !m_hasFatalLaunchError && !m_closing.load()) {
+        if (isExiting() || (cancel && cancel->load(std::memory_order_relaxed))) {
+            cancelled = true;
+            break;
+        }
+        const auto now = std::chrono::steady_clock::now();
+        if (now >= deadline) {
+            break;
+        }
+        const auto slice = std::min<std::chrono::steady_clock::duration>(
+            std::chrono::milliseconds(100), deadline - now);
+        m_stateCv.wait_for(lock, slice);
+    }
     if (m_hasResource) {
         out = m_resource;
         return true;
@@ -2093,7 +2225,11 @@ bool BEClient::waitResource(int timeoutMs, GameResource& out, std::string* errOu
         if (errOut) *errOut = m_fatalLaunchError;
         return false;
     }
-    if (!ok) {
+    if (cancelled || (cancel && cancel->load(std::memory_order_relaxed))) {
+        if (errOut) *errOut = "已取消连接";
+        return false;
+    }
+    if (!m_closing.load()) {
         if (errOut) *errOut = "等待边缘节点资源超时";
         return false;
     }

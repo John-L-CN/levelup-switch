@@ -256,7 +256,9 @@ bool unionApply(std::string_view proData,
                 std::string* errOut = nullptr,
                 const std::vector<DialSample>& dialHistory = {},
                 int areaType = 0,
-                int tryAreaType = 0);
+                int tryAreaType = 0,
+                const std::atomic<bool>* cancel = nullptr,
+                bool* outTransportError = nullptr);
 
 // 释放 union flow（官方 /v3/union/release）。type=1 会顺带踢掉当前在跑的实例。
 bool unionRelease(std::string_view flowId,
@@ -264,7 +266,9 @@ bool unionRelease(std::string_view flowId,
                   std::string_view deviceId,
                   int64_t pkgName,
                   bool kickRunning,
-                  std::string* errOut = nullptr);
+                  std::string* errOut = nullptr,
+                  const std::atomic<bool>* cancel = nullptr,
+                  long timeoutSec = 4);
 
 // 拉全量测速点（body.dial_points）。clientInfoOut 回填 body.client_info.ip_address。
 bool dialFetchPoints(std::string_view lpUuid,
@@ -272,7 +276,8 @@ bool dialFetchPoints(std::string_view lpUuid,
                      std::string_view flowId,
                      std::vector<DialSample>& out,
                      std::string* clientInfoOut = nullptr,
-                     std::string* errOut = nullptr);
+                     std::string* errOut = nullptr,
+                     const std::atomic<bool>* cancel = nullptr);
 
 // 单点探测一次 TCP 三次握手耗时（毫秒），失败返回 -1。直接用非阻塞 BSD socket + poll，
 // 避免旧版 libcurl CONNECT_ONLY 在 Switch 上的超时/兼容坑。
@@ -298,7 +303,9 @@ int dialPrewarm(std::string_view lpUuid,
 
 bool edgeLaunch(const EdgeLaunchParams& params,
                 EdgeLaunchResult& out,
-                std::string* errOut = nullptr);
+                std::string* errOut = nullptr,
+                const std::atomic<bool>* cancel = nullptr,
+                bool* outTransportError = nullptr);
 
 bool edgeAddVPad(std::string_view edgeIp,
                  int basePort,
@@ -307,7 +314,8 @@ bool edgeAddVPad(std::string_view edgeIp,
                  int dpadId,
                  std::string_view vpadName,
                  EdgeVPadResult& out,
-                 std::string* errOut = nullptr);
+                 std::string* errOut = nullptr,
+                 const std::atomic<bool>* cancel = nullptr);
 
 bool edgeRemoveVPad(std::string_view edgeIp,
                     int basePort,
@@ -315,7 +323,8 @@ bool edgeRemoveVPad(std::string_view edgeIp,
                     std::string_view cSessionId,
                     int vpadId,
                     int dpadId,
-                    std::string* errOut = nullptr);
+                    std::string* errOut = nullptr,
+                    long timeoutSec = 2);
 
 class BEClient {
   public:
@@ -333,7 +342,8 @@ class BEClient {
                  std::string_view token,
                  std::string_view deviceId,
                  int timeoutMs = 15000,
-                 std::string* errOut = nullptr);
+                 std::string* errOut = nullptr,
+                 const std::atomic<bool>* cancel = nullptr);
 
     void close();
     bool isConnected() const { return m_connected.load(); }
@@ -345,7 +355,10 @@ class BEClient {
     void startHeartbeat();
     void stopHeartbeat();
 
-    bool waitResource(int timeoutMs, GameResource& out, std::string* errOut = nullptr);
+    bool waitResource(int timeoutMs,
+                      GameResource& out,
+                      std::string* errOut = nullptr,
+                      const std::atomic<bool>* cancel = nullptr);
 
     bool sendStreamStatus(bool playing);
     bool sendAllocVPad(std::string_view vpadCert = {},

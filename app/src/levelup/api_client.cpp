@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdlib>
+#include <optional>
 #include <vector>
 
 #ifndef LEVELUP_NO_CURL
@@ -89,20 +90,28 @@ size_t curlWriteCallback(char* ptr, size_t size, size_t nmemb, void* userdata) {
     return total;
 }
 
-// 系统发出退出请求（Horizon「关闭软件」）后立刻中断在途请求：退出路径上要 join
-// 后台线程，curl 卡住会把系统关闭超时拖爆（后台关不掉的直接成因之一）。
+struct CurlAbortContext {
+    const std::atomic<bool>* cancel = nullptr;
+    bool critical = false;
+};
+
+// 会话/大厅主动取消或系统发出退出请求后立刻中断在途请求：避免退出/停止路径阻塞 UI。
 int curlAbortOnExitCallback(void* clientp,
                             curl_off_t dltotal,
                             curl_off_t dlnow,
                             curl_off_t ultotal,
                             curl_off_t ulnow) {
-    (void)clientp;
     (void)dltotal;
     (void)dlnow;
     (void)ultotal;
     (void)ulnow;
-    // 关键请求（如 stopGame 释放云端实例）不打断，其余在途请求退出时立即取消。
-    return (isExiting() && !inCriticalRequest()) ? 1 : 0;
+    const auto* ctx = static_cast<const CurlAbortContext*>(clientp);
+    if (ctx && ctx->cancel && ctx->cancel->load(std::memory_order_relaxed)) {
+        return 1;
+    }
+    // 关键请求（如退出且有联网实例时的 stopGame）不因系统退出打断，其余在途请求退出时立即取消。
+    const bool isCrit = inCriticalRequest() || (ctx && ctx->critical);
+    return (isExiting() && !isCrit) ? 1 : 0;
 }
 
 bool performCurlRequest(const std::string& url,
@@ -110,13 +119,25 @@ bool performCurlRequest(const std::string& url,
                         const char* userAgent,
                         bool insecureTls,
                         long timeoutSec,
+                        long connectTimeoutSec,
                         size_t maxBytes,
+                        const std::atomic<bool>* cancel,
+                        bool critical,
                         long& outHttpCode,
                         std::vector<uint8_t>& outBody,
                         CURLcode& outCurlCode,
                         std::string* errOut) {
+    if (cancel && cancel->load(std::memory_order_relaxed)) {
+        outCurlCode = CURLE_ABORTED_BY_CALLBACK;
+        outHttpCode = 0;
+        if (errOut) *errOut = "request cancelled";
+        return false;
+    }
+
     CURL* curl = curl_easy_init();
     if (!curl) {
+        outCurlCode = CURLE_FAILED_INIT;
+        outHttpCode = 0;
         if (errOut) *errOut = "curl_easy_init failed";
         return false;
     }
@@ -124,18 +145,32 @@ bool performCurlRequest(const std::string& url,
     CurlBuffer buf;
     buf.maxBytes = maxBytes;
 
+    CurlAbortContext abortCtx{cancel, critical};
+
     struct curl_slist* headers = nullptr;
     if (postBody != nullptr) {
         headers = curl_slist_append(headers, "Content-Type: application/json; charset=utf-8");
     }
 
+    const long safeTimeout = std::max<long>(1L, timeoutSec);
+    const long safeConnect = std::max<long>(1L, std::min<long>(safeTimeout, connectTimeoutSec));
+    const long lowSpeedTime = std::max<long>(2L, std::min<long>(safeTimeout, 12L));
+
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);
-    curl_easy_setopt(curl, CURLOPT_TIMEOUT, timeoutSec);
+    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, safeConnect);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, safeTimeout);
+    curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 1L);
+    curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, lowSpeedTime);
+    curl_easy_setopt(curl, CURLOPT_FORBID_REUSE, 1L);
+    curl_easy_setopt(curl, CURLOPT_FRESH_CONNECT, 1L);
+#ifdef __SWITCH__
+    curl_easy_setopt(curl, CURLOPT_IPRESOLVE, CURL_IPRESOLVE_V4);
+#endif
     curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
     curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, curlAbortOnExitCallback);
+    curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &abortCtx);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, curlWriteCallback);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &buf);
     if (userAgent && userAgent[0] != '\0') {
@@ -408,12 +443,18 @@ bool Client::call(std::string_view path,
                   const nlohmann::json& body,
                   nlohmann::json* outData,
                   std::string* errOut,
-                  std::string* rawDataOut) const {
+                  std::string* rawDataOut,
+                  RequestOptions opts,
+                  bool* outTransportError) const {
+    if (outTransportError) {
+        *outTransportError = false;
+    }
 #ifdef LEVELUP_NO_CURL
     (void)path;
     (void)body;
     (void)outData;
     (void)rawDataOut;
+    (void)opts;
     if (errOut) *errOut = "curl disabled in host test build";
     return false;
 #else
@@ -426,19 +467,30 @@ bool Client::call(std::string_view path,
     std::string transportErr;
 
     const bool startInsecure = g_preferInsecureTls.load(std::memory_order_relaxed);
-    bool ok = performCurlRequest(url, &payload, "okhttp/4.12.0", startInsecure, 25L, 8 * 1024 * 1024,
+    bool ok = performCurlRequest(url, &payload, "okhttp/4.12.0", startInsecure,
+                                 opts.timeoutSec, opts.connectTimeoutSec, 8 * 1024 * 1024,
+                                 opts.cancel, opts.critical,
                                  httpCode, rawBytes, curlCode, &transportErr);
-    if (!ok && !startInsecure &&
+    auto wasCancelled = [&]() {
+        return curlCode == CURLE_ABORTED_BY_CALLBACK ||
+               (opts.cancel && opts.cancel->load(std::memory_order_relaxed));
+    };
+    if (!ok && !wasCancelled() && !startInsecure &&
         (curlCode == CURLE_PEER_FAILED_VERIFICATION ||
          curlCode == CURLE_SSL_CACERT_BADFILE ||
          curlCode == CURLE_SSL_CONNECT_ERROR)) {
         g_preferInsecureTls.store(true, std::memory_order_relaxed);
         logWarn("TLS verify failed for " + url + " (" + transportErr + "), switching to insecure fallback");
-        ok = performCurlRequest(url, &payload, "okhttp/4.12.0", true, 25L, 8 * 1024 * 1024,
+        ok = performCurlRequest(url, &payload, "okhttp/4.12.0", true,
+                                opts.timeoutSec, opts.connectTimeoutSec, 8 * 1024 * 1024,
+                                opts.cancel, opts.critical,
                                 httpCode, rawBytes, curlCode, &transportErr);
     }
 
     if (!ok) {
+        if (outTransportError) {
+            *outTransportError = !wasCancelled();
+        }
         if (errOut) *errOut = transportErr;
         return false;
     }
@@ -490,15 +542,26 @@ bool Client::pollQRCodeState(std::string_view codeId, LoginStateResult& out, std
     return true;
 }
 
-bool Client::getUserInfo(UserInfo& out, std::string* errOut) const {
+bool Client::getUserInfo(UserInfo& out,
+                         std::string* errOut,
+                         const std::atomic<bool>* cancel,
+                         long timeoutSec) const {
     nlohmann::json data;
-    if (!call("v1/app/user/getUserInfo", nlohmann::json::object(), &data, errOut)) {
+    RequestOptions opts;
+    opts.timeoutSec = timeoutSec;
+    opts.connectTimeoutSec = std::min<long>(timeoutSec, 6L);
+    opts.cancel = cancel;
+    if (!call("v1/app/user/getUserInfo", nlohmann::json::object(), &data, errOut, nullptr, opts)) {
         return false;
     }
     return parseUserInfoEnvelope(data, out, errOut);
 }
 
-bool Client::listGames(int page, int size, ListGamesResult& out, std::string* errOut) const {
+bool Client::listGames(int page,
+                       int size,
+                       ListGamesResult& out,
+                       std::string* errOut,
+                       const std::atomic<bool>* cancel) const {
     nlohmann::json data;
     nlohmann::json body = {
         {"channel", "all"},
@@ -507,7 +570,11 @@ bool Client::listGames(int page, int size, ListGamesResult& out, std::string* er
         {"page", std::to_string(page)},
         {"size", std::to_string(size)},
     };
-    if (!call("v1/app/game/list", body, &data, errOut)) {
+    RequestOptions opts;
+    opts.timeoutSec = 15L;
+    opts.connectTimeoutSec = 8L;
+    opts.cancel = cancel;
+    if (!call("v1/app/game/list", body, &data, errOut, nullptr, opts)) {
         return false;
     }
     return parseGameListEnvelope(data, out, errOut);
@@ -530,34 +597,57 @@ bool Client::getGameDetail(std::string_view gameId, GameListItem& out, std::stri
     return true;
 }
 
-bool Client::startGame(std::string_view gameId, GameStartInfo& out, std::string* errOut) const {
+bool Client::startGame(std::string_view gameId,
+                       GameStartInfo& out,
+                       std::string* errOut,
+                       const std::atomic<bool>* cancel,
+                       bool* outTransportError) const {
     nlohmann::json data;
     std::string rawData;
+    RequestOptions opts;
+    opts.timeoutSec = 25L;
+    opts.connectTimeoutSec = 8L;
+    opts.cancel = cancel;
     if (!call("v1/app/game/startGame", nlohmann::json{{"gameId", std::string(gameId)}},
-              &data, errOut, &rawData)) {
+              &data, errOut, &rawData, opts, outTransportError)) {
         return false;
     }
     return parseGameStartEnvelope(data, rawData, out, errOut);
 }
 
-bool Client::stopGame(std::string_view gameId, std::string* errOut) const {
-    // 释放云端实例是"关键请求"：即使正在退出也要跑完，不能被退出时的 curl 中断取消。
-    CriticalRequestScope critical;
+bool Client::stopGame(std::string_view gameId,
+                      std::string* errOut,
+                      const std::atomic<bool>* cancel,
+                      long timeoutSec,
+                      bool critical) const {
+    // 只有真正已分配云端实例、且需要退出保底释放时才标记 critical，
+    // 预清理或尚未开始时的 stopGame 可被取消。
+    std::optional<CriticalRequestScope> critScope;
+    if (critical) {
+        critScope.emplace();
+    }
     nlohmann::json body = nlohmann::json::object();
     if (!gameId.empty()) {
         body["gameId"] = std::string(gameId);
     }
-    return call("v1/app/game/ytcx/stopGame", body, nullptr, errOut);
+    RequestOptions opts;
+    opts.timeoutSec = timeoutSec;
+    opts.connectTimeoutSec = std::min<long>(timeoutSec, 6L);
+    opts.cancel = cancel;
+    opts.critical = critical;
+    return call("v1/app/game/ytcx/stopGame", body, nullptr, errOut, nullptr, opts);
 }
 
 bool Client::downloadBinary(std::string_view url,
                             std::vector<uint8_t>& outBytes,
                             std::string* errOut,
-                            size_t maxBytes) {
+                            size_t maxBytes,
+                            const std::atomic<bool>* cancel) {
 #ifdef LEVELUP_NO_CURL
     (void)url;
     (void)outBytes;
     (void)maxBytes;
+    (void)cancel;
     if (errOut) *errOut = "curl disabled in host test build";
     return false;
 #else
@@ -567,14 +657,19 @@ bool Client::downloadBinary(std::string_view url,
     const std::string urlStr(url);
 
     const bool startInsecure = g_preferInsecureTls.load(std::memory_order_relaxed);
-    bool ok = performCurlRequest(urlStr, nullptr, "okhttp/4.12.0", startInsecure, 15L, maxBytes,
+    bool ok = performCurlRequest(urlStr, nullptr, "okhttp/4.12.0", startInsecure,
+                                 15L, 8L, maxBytes, cancel, false,
                                  httpCode, outBytes, curlCode, &transportErr);
-    if (!ok && !startInsecure &&
+    const bool cancelledNow =
+        (curlCode == CURLE_ABORTED_BY_CALLBACK) ||
+        (cancel && cancel->load(std::memory_order_relaxed));
+    if (!ok && !cancelledNow && !startInsecure &&
         (curlCode == CURLE_PEER_FAILED_VERIFICATION ||
          curlCode == CURLE_SSL_CACERT_BADFILE ||
          curlCode == CURLE_SSL_CONNECT_ERROR)) {
         g_preferInsecureTls.store(true, std::memory_order_relaxed);
-        ok = performCurlRequest(urlStr, nullptr, "okhttp/4.12.0", true, 15L, maxBytes,
+        ok = performCurlRequest(urlStr, nullptr, "okhttp/4.12.0", true,
+                                15L, 8L, maxBytes, cancel, false,
                                 httpCode, outBytes, curlCode, &transportErr);
     }
     if (!ok) {
