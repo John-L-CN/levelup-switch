@@ -894,10 +894,10 @@ brls::View* LevelUpLobbyActivity::createContentView() {
         true);
 
     m_root->registerAction(
-        "设置",
+        "菜单",
         brls::BUTTON_START,
         [this](brls::View*) {
-            openSettingsModal();
+            openQuickMenuModal();
             return true;
         },
         true);
@@ -1785,20 +1785,22 @@ void LevelUpLobbyActivity::rebuildGameGrid() {
                 img->setCornerRadius(14.0f);
                 imgFrame->addView(img);
 
-                auto* overlayBar = new brls::Box(brls::Axis::COLUMN);
+                auto* overlayBar = new StyledSurfaceBox(brls::Axis::COLUMN);
                 overlayBar->setPositionType(brls::PositionType::ABSOLUTE);
                 overlayBar->setPositionBottom(0.0f);
                 overlayBar->setPositionLeft(0.0f);
                 overlayBar->setPositionRight(0.0f);
-                overlayBar->setPadding(8.0f, 10.0f, 9.0f, 10.0f);
-                overlayBar->setBackgroundColor(nvgRGBA(12, 16, 24, 196));
+                overlayBar->setPadding(14.0f, 12.0f, 12.0f, 12.0f);
+                overlayBar->setSurfaceColors(nvgRGBA(12, 16, 24, 206), nvgRGBA(0, 0, 0, 0));
+                overlayBar->setSurfaceBorderWidth(0.0f);
+                overlayBar->setSurfaceRadii(0.0f, 0.0f, 14.0f, 14.0f);
 
                 auto* title = new brls::Label();
                 title->setText(game.name.empty() ? game.fullName : game.name);
-                title->setFontSize(15.0f);
+                title->setFontSize(18.0f);
                 title->setSingleLine(true);
                 title->setTextColor(nvgRGB(255, 255, 255));
-                title->setMarginBottom(2.0f);
+                title->setMarginBottom(4.0f);
                 overlayBar->addView(title);
 
                 auto* tag = new brls::Label();
@@ -1808,7 +1810,7 @@ void LevelUpLobbyActivity::rebuildGameGrid() {
                 } else {
                     tag->setText(catText);
                 }
-                tag->setFontSize(11.5f);
+                tag->setFontSize(12.5f);
                 tag->setSingleLine(true);
                 tag->setTextColor(nvgRGBA(215, 224, 240, 220));
                 overlayBar->addView(tag);
@@ -3106,6 +3108,7 @@ void LevelUpLobbyActivity::openControlsGuideModal() {
                    {"连接阶段按 B", "在画面尚未进入游戏前，随时取消当前云游戏连接并返回大厅"},
                    {"双摇杆 / L3 / R3 / 十字键", "完整透传摇杆、按下摇杆与方向键；设置内可开启「反转摇杆 Y 轴」"},
                    {"A / B / X / Y 与肩键", "映射标准动作键与 L / R / ZL / ZR / + / -；可在设置或串流菜单切换 Switch 原生或 Xbox（A-B / X-Y 互换）布局"},
+                   {"陀螺仪辅助瞄准", "支持在设置中心开启（关闭 / 仅按住 ZL 开启 / 常开），可选输出到右摇杆或相对鼠标，并调节灵敏度与 Y 轴反转"},
                    {"掌机与无线手柄合并", "掌机 Joy-Con 与 1P 无线 Pro / Joy-Con 自动合并生效；支持 HD 震动开关与 0%–100% 强度调节"},
                });
 
@@ -3236,175 +3239,9 @@ void LevelUpLobbyActivity::openSettingsModal() {
         }
     };
 
-    auto* accountHeader = new brls::Header();
-    accountHeader->setTitle("账号与登录");
-    list->addView(accountHeader);
-
-    auto* accountCell = new brls::DetailCell();
-    if (m_cfg.cred.sessionKey.empty()) {
-        accountCell->setText("当前账号状态");
-        accountCell->setDetailText("未登录 (按 A 扫码登录)");
-        accountCell->setDetailTextColor(pal.warnText);
-        accountCell->registerClickAction([this, closeModal](brls::View*) {
-            closeModal([this]() {
-                openQrLoginModal();
-            });
-            return true;
-        });
-        list->addView(accountCell);
-
-        auto* loginCell = new brls::DetailCell();
-        loginCell->setText("微信 / App 扫码登录");
-        loginCell->setDetailText("获取微信/App 登录二维码并登录");
-        loginCell->setDetailTextColor(pal.accentText);
-        loginCell->registerClickAction([this, closeModal](brls::View*) {
-            closeModal([this]() {
-                openQrLoginModal();
-            });
-            return true;
-        });
-        list->addView(loginCell);
-    } else {
-        const std::string who = !m_cfg.cred.nickName.empty()
-                                    ? m_cfg.cred.nickName
-                                    : ("UID: " + std::to_string(m_cfg.cred.userId));
-        accountCell->setText("当前账号");
-        accountCell->setDetailText(who + " (按 A 管理/查看详情)");
-        accountCell->setDetailTextColor(pal.successText);
-        accountCell->registerClickAction([this, closeModal](brls::View*) {
-            closeModal([this]() {
-                openAccountModal();
-            });
-            return true;
-        });
-        list->addView(accountCell);
-
-        auto* hpCell = new brls::DetailCell();
-        hpCell->setText("HP 能量");
-        if (m_hasUserInfo) {
-            hpCell->setDetailText(formatNumberWithCommas(m_userInfo.hpPower) +
-                                  (m_userInfo.idleTime ? " (当前闲时)" : " (当前忙时)"));
-            hpCell->setDetailTextColor(pal.accentText);
-        } else {
-            hpCell->setDetailText("刷新后显示");
-            hpCell->setDetailTextColor(pal.inkSecondary);
-        }
-        hpCell->registerClickAction([this, closeModal](brls::View*) {
-            closeModal([this]() {
-                openAccountModal();
-            });
-            return true;
-        });
-        list->addView(hpCell);
-
-        if (m_hasUserInfo) {
-            auto* mpCell = new brls::DetailCell();
-            mpCell->setText("MP 能量");
-            mpCell->setDetailText(formatNumberWithCommas(m_userInfo.mpPower));
-            mpCell->setDetailTextColor(pal.accentText);
-            mpCell->registerClickAction([this, closeModal](brls::View*) {
-                closeModal([this]() {
-                    openAccountModal();
-                });
-                return true;
-            });
-            list->addView(mpCell);
-
-            if (!m_userInfo.vipExpireTime.empty()) {
-                auto* vipCell = new brls::DetailCell();
-                vipCell->setText("VIP 到期");
-                vipCell->setDetailText(m_userInfo.vipExpireTime);
-                vipCell->setDetailTextColor(pal.successText);
-                vipCell->registerClickAction([this, closeModal](brls::View*) {
-                    closeModal([this]() {
-                        openAccountModal();
-                    });
-                    return true;
-                });
-                list->addView(vipCell);
-            }
-        }
-
-        auto* rateCard = new StyledSurfaceBox(brls::Axis::COLUMN);
-        rateCard->setPadding(10.0f, 14.0f, 10.0f, 14.0f);
-        rateCard->setMargins(4.0f, 0.0f, 8.0f, 0.0f);
-        rateCard->setSurfaceRadius(12.0f);
-        rateCard->setSurfaceColors(pal.modalSurface, pal.hairline);
-        rateCard->setSurfaceBorderWidth(1.0f);
-
-        std::string rateText = m_hasPowerProducts ? formatPowerRateSummary(m_powerProducts) : std::string();
-        if (rateText.empty()) {
-            rateText = "闲时/忙时定义与费用：刷新在线数据后从云端同步显示";
-        }
-        auto* rateLbl = new brls::Label();
-        rateLbl->setText(rateText);
-        rateLbl->setFontSize(13.0f);
-        rateLbl->setSingleLine(false);
-        rateLbl->setTextColor(pal.inkSecondary);
-        rateCard->addView(rateLbl);
-        list->addView(rateCard);
-
-        auto* logoutCell = new brls::DetailCell();
-        logoutCell->setText("退出登录 (登出)");
-        logoutCell->setDetailText("清除本机登录凭据并恢复未登录状态");
-        logoutCell->setDetailTextColor(pal.dangerText);
-        logoutCell->registerClickAction([this, closeModal](brls::View*) {
-            closeModal([this]() {
-                m_cfg.cred = {};
-                m_hasUserInfo = false;
-                m_userInfo = {};
-                m_hasPowerProducts = false;
-                m_powerProducts = {};
-                m_detailCache.clear();
-                m_store.saveConfig(m_cfg);
-                m_recent = m_store.loadRecent(0);
-                m_favorites = m_store.loadFavorites(0);
-                updateHeaderUi();
-                rebuildGameGrid();
-                brls::Application::notify("已安全退出登录");
-            });
-            return true;
-        });
-        list->addView(logoutCell);
-    }
-
-    auto* guideHeader = new brls::Header();
-    guideHeader->setTitle("使用帮助与更新");
-    list->addView(guideHeader);
-
-    auto* guideCell = new brls::DetailCell();
-    guideCell->setText("操作说明");
-    guideCell->setDetailText("大厅与游戏按键 / 触屏指南");
-    guideCell->setDetailTextColor(pal.accentText);
-    guideCell->registerClickAction([this](brls::View*) {
-        openControlsGuideModal();
-        return true;
-    });
-    list->addView(guideCell);
-
-    auto* checkUpdateCell = new brls::DetailCell();
-    checkUpdateCell->setText("检查程序更新");
-    if (m_availableUpdate.has_value()) {
-        checkUpdateCell->setDetailText("发现新版本 v" + m_availableUpdate->version + " (按 A 立即更新)");
-        checkUpdateCell->setDetailTextColor(pal.accentText);
-    } else {
-        checkUpdateCell->setDetailText(std::string("当前版本 v") + APP_VERSION + " (按 A 检查)");
-        checkUpdateCell->setDetailTextColor(pal.inkSecondary);
-    }
-    checkUpdateCell->registerClickAction([this, alive, closeModal](brls::View*) {
-        closeModal([this, alive]() {
-            if (!alive->load()) {
-                return;
-            }
-            if (m_availableUpdate.has_value()) {
-                openUpdateModal(*m_availableUpdate);
-            } else {
-                checkForUpdatesAsync(true);
-            }
-        });
-        return true;
-    });
-    list->addView(checkUpdateCell);
+    auto* settingsHeader = new brls::Header();
+    settingsHeader->setTitle("串流与系统设置");
+    list->addView(settingsHeader);
 
     auto* autoUpdateCell = new brls::BooleanCell();
     autoUpdateCell->init("启动时自动检查更新", m_cfg.autoCheckUpdate, [this](bool on) {
@@ -3578,17 +3415,6 @@ void LevelUpLobbyActivity::openSettingsModal() {
         return btn;
     };
 
-    auto* syncLibBtn = makeActionBtn("刷新在线游戏库", &brls::BUTTONSTYLE_DEFAULT);
-    syncLibBtn->registerClickAction([this, alive, closeModal](brls::View*) {
-        closeModal([this, alive]() {
-            if (alive->load()) {
-                refreshOnlineDataAsync(true);
-            }
-        });
-        return true;
-    });
-    list->addView(syncLibBtn);
-
     auto* clearCacheBtn = makeActionBtn("清除本地封面缓存", &brls::BUTTONSTYLE_DEFAULT);
     clearCacheBtn->registerClickAction([this, alive, closeModal](brls::View*) {
         closeModal([this, alive]() {
@@ -3671,7 +3497,7 @@ void LevelUpLobbyActivity::openSettingsModal() {
 
     brls::Application::pushActivity(new TranslucentModalActivity(backdrop),
                                     brls::TransitionAnimation::NONE);
-    brls::Application::giveFocus(guideCell);
+    brls::Application::giveFocus(autoUpdateCell);
 }
 
 void LevelUpLobbyActivity::refreshUserInfoAsync() {
@@ -4092,14 +3918,25 @@ void LevelUpLobbyActivity::openUpdateModal(const updater::UpdateManifest& manife
     metaLbl->setMarginBottom(8.0f);
     infoCard->addView(metaLbl);
 
+    auto* notesScroll = new brls::ScrollingFrame();
+    notesScroll->setHeight(150.0f);
+    notesScroll->setMarginBottom(8.0f);
+    notesScroll->setScrollingBehavior(brls::ScrollingBehavior::CENTERED);
+
+    auto* notesBox = new brls::Box(brls::Axis::COLUMN);
+    notesBox->setHeight(brls::View::AUTO);
+    notesBox->setAlignItems(brls::AlignItems::STRETCH);
+
     auto* notesLbl = new brls::Label();
     notesLbl->setText(manifest.changelog.empty() ? std::string("包含稳定性优化与功能更新。")
-                                                 : truncateUtf8(manifest.changelog, 340));
+                                                 : manifest.changelog);
     notesLbl->setFontSize(14.5f);
     notesLbl->setSingleLine(false);
     notesLbl->setTextColor(pal.inkPrimary);
-    notesLbl->setMarginBottom(8.0f);
-    infoCard->addView(notesLbl);
+    notesBox->addView(notesLbl);
+
+    notesScroll->setContentView(notesBox);
+    infoCard->addView(notesScroll);
 
     auto* safetyLbl = new brls::Label();
     safetyLbl->setText("安全更新：先下载到隐藏临时文件并校验 SHA-256，不覆盖运行中的程序；重启进入新版后自动清理旧版。");
@@ -4214,13 +4051,19 @@ void LevelUpLobbyActivity::openUpdateModal(const updater::UpdateManifest& manife
                           updateComplete]() {
         if (updateComplete->load()) {
 #ifdef __SWITCH__
-            std::string err;
-            if (updater::scheduleHotRestart(*completedPath, &err)) {
+            if (updater::canHotRestartToNewNro()) {
+                std::string err;
+                if (updater::scheduleHotRestart(*completedPath, &err)) {
+                    modalOpen->store(false);
+                    brls::Application::popActivity(brls::TransitionAnimation::NONE);
+                    brls::Application::quit();
+                } else {
+                    brls::Application::notify("重启切换失败：" + err);
+                }
+            } else {
                 modalOpen->store(false);
                 brls::Application::popActivity(brls::TransitionAnimation::NONE);
                 brls::Application::quit();
-            } else {
-                brls::Application::notify("重启切换失败：" + err);
             }
 #endif
             return;
@@ -4400,13 +4243,14 @@ void LevelUpLobbyActivity::openUpdateModal(const updater::UpdateManifest& manife
                     brls::Application::giveFocus(primaryBtn);
                 } else {
                     statusLbl->setText(
-                        "已安全安装新版文件。请按 HOME 键关闭本软件后从桌面重新打开，"
+                        "已安全安装新版文件。点击「立即退出重启」关闭本软件后从桌面重新打开，"
                         "引导器会自动拉起新版并清理旧文件。");
                     statusLbl->setTextColor(p.successText);
                     statusLbl->setVisibility(brls::Visibility::VISIBLE);
-                    primaryBtn->setVisibility(brls::Visibility::GONE);
-                    laterBtn->setText("知道了 (B 返回)");
-                    brls::Application::giveFocus(laterBtn);
+                    primaryBtn->setText("立即退出重启");
+                    primaryBtn->setVisibility(brls::Visibility::VISIBLE);
+                    laterBtn->setText("稍后退出");
+                    brls::Application::giveFocus(primaryBtn);
                 }
             });
         });

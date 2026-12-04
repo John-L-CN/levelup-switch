@@ -555,7 +555,16 @@ class StyledSurfaceBox : public brls::Box {
 
     void setSurfaceRadius(float radius) {
         m_radius = radius;
+        m_useCustomRadii = false;
         setCornerRadius(radius);
+    }
+
+    void setSurfaceRadii(float tl, float tr, float br, float bl) {
+        m_rTL = std::max(0.0f, tl);
+        m_rTR = std::max(0.0f, tr);
+        m_rBR = std::max(0.0f, br);
+        m_rBL = std::max(0.0f, bl);
+        m_useCustomRadii = true;
     }
     void setSurfaceBorderWidth(float width) { m_borderWidth = width; }
     void setDrawBorderAfterChildren(bool after) { m_drawBorderAfterChildren = after; }
@@ -665,7 +674,20 @@ class StyledSurfaceBox : public brls::Box {
         const NVGcolor fill = a(m_fillColor);
         if (fill.a > 0.001f) {
             nvgBeginPath(vg);
-            nvgRoundedRect(vg, x, y, width, height, r);
+            if (m_useCustomRadii) {
+                const float maxR = std::min(width, height) * 0.5f;
+                nvgRoundedRectVarying(vg,
+                                      x,
+                                      y,
+                                      width,
+                                      height,
+                                      std::min(m_rTL, maxR),
+                                      std::min(m_rTR, maxR),
+                                      std::min(m_rBR, maxR),
+                                      std::min(m_rBL, maxR));
+            } else {
+                nvgRoundedRect(vg, x, y, width, height, r);
+            }
             nvgFillColor(vg, fill);
             nvgFill(vg);
         }
@@ -712,6 +734,11 @@ class StyledSurfaceBox : public brls::Box {
     NVGcolor m_focusedShadowColor = nvgRGBA(0, 0, 0, 0);
 
     float m_radius = 14.0f;
+    float m_rTL = 0.0f;
+    float m_rTR = 0.0f;
+    float m_rBR = 0.0f;
+    float m_rBL = 0.0f;
+    bool m_useCustomRadii = false;
     float m_borderWidth = 1.0f;
     bool m_drawShadow = false;
     bool m_drawBorderAfterChildren = true;
