@@ -6,6 +6,7 @@
 #include "levelup/net_readiness.hpp"
 #include "levelup/rumble_switch.hpp"
 #include "levelup/ui/levelup_stream_view.hpp"
+#include "levelup/ui_feedback.hpp"
 #include "levelup/ytcx_client.hpp"
 
 #include <Settings.hpp>
@@ -592,6 +593,8 @@ LevelUpLobbyActivity::~LevelUpLobbyActivity() {
 brls::View* LevelUpLobbyActivity::createContentView() {
     m_store.ensureDirectories();
     m_cfg = m_store.loadConfig();
+    levelup::feedback::applyConfig(
+        m_cfg.uiSoundEnabled, m_cfg.uiHapticEnabled, m_cfg.rumbleEnabled, m_cfg.rumbleStrength);
     brls::Application::setSwapInputKeys(isUiXboxAbxy(m_cfg.abxyLayoutMode));
     if (m_cfg.deviceId.empty()) {
         m_cfg.deviceId = randomHex32();
@@ -937,7 +940,9 @@ brls::View* LevelUpLobbyActivity::createContentView() {
             openSearchIme();
             return true;
         },
-        true);
+        true,
+        false,
+        brls::SOUND_CLICK);
 
     m_root->registerAction(
         "账号/登录",
@@ -950,7 +955,9 @@ brls::View* LevelUpLobbyActivity::createContentView() {
             }
             return true;
         },
-        true);
+        true,
+        false,
+        brls::SOUND_CLICK);
 
     m_root->registerAction(
         "上一分类",
@@ -959,7 +966,9 @@ brls::View* LevelUpLobbyActivity::createContentView() {
             cycleCategory(-1);
             return true;
         },
-        true);
+        true,
+        false,
+        brls::SOUND_FOCUS_SIDEBAR);
 
     m_root->registerAction(
         "下一分类",
@@ -968,7 +977,9 @@ brls::View* LevelUpLobbyActivity::createContentView() {
             cycleCategory(1);
             return true;
         },
-        true);
+        true,
+        false,
+        brls::SOUND_FOCUS_SIDEBAR);
 
     m_root->registerAction(
         "上一页",
@@ -977,7 +988,9 @@ brls::View* LevelUpLobbyActivity::createContentView() {
             changePage(-1);
             return true;
         },
-        true);
+        true,
+        false,
+        brls::SOUND_NONE);
 
     m_root->registerAction(
         "下一页",
@@ -986,7 +999,9 @@ brls::View* LevelUpLobbyActivity::createContentView() {
             changePage(1);
             return true;
         },
-        true);
+        true,
+        false,
+        brls::SOUND_NONE);
 
     m_root->registerAction(
         "菜单",
@@ -995,7 +1010,9 @@ brls::View* LevelUpLobbyActivity::createContentView() {
             openQuickMenuModal();
             return true;
         },
-        true);
+        true,
+        false,
+        brls::SOUND_CLICK);
 
     m_root->registerAction(
         "刷新/清搜",
@@ -1012,7 +1029,9 @@ brls::View* LevelUpLobbyActivity::createContentView() {
             }
             return true;
         },
-        true);
+        true,
+        false,
+        brls::SOUND_CLICK);
 
     // 掌机/底座切换后按新的实际像素重解码封面（Activity::onWindowSizeChanged 非虚函数）
     m_windowSizeSub = brls::Application::getWindowSizeChangedEvent()->subscribe([this]() {
@@ -1257,8 +1276,12 @@ void LevelUpLobbyActivity::onResume() {
     // 回到大厅时把震动归零一次：上一局串流的强度、或 borealis clearVibration() 在
     // 手柄 style 变化时误写的满幅，都会让手柄在大厅里一直震。
     input::zeroAllVibrationDevices("lobby-resume");
-    m_recent = m_store.loadRecent(m_cfg.cred.userId);
-    m_favorites = m_store.loadFavorites(m_cfg.cred.userId);
+    const auto newRecent = m_store.loadRecent(m_cfg.cred.userId);
+    const auto newFavorites = m_store.loadFavorites(m_cfg.cred.userId);
+    const bool recentChanged = (newRecent != m_recent);
+    const bool favoritesChanged = (newFavorites != m_favorites);
+    m_recent = newRecent;
+    m_favorites = newFavorites;
     const bool prevDark = m_isDarkTheme;
     const bool nowDark = syncSystemDarkTheme();
     const bool themeChanged = (nowDark != prevDark);
@@ -1277,8 +1300,10 @@ void LevelUpLobbyActivity::onResume() {
             refreshUserInfoAsync();
         }
     }
-    if (m_selectedCategory == "__RECENT__" || m_selectedCategory == "__FAVORITES__" ||
-        m_needsGridRebuild || themeChanged) {
+    const bool needsCategoryRefresh =
+        (m_selectedCategory == "__RECENT__" && recentChanged) ||
+        (m_selectedCategory == "__FAVORITES__" && favoritesChanged);
+    if (needsCategoryRefresh || m_needsGridRebuild || themeChanged) {
         m_needsGridRebuild = false;
         std::shared_ptr<std::atomic<bool>> alive = m_alive;
         brls::sync([this, alive]() {
@@ -1624,9 +1649,10 @@ void LevelUpLobbyActivity::rebuildCategoryStrip() {
         lbl->setTextColor(pal.inkTertiary);
         cap->addView(lbl);
 
-        cap->addGestureRecognizer(new brls::TapGestureRecognizer(cap, [this, delta]() {
-            cycleCategory(delta);
-        }));
+        cap->addGestureRecognizer(new brls::TapGestureRecognizer(
+            cap,
+            [this, delta]() { cycleCategory(delta); },
+            brls::TapGestureConfig(false, brls::SOUND_NONE, brls::SOUND_TOUCH_UNFOCUS, brls::SOUND_FOCUS_SIDEBAR)));
         m_categoryStrip->addView(cap);
     };
 
@@ -1658,14 +1684,17 @@ void LevelUpLobbyActivity::rebuildCategoryStrip() {
         pill->addView(lbl);
 
         const std::string catId = p.id;
-        pill->addGestureRecognizer(new brls::TapGestureRecognizer(pill, [this, catId]() {
-            m_selectedCategory = catId;
-            m_searchQuery.clear();
-            m_currentPage = 0;
-            updateHeaderUi();
-            rebuildCategoryStrip();
-            rebuildGameGrid();
-        }));
+        pill->addGestureRecognizer(new brls::TapGestureRecognizer(
+            pill,
+            [this, catId]() {
+                m_selectedCategory = catId;
+                m_searchQuery.clear();
+                m_currentPage = 0;
+                updateHeaderUi();
+                rebuildCategoryStrip();
+                rebuildGameGrid();
+            },
+            brls::TapGestureConfig(false, brls::SOUND_NONE, brls::SOUND_TOUCH_UNFOCUS, brls::SOUND_FOCUS_SIDEBAR)));
 
         m_categoryStrip->addView(pill);
     }
@@ -2017,10 +2046,16 @@ void LevelUpLobbyActivity::rebuildGameGrid() {
             }
             prevBtn->setMinWidth(160.0f);
             prevBtn->setMarginRight(20.0f);
-            prevBtn->registerClickAction([this](brls::View*) {
-                changePage(-1);
-                return true;
-            });
+            prevBtn->registerAction(
+                "确认",
+                brls::BUTTON_A,
+                [this](brls::View*) {
+                    changePage(-1);
+                    return true;
+                },
+                false,
+                false,
+                brls::SOUND_NONE);
             pagerRow->addView(prevBtn);
 
             auto* pageLbl = new brls::Label();
@@ -2039,10 +2074,16 @@ void LevelUpLobbyActivity::rebuildGameGrid() {
                 nextBtn->setAlpha(0.55f);
             }
             nextBtn->setMinWidth(160.0f);
-            nextBtn->registerClickAction([this](brls::View*) {
-                changePage(1);
-                return true;
-            });
+            nextBtn->registerAction(
+                "确认",
+                brls::BUTTON_A,
+                [this](brls::View*) {
+                    changePage(1);
+                    return true;
+                },
+                false,
+                false,
+                brls::SOUND_NONE);
             pagerRow->addView(nextBtn);
 
             gridBox->addView(pagerRow);
@@ -2131,13 +2172,17 @@ void LevelUpLobbyActivity::cycleCategory(int delta) {
 
 void LevelUpLobbyActivity::changePage(int delta) {
     if (m_totalPages <= 1) {
+        brls::Application::getAudioPlayer()->play(brls::SOUND_FOCUS_ERROR);
         return;
     }
     const int next = std::clamp<int>(
         static_cast<int>(m_currentPage) + delta, 0, static_cast<int>(m_totalPages) - 1);
     if (static_cast<size_t>(next) != m_currentPage) {
         m_currentPage = static_cast<size_t>(next);
+        brls::Application::getAudioPlayer()->play(brls::SOUND_CLICK_SIDEBAR);
         rebuildGameGrid();
+    } else {
+        brls::Application::getAudioPlayer()->play(brls::SOUND_FOCUS_ERROR);
     }
 }
 
@@ -2380,14 +2425,26 @@ void LevelUpLobbyActivity::openGameDetailModal(const GameEntry& game) {
     panel->addView(btnRow);
     backdrop->addView(panel);
 
-    backdrop->registerAction("关闭", brls::BUTTON_B, [closeModal](brls::View*) {
-        closeModal();
-        return true;
-    });
-    backdrop->registerAction("收藏/取消", brls::BUTTON_X, [doToggleFav](brls::View*) {
-        doToggleFav();
-        return true;
-    });
+    backdrop->registerAction(
+        "关闭",
+        brls::BUTTON_B,
+        [closeModal](brls::View*) {
+            closeModal();
+            return true;
+        },
+        false,
+        false,
+        brls::SOUND_BACK);
+    backdrop->registerAction(
+        "收藏/取消",
+        brls::BUTTON_X,
+        [doToggleFav](brls::View*) {
+            doToggleFav();
+            return true;
+        },
+        false,
+        false,
+        brls::SOUND_CLICK);
 
     brls::Application::pushActivity(new TranslucentModalActivity(backdrop),
                                     brls::TransitionAnimation::NONE);
@@ -2478,7 +2535,11 @@ void LevelUpLobbyActivity::launchGame(const GameEntry& game) {
         game,
         m_cfg,
         m_store,
-        [this](const AppConfig& updated) { m_cfg = updated; });
+        [this](const AppConfig& updated) {
+            m_cfg = updated;
+            levelup::feedback::applyConfig(
+                m_cfg.uiSoundEnabled, m_cfg.uiHapticEnabled, m_cfg.rumbleEnabled, m_cfg.rumbleStrength);
+        });
     brls::Application::pushActivity(new brls::Activity(streamView),
                                     brls::TransitionAnimation::FADE);
 }
@@ -2563,10 +2624,16 @@ void LevelUpLobbyActivity::openQrLoginModal() {
     panel->addView(cancelBtn);
 
     backdrop->addView(panel);
-    backdrop->registerAction("取消", brls::BUTTON_B, [closeQr](brls::View*) {
-        closeQr();
-        return true;
-    });
+    backdrop->registerAction(
+        "取消",
+        brls::BUTTON_B,
+        [closeQr](brls::View*) {
+            closeQr();
+            return true;
+        },
+        false,
+        false,
+        brls::SOUND_BACK);
 
     brls::Application::pushActivity(new TranslucentModalActivity(backdrop),
                                     brls::TransitionAnimation::NONE);
@@ -2872,10 +2939,16 @@ void LevelUpLobbyActivity::openAccountModal() {
     panel->addView(btnRow2);
 
     backdrop->addView(panel);
-    backdrop->registerAction("返回", brls::BUTTON_B, [closeModal](brls::View*) {
-        closeModal();
-        return true;
-    });
+    backdrop->registerAction(
+        "返回",
+        brls::BUTTON_B,
+        [closeModal](brls::View*) {
+            closeModal();
+            return true;
+        },
+        false,
+        false,
+        brls::SOUND_BACK);
 
     brls::Application::pushActivity(new TranslucentModalActivity(backdrop),
                                     brls::TransitionAnimation::NONE);
@@ -3102,10 +3175,16 @@ void LevelUpLobbyActivity::openQuickMenuModal() {
                 closeMenu();
             }
         }));
-    backdrop->registerAction("关闭", brls::BUTTON_B, [closeMenu](brls::View*) {
-        closeMenu();
-        return true;
-    });
+    backdrop->registerAction(
+        "关闭",
+        brls::BUTTON_B,
+        [closeMenu](brls::View*) {
+            closeMenu();
+            return true;
+        },
+        false,
+        false,
+        brls::SOUND_BACK);
 
     brls::Application::pushActivity(new TranslucentModalActivity(backdrop),
                                     brls::TransitionAnimation::NONE);
@@ -3352,10 +3431,16 @@ void LevelUpLobbyActivity::openPlayHistoryModal() {
     panel->addView(bottomRow);
 
     backdrop->addView(panel);
-    backdrop->registerAction("返回", brls::BUTTON_B, [closeModal](brls::View*) {
-        closeModal();
-        return true;
-    });
+    backdrop->registerAction(
+        "返回",
+        brls::BUTTON_B,
+        [closeModal](brls::View*) {
+            closeModal();
+            return true;
+        },
+        false,
+        false,
+        brls::SOUND_BACK);
 
     brls::Application::pushActivity(new TranslucentModalActivity(backdrop),
                                     brls::TransitionAnimation::NONE);
@@ -3610,10 +3695,16 @@ void LevelUpLobbyActivity::openControlsGuideModal() {
     panel->addView(bottomRow);
 
     backdrop->addView(panel);
-    backdrop->registerAction("返回", brls::BUTTON_B, [closeModal](brls::View*) {
-        closeModal();
-        return true;
-    });
+    backdrop->registerAction(
+        "返回",
+        brls::BUTTON_B,
+        [closeModal](brls::View*) {
+            closeModal();
+            return true;
+        },
+        false,
+        false,
+        brls::SOUND_BACK);
 
     brls::Application::pushActivity(new TranslucentModalActivity(backdrop),
                                     brls::TransitionAnimation::NONE);
@@ -3761,6 +3852,18 @@ void LevelUpLobbyActivity::openSettingsModal() {
         });
     list->addView(volCell);
 
+    auto* uiSoundCell = new AppleToggleRow(
+        "界面音效 (Switch 系统音)",
+        m_cfg.uiSoundEnabled,
+        pal,
+        [this](bool on) {
+            m_cfg.uiSoundEnabled = on;
+            m_store.saveConfig(m_cfg);
+            levelup::feedback::applyConfig(
+                m_cfg.uiSoundEnabled, m_cfg.uiHapticEnabled, m_cfg.rumbleEnabled, m_cfg.rumbleStrength);
+        });
+    list->addView(uiSoundCell);
+
     auto* hudCell = new AppleToggleRow(
         "默认显示性能 HUD",
         m_cfg.showStatsHud,
@@ -3780,6 +3883,8 @@ void LevelUpLobbyActivity::openSettingsModal() {
         [this](bool on) {
             m_cfg.rumbleEnabled = on;
             m_store.saveConfig(m_cfg);
+            levelup::feedback::applyConfig(
+                m_cfg.uiSoundEnabled, m_cfg.uiHapticEnabled, m_cfg.rumbleEnabled, m_cfg.rumbleStrength);
         });
     list->addView(rumbleCell);
 
@@ -3794,8 +3899,22 @@ void LevelUpLobbyActivity::openSettingsModal() {
         [this](int val) {
             m_cfg.rumbleStrength = std::clamp(val, 0, 100);
             m_store.saveConfig(m_cfg);
+            levelup::feedback::applyConfig(
+                m_cfg.uiSoundEnabled, m_cfg.uiHapticEnabled, m_cfg.rumbleEnabled, m_cfg.rumbleStrength);
         });
     list->addView(rumbleStrCell);
+
+    auto* uiHapticCell = new AppleToggleRow(
+        "界面微震动反馈",
+        m_cfg.uiHapticEnabled,
+        pal,
+        [this](bool on) {
+            m_cfg.uiHapticEnabled = on;
+            m_store.saveConfig(m_cfg);
+            levelup::feedback::applyConfig(
+                m_cfg.uiSoundEnabled, m_cfg.uiHapticEnabled, m_cfg.rumbleEnabled, m_cfg.rumbleStrength);
+        });
+    list->addView(uiHapticCell);
 
     auto* invertYCell = new AppleToggleRow(
         "反转摇杆 Y 轴",
@@ -3893,10 +4012,16 @@ void LevelUpLobbyActivity::openSettingsModal() {
     panel->addView(doneBtn);
     backdrop->addView(panel);
 
-    backdrop->registerAction("返回", brls::BUTTON_B, [closeModal](brls::View*) {
-        closeModal();
-        return true;
-    });
+    backdrop->registerAction(
+        "返回",
+        brls::BUTTON_B,
+        [closeModal](brls::View*) {
+            closeModal();
+            return true;
+        },
+        false,
+        false,
+        brls::SOUND_BACK);
 
     brls::Application::pushActivity(new TranslucentModalActivity(backdrop),
                                     brls::TransitionAnimation::NONE);
@@ -4677,10 +4802,16 @@ void LevelUpLobbyActivity::openUpdateModal(const updater::UpdateManifest& manife
     });
 
     backdrop->addView(panel);
-    backdrop->registerAction("返回", brls::BUTTON_B, [closeModal](brls::View*) {
-        closeModal();
-        return true;
-    });
+    backdrop->registerAction(
+        "返回",
+        brls::BUTTON_B,
+        [closeModal](brls::View*) {
+            closeModal();
+            return true;
+        },
+        false,
+        false,
+        brls::SOUND_BACK);
 
     brls::Application::pushActivity(new TranslucentModalActivity(backdrop),
                                     brls::TransitionAnimation::NONE);

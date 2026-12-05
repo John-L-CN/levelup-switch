@@ -4,6 +4,7 @@
 #include "levelup/log.hpp"
 #include "levelup/rumble_switch.hpp"
 #include "levelup/ui/lobby_theme.hpp"
+#include "levelup/ui_feedback.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -252,7 +253,9 @@ LevelUpStreamView::LevelUpStreamView(GameEntry game,
             }
             return false;
         },
-        true);
+        true,
+        false,
+        brls::SOUND_BACK);
 
     std::shared_ptr<std::atomic<bool>> alive = m_alive;
     std::shared_ptr<std::atomic<bool>> stopping = m_stopping;
@@ -1145,6 +1148,7 @@ void LevelUpStreamView::openPauseOverlay() {
     m_overlayOpen = true;
     setBorealisInputsBlocked(false);
     m_orchestrator.setPausedForOverlay(true);
+    brls::Application::getAudioPlayer()->play(brls::SOUND_CLICK_SIDEBAR);
 
     const bool isDark = syncSystemDarkTheme();
     const LobbyPalette& pal = currentLobbyPalette(isDark);
@@ -1300,6 +1304,11 @@ void LevelUpStreamView::openPauseOverlay() {
             }
             self->m_cfg.rumbleEnabled = on;
             self->m_orchestrator.setRumbleEnabled(on);
+            levelup::feedback::applyConfig(
+                self->m_cfg.uiSoundEnabled,
+                self->m_cfg.uiHapticEnabled,
+                self->m_cfg.rumbleEnabled,
+                self->m_cfg.rumbleStrength);
             self->m_store.saveConfig(self->m_cfg);
             if (self->m_onConfigChanged) {
                 self->m_onConfigChanged(self->m_cfg);
@@ -1323,6 +1332,11 @@ void LevelUpStreamView::openPauseOverlay() {
             const int clamped = std::clamp(val, 0, 100);
             self->m_cfg.rumbleStrength = clamped;
             self->m_orchestrator.setRumbleStrengthPercent(clamped);
+            levelup::feedback::applyConfig(
+                self->m_cfg.uiSoundEnabled,
+                self->m_cfg.uiHapticEnabled,
+                self->m_cfg.rumbleEnabled,
+                self->m_cfg.rumbleStrength);
             self->m_store.saveConfig(self->m_cfg);
             if (self->m_onConfigChanged) {
                 self->m_onConfigChanged(self->m_cfg);
@@ -1485,14 +1499,20 @@ void LevelUpStreamView::openPauseOverlay() {
     panel->addView(exitBtn);
 
     backdrop->addView(panel);
-    backdrop->registerAction("返回游戏", brls::BUTTON_B, [self, alive](brls::View*) {
-        brls::sync([self, alive]() {
-            if (alive->load()) {
-                self->dismissPauseOverlay(false, false);
-            }
-        });
-        return true;
-    });
+    backdrop->registerAction(
+        "返回游戏",
+        brls::BUTTON_B,
+        [self, alive](brls::View*) {
+            brls::sync([self, alive]() {
+                if (alive->load()) {
+                    self->dismissPauseOverlay(false, false);
+                }
+            });
+            return true;
+        },
+        false,
+        false,
+        brls::SOUND_BACK);
 
     brls::Application::pushActivity(new TranslucentOverlayActivity(backdrop),
                                     brls::TransitionAnimation::NONE);
@@ -1627,18 +1647,24 @@ void LevelUpStreamView::showFailureDialog(const std::string& stageText, const st
     panel->addView(backBtn);
 
     backdrop->addView(panel);
-    backdrop->registerAction("返回大厅", brls::BUTTON_B, [self, alive, closeFailureOverlay](brls::View*) {
-        self->m_exiting = true;
-        self->m_stopping->store(true);
-        closeFailureOverlay([self, alive]() {
-            if (!alive->load()) {
-                return;
-            }
-            self->m_errorDialogOpen = false;
-            self->exitStream();
-        });
-        return true;
-    });
+    backdrop->registerAction(
+        "返回大厅",
+        brls::BUTTON_B,
+        [self, alive, closeFailureOverlay](brls::View*) {
+            self->m_exiting = true;
+            self->m_stopping->store(true);
+            closeFailureOverlay([self, alive]() {
+                if (!alive->load()) {
+                    return;
+                }
+                self->m_errorDialogOpen = false;
+                self->exitStream();
+            });
+            return true;
+        },
+        false,
+        false,
+        brls::SOUND_BACK);
 
     brls::Application::pushActivity(new TranslucentOverlayActivity(backdrop),
                                     brls::TransitionAnimation::NONE);

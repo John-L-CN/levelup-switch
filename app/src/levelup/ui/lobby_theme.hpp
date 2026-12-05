@@ -1,5 +1,7 @@
 #pragma once
 
+#include "levelup/ui_feedback.hpp"
+
 #include <borealis.hpp>
 
 #include <algorithm>
@@ -1296,33 +1298,50 @@ class AppleSliderView : public brls::View {
         setGrow(1.0f);
 
         addGestureRecognizer(new brls::PanGestureRecognizer(
-            [this](brls::PanGestureStatus status, brls::Sound*) {
-                if (status.state == brls::GestureState::START ||
-                    status.state == brls::GestureState::STAY ||
-                    status.state == brls::GestureState::END) {
+            [this](brls::PanGestureStatus status, brls::Sound* soundToPlay) {
+                if (status.state == brls::GestureState::UNSURE) {
+                    if (soundToPlay) *soundToPlay = brls::SOUND_NONE;
+                } else if (status.state == brls::GestureState::START ||
+                           status.state == brls::GestureState::STAY) {
+                    if (soundToPlay) *soundToPlay = brls::SOUND_NONE;
                     applyTouchX(status.position.x);
+                } else if (status.state == brls::GestureState::END) {
+                    applyTouchX(status.position.x);
+                    if (soundToPlay) *soundToPlay = brls::SOUND_SLIDER_RELEASE;
                 }
             },
             brls::PanAxis::HORIZONTAL));
 
         addGestureRecognizer(new brls::TapGestureRecognizer(
-            [this](brls::TapGestureStatus status, brls::Sound*) {
-                if (status.state == brls::GestureState::END) {
+            [this](brls::TapGestureStatus status, brls::Sound* soundToPlay) {
+                if (status.state == brls::GestureState::UNSURE ||
+                    status.state == brls::GestureState::START) {
+                    if (soundToPlay) *soundToPlay = brls::SOUND_NONE;
+                } else if (status.state == brls::GestureState::END) {
                     applyTouchX(status.position.x);
+                    if (soundToPlay) *soundToPlay = brls::SOUND_SLIDER_RELEASE;
                 }
             }));
     }
 
     int value() const { return m_value; }
+    int minVal() const { return m_min; }
+    int maxVal() const { return m_max; }
 
     void setValue(int val, bool notify) {
         const int clamped = std::clamp(val, m_min, m_max);
         if (clamped == m_value && notify) {
             return;
         }
+        const int prev = m_value;
         m_value = clamped;
         if (notify && m_onChanged) {
             m_onChanged(m_value);
+        }
+        if (notify && clamped != prev) {
+            brls::Application::getAudioPlayer()->play(
+                brls::SOUND_SLIDER_TICK,
+                levelup::feedback::resolveSliderPitch(clamped, m_min, m_max));
         }
     }
 
@@ -1467,24 +1486,34 @@ class AppleSliderRow : public StyledSurfaceBox {
             brls::BUTTON_NAV_LEFT,
             [this](brls::View*) {
                 if (m_slider) {
-                    m_slider->setValue(m_slider->value() - m_step, true);
+                    const int before = m_slider->value();
+                    m_slider->setValue(before - m_step, true);
+                    if (m_slider->value() == before) {
+                        playBoundaryErrorIfDue();
+                    }
                 }
                 return true;
             },
             true,
-            true);
+            true,
+            brls::SOUND_NONE);
 
         registerAction(
             "增大",
             brls::BUTTON_NAV_RIGHT,
             [this](brls::View*) {
                 if (m_slider) {
-                    m_slider->setValue(m_slider->value() + m_step, true);
+                    const int before = m_slider->value();
+                    m_slider->setValue(before + m_step, true);
+                    if (m_slider->value() == before) {
+                        playBoundaryErrorIfDue();
+                    }
                 }
                 return true;
             },
             true,
-            true);
+            true,
+            brls::SOUND_NONE);
 
         registerAction(
             "减小十字键拦截",
@@ -1510,11 +1539,21 @@ class AppleSliderRow : public StyledSurfaceBox {
         }
     }
 
+    void playBoundaryErrorIfDue() {
+        const auto now = std::chrono::steady_clock::now();
+        if (m_lastBoundaryError.time_since_epoch().count() == 0 ||
+            std::chrono::duration_cast<std::chrono::milliseconds>(now - m_lastBoundaryError).count() >= 120) {
+            m_lastBoundaryError = now;
+            brls::Application::getAudioPlayer()->play(brls::SOUND_FOCUS_ERROR);
+        }
+    }
+
     int m_step = 5;
     std::string m_unitSuffix;
     brls::Label* m_valueLbl = nullptr;
     AppleSliderView* m_slider = nullptr;
     std::function<void(int)> m_onChanged;
+    std::chrono::steady_clock::time_point m_lastBoundaryError{};
 };
 
 /// Apple 风格单项选择行（右侧当前值 + 轻箭头，点击弹出优雅选项卡，或左右键快速切换）。
@@ -1587,7 +1626,9 @@ class AppleSelectorRow : public StyledSurfaceBox {
                 setIndex((m_index - 1 + n) % n, true);
                 return true;
             },
-            true);
+            true,
+            false,
+            brls::SOUND_FOCUS_CHANGE);
 
         registerAction(
             "下一项",
@@ -1597,7 +1638,9 @@ class AppleSelectorRow : public StyledSurfaceBox {
                 setIndex((m_index + 1) % n, true);
                 return true;
             },
-            true);
+            true,
+            false,
+            brls::SOUND_FOCUS_CHANGE);
 
         registerAction(
             "上一项十字键拦截",
@@ -1723,10 +1766,16 @@ class AppleSelectorRow : public StyledSurfaceBox {
         }
 
         backdrop->addView(panel);
-        backdrop->registerAction("返回", brls::BUTTON_B, [closePicker](brls::View*) {
-            closePicker();
-            return true;
-        });
+        backdrop->registerAction(
+            "返回",
+            brls::BUTTON_B,
+            [closePicker](brls::View*) {
+                closePicker();
+                return true;
+            },
+            false,
+            false,
+            brls::SOUND_BACK);
 
         brls::Application::pushActivity(
             new PickerActivity(backdrop), brls::TransitionAnimation::NONE);
