@@ -1,34 +1,34 @@
 {
   "schema_version": 1,
-  "version": "0.4.11",
-  "tag": "v0.4.11",
-  "filename": "LevelUp-NX-v0.4.11.nro",
+  "version": "0.4.12",
+  "tag": "v0.4.12",
+  "filename": "LevelUp-NX-v0.4.12.nro",
   "size": 21141361,
-  "sha256": "5e0cabc191bb782005aebf96f64e2e59a51a92dd1a219b246009a58d7c6cccc4",
-  "published_at": "2026-12-05T01:29:44Z",
-  "changelog": "- 大厅与弹窗界面细节打磨：\n- 统一大厅顶栏胶囊与分类标签样式，移除菜单按钮与激活标签下方被截断的多余阴影。\n- 修复设置中心与游戏内菜单列表行选中放大被边缘裁剪的问题，改为不溢出的细腻聚焦高亮与柔和底色过渡。\n- 隐藏遮挡列表内容的粗大滚动条，替换为右侧边距内的极细胶囊滚动指示器。\n- 统一快捷菜单、游玩历史、操作说明与更新日志的选中框风格，消除不一致的粗蓝框。",
+  "sha256": "bd8c37212d449c9f65f2ecc922ded1c9190228d2d678456c49e059a93955af6e",
+  "published_at": "2026-12-05T02:06:06Z",
+  "changelog": "- 全界面苹果风细节统一打磨：\n- 彻底移除设置中心、账号管理、游戏内菜单及各类弹窗主按钮下方多余阴影，改为干净的哑光圆角按钮与精致聚焦光环。\n- 将大厅分页、搜索空态及更新弹窗按钮统一为同一套胶囊按钮视觉规范，并将设置中心「完成」按钮固定在弹窗底部操作区。\n- 统一大厅底栏、顶栏胶囊、串流加载页、性能统计浮窗及触屏提示胶囊的配色与毛玻璃质感，整体观感更柔和统一。\n- 修复滑块与单项选择行无法用摇杆调节的问题，现已同时支持摇杆与十字键调节。",
   "mirrors": [
     {
       "name": "Cloudflare CDN (主节点 · 压缩)",
-      "url": "https://levelup.niujuyan.de5.net/releases/v0.4.11/LevelUp-NX-v0.4.11.nro.zst",
+      "url": "https://levelup.niujuyan.de5.net/releases/v0.4.12/LevelUp-NX-v0.4.12.nro.zst",
       "encoding": "zstd",
-      "download_size": 8784442
+      "download_size": 8784434
     },
     {
       "name": "GitHub 加速节点 1 (gh-proxy)",
-      "url": "https://gh-proxy.com/https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.11/LevelUp-NX-v0.4.11.nro",
+      "url": "https://gh-proxy.com/https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.12/LevelUp-NX-v0.4.12.nro",
       "encoding": "raw",
       "download_size": 21141361
     },
     {
       "name": "GitHub 加速节点 2 (ghproxy.net)",
-      "url": "https://ghproxy.net/https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.11/LevelUp-NX-v0.4.11.nro",
+      "url": "https://ghproxy.net/https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.12/LevelUp-NX-v0.4.12.nro",
       "encoding": "raw",
       "download_size": 21141361
     },
     {
       "name": "GitHub 官方直连",
-      "url": "https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.11/LevelUp-NX-v0.4.11.nro",
+      "url": "https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.12/LevelUp-NX-v0.4.12.nro",
       "encoding": "raw",
       "download_size": 21141361
     }
