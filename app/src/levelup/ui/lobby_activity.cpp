@@ -674,7 +674,7 @@ brls::View* LevelUpLobbyActivity::createContentView() {
     m_updateBadgeBox->setSurfaceBorderWidth(1.0f);
     m_updateBadgeBox->setHideHighlight(true);
     m_updateBadgeBox->setFocusElevation(
-        true, 2.0f, 1.03f, 1.35f, m_isDarkTheme ? nvgRGBA(0, 0, 0, 160) : nvgRGBA(15, 23, 42, 60));
+        true, 1.5f, 1.02f, 1.35f, m_isDarkTheme ? nvgRGBA(0, 0, 0, 140) : nvgRGBA(15, 23, 42, 45));
     m_updateBadgeBox->setMarginRight(10.0f);
     m_updateBadgeBox->setFocusable(true);
     m_updateBadgeBox->setVisibility(brls::Visibility::GONE);
@@ -708,7 +708,7 @@ brls::View* LevelUpLobbyActivity::createContentView() {
     m_searchBox->setSurfaceBorderWidth(1.0f);
     m_searchBox->setHideHighlight(true);
     m_searchBox->setFocusElevation(
-        true, 2.0f, 1.03f, 1.35f, m_isDarkTheme ? nvgRGBA(0, 0, 0, 160) : nvgRGBA(15, 23, 42, 60));
+        true, 1.5f, 1.02f, 1.35f, m_isDarkTheme ? nvgRGBA(0, 0, 0, 140) : nvgRGBA(15, 23, 42, 45));
     m_searchBox->setAlignItems(brls::AlignItems::CENTER);
     m_searchBox->setFocusable(true);
     m_searchBox->registerClickAction([this](brls::View*) {
@@ -740,7 +740,7 @@ brls::View* LevelUpLobbyActivity::createContentView() {
     m_accountBox->setSurfaceBorderWidth(1.0f);
     m_accountBox->setHideHighlight(true);
     m_accountBox->setFocusElevation(
-        true, 2.0f, 1.03f, 1.35f, m_isDarkTheme ? nvgRGBA(0, 0, 0, 160) : nvgRGBA(15, 23, 42, 60));
+        true, 1.5f, 1.02f, 1.35f, m_isDarkTheme ? nvgRGBA(0, 0, 0, 140) : nvgRGBA(15, 23, 42, 45));
     m_accountBox->setAlignItems(brls::AlignItems::CENTER);
     m_accountBox->setMarginRight(10.0f);
     m_accountBox->setFocusable(true);
@@ -772,7 +772,7 @@ brls::View* LevelUpLobbyActivity::createContentView() {
     m_menuBox->setSurfaceBorderWidth(1.0f);
     m_menuBox->setHideHighlight(true);
     m_menuBox->setFocusElevation(
-        true, 2.0f, 1.03f, 1.35f, m_isDarkTheme ? nvgRGBA(0, 0, 0, 160) : nvgRGBA(15, 23, 42, 60));
+        true, 1.5f, 1.02f, 1.35f, m_isDarkTheme ? nvgRGBA(0, 0, 0, 140) : nvgRGBA(15, 23, 42, 45));
     m_menuBox->setAlignItems(brls::AlignItems::CENTER);
     m_menuBox->setFocusable(true);
     m_menuBox->registerClickAction([this](brls::View*) {
@@ -803,7 +803,7 @@ brls::View* LevelUpLobbyActivity::createContentView() {
     m_root->addView(m_categoryStrip);
 
     // 游戏网格滚动区
-    m_scrollFrame = new brls::ScrollingFrame();
+    m_scrollFrame = new AppleScrollingFrame(m_isDarkTheme);
     m_scrollFrame->setGrow(1.0f);
     m_scrollFrame->setScrollingBehavior(brls::ScrollingBehavior::CENTERED);
     m_root->addView(m_scrollFrame);
@@ -1194,15 +1194,15 @@ void LevelUpLobbyActivity::applyChromeTheme() {
         m_updateBadgeBox->setSurfaceColors(
             pal.accentSoftBg, pal.cardBorderFocused, pal.accent);
         m_updateBadgeBox->setFocusElevation(
-            true, 2.0f, 1.03f, 1.35f, m_isDarkTheme ? nvgRGBA(0, 0, 0, 160) : nvgRGBA(15, 23, 42, 60));
+            true, 1.5f, 1.02f, 1.35f, m_isDarkTheme ? nvgRGBA(0, 0, 0, 140) : nvgRGBA(15, 23, 42, 45));
     }
     if (m_searchBox) {
         m_searchBox->setFocusElevation(
-            true, 2.0f, 1.03f, 1.35f, m_isDarkTheme ? nvgRGBA(0, 0, 0, 160) : nvgRGBA(15, 23, 42, 60));
+            true, 1.5f, 1.02f, 1.35f, m_isDarkTheme ? nvgRGBA(0, 0, 0, 140) : nvgRGBA(15, 23, 42, 45));
     }
     if (m_accountBox) {
         m_accountBox->setFocusElevation(
-            true, 2.0f, 1.03f, 1.35f, m_isDarkTheme ? nvgRGBA(0, 0, 0, 160) : nvgRGBA(15, 23, 42, 60));
+            true, 1.5f, 1.02f, 1.35f, m_isDarkTheme ? nvgRGBA(0, 0, 0, 140) : nvgRGBA(15, 23, 42, 45));
     }
     if (m_updateBadgeIcon) {
         m_updateBadgeIcon->setColor(pal.accent);
@@ -1212,10 +1212,13 @@ void LevelUpLobbyActivity::applyChromeTheme() {
     }
     if (m_menuBox) {
         m_menuBox->setSurfaceColors(pal.surfacePill, pal.surfacePillBorder, pal.cardBorderFocused);
-        m_menuBox->setSurfaceShadow(
-            true, pal.cardShadowInner, pal.cardShadowFocused, 2.0f, 8.0f, 0.5f);
+        m_menuBox->setFocusBackgroundColor(pal.surfaceHover);
+        m_menuBox->setSurfaceShadow(false, nvgRGBA(0, 0, 0, 0));
         m_menuBox->setFocusElevation(
-            true, 2.0f, 1.03f, 1.35f, m_isDarkTheme ? nvgRGBA(0, 0, 0, 160) : nvgRGBA(15, 23, 42, 60));
+            true, 1.5f, 1.02f, 1.35f, m_isDarkTheme ? nvgRGBA(0, 0, 0, 140) : nvgRGBA(15, 23, 42, 45));
+    }
+    if (m_scrollFrame) {
+        m_scrollFrame->setDarkTheme(m_isDarkTheme);
     }
     if (m_menuIcon) {
         m_menuIcon->setColor(pal.inkPrimary);
@@ -1641,8 +1644,7 @@ void LevelUpLobbyActivity::rebuildCategoryStrip() {
         if (active) {
             pill->setSurfaceColors(pal.accent, nvgRGBA(0, 0, 0, 0));
             pill->setSurfaceBorderWidth(0.0f);
-            pill->setSurfaceShadow(
-                true, pal.cardShadowFocused, nvgRGBA(0, 0, 0, 0), 2.0f, 10.0f, 0.5f);
+            pill->setSurfaceShadow(false, nvgRGBA(0, 0, 0, 0));
         } else {
             pill->setSurfaceColors(nvgRGBA(0, 0, 0, 0), nvgRGBA(0, 0, 0, 0));
             pill->setSurfaceBorderWidth(0.0f);
@@ -2733,7 +2735,7 @@ void LevelUpLobbyActivity::openAccountModal() {
     headerRow->addView(title);
     panel->addView(headerRow);
 
-    auto* contentScroll = new brls::ScrollingFrame();
+    auto* contentScroll = new AppleScrollingFrame(m_isDarkTheme);
     contentScroll->setGrow(1.0f);
     contentScroll->setMarginBottom(12.0f);
     contentScroll->setScrollingBehavior(brls::ScrollingBehavior::CENTERED);
@@ -2945,10 +2947,10 @@ void LevelUpLobbyActivity::openQuickMenuModal() {
         row->setJustifyContent(brls::JustifyContent::SPACE_BETWEEN);
         row->setSurfaceRadius(11.0f);
         row->setSurfaceColors(pal.modalSurface, pal.hairline, pal.cardBorderFocused);
+        row->setFocusBackgroundColor(pal.isDark ? nvgRGB(54, 58, 69) : nvgRGB(255, 255, 255));
         row->setSurfaceBorderWidth(1.0f);
-        row->setHighlightCornerRadius(11.0f);
-        row->setHighlightPadding(1.5f);
-        row->setHideHighlightBackground(true);
+        row->setHideHighlight(true);
+        row->setFocusElevation(true, 0.0f, 1.0f, 1.35f, nvgRGBA(0, 0, 0, 0));
         row->setFocusable(true);
 
         auto* left = new brls::Box(brls::Axis::ROW);
@@ -3172,13 +3174,13 @@ void LevelUpLobbyActivity::openPlayHistoryModal() {
     subtitle->setMarginBottom(12.0f);
     panel->addView(subtitle);
 
-    auto* scroll = new brls::ScrollingFrame();
+    auto* scroll = new AppleScrollingFrame(m_isDarkTheme);
     scroll->setGrow(1.0f);
     scroll->setScrollingBehavior(brls::ScrollingBehavior::CENTERED);
 
     auto* list = new brls::Box(brls::Axis::COLUMN);
     list->setHeight(brls::View::AUTO);
-    list->setPadding(2.0f, 4.0f, 6.0f, 4.0f);
+    list->setPadding(4.0f, 12.0f, 6.0f, 12.0f);
     list->setAlignItems(brls::AlignItems::STRETCH);
 
     std::shared_ptr<std::atomic<bool>> alive = m_alive;
@@ -3227,12 +3229,12 @@ void LevelUpLobbyActivity::openPlayHistoryModal() {
         row->setMarginBottom(10.0f);
         row->setSurfaceRadius(14.0f);
         row->setSurfaceColors(pal.modalSurface, pal.hairline, pal.cardBorderFocused);
+        row->setFocusBackgroundColor(pal.isDark ? nvgRGB(54, 58, 69) : nvgRGB(255, 255, 255));
         row->setSurfaceBorderWidth(1.0f);
         row->setAlignItems(brls::AlignItems::CENTER);
         row->setFocusable(true);
-        row->setHideHighlightBackground(true);
-        row->setHighlightCornerRadius(14.0f);
-        row->setHighlightPadding(2.0f);
+        row->setHideHighlight(true);
+        row->setFocusElevation(true, 0.0f, 1.0f, 1.35f, nvgRGBA(0, 0, 0, 0));
 
         auto* thumbFrame = new brls::Box(brls::Axis::COLUMN);
         thumbFrame->setDimensions(64.0f, 86.0f);
@@ -3461,13 +3463,13 @@ void LevelUpLobbyActivity::openControlsGuideModal() {
     subtitle->setMarginBottom(12.0f);
     panel->addView(subtitle);
 
-    auto* scroll = new brls::ScrollingFrame();
+    auto* scroll = new AppleScrollingFrame(m_isDarkTheme);
     scroll->setGrow(1.0f);
     scroll->setScrollingBehavior(brls::ScrollingBehavior::CENTERED);
 
     auto* list = new brls::Box(brls::Axis::COLUMN);
     list->setHeight(brls::View::AUTO);
-    list->setPadding(2.0f, 4.0f, 6.0f, 4.0f);
+    list->setPadding(4.0f, 12.0f, 6.0f, 12.0f);
     list->setAlignItems(brls::AlignItems::STRETCH);
 
     struct GuideEntry {
@@ -3494,13 +3496,17 @@ void LevelUpLobbyActivity::openControlsGuideModal() {
         card->setAlignItems(brls::AlignItems::STRETCH);
 
         for (size_t i = 0; i < entries.size(); ++i) {
-            auto* row = new brls::Box(brls::Axis::ROW);
-            row->setPadding(8.0f, 6.0f, 8.0f, 6.0f);
+            auto* row = new StyledSurfaceBox(brls::Axis::ROW);
+            row->setPadding(8.0f, 8.0f, 8.0f, 8.0f);
+            row->setMarginBottom(i + 1 < entries.size() ? 4.0f : 0.0f);
             row->setAlignItems(brls::AlignItems::CENTER);
+            row->setSurfaceRadius(10.0f);
+            row->setSurfaceColors(nvgRGBA(0, 0, 0, 0), nvgRGBA(0, 0, 0, 0), pal.cardBorderFocused);
+            row->setFocusBackgroundColor(pal.isDark ? nvgRGB(54, 58, 69) : nvgRGB(255, 255, 255));
+            row->setSurfaceBorderWidth(1.0f);
             row->setFocusable(true);
-            row->setHideHighlightBackground(true);
-            row->setHighlightCornerRadius(10.0f);
-            row->setHighlightPadding(1.0f);
+            row->setHideHighlight(true);
+            row->setFocusElevation(true, 0.0f, 1.0f, 1.35f, nvgRGBA(0, 0, 0, 0));
             if (i > 0) {
                 row->setLineTop(1.0f);
                 row->setLineColor(pal.hairline);
@@ -3669,12 +3675,13 @@ void LevelUpLobbyActivity::openSettingsModal() {
     titleRow->addView(verPill);
     panel->addView(titleRow);
 
-    auto* scroll = new brls::ScrollingFrame();
+    auto* scroll = new AppleScrollingFrame(m_isDarkTheme);
     scroll->setGrow(1.0f);
     scroll->setScrollingBehavior(brls::ScrollingBehavior::CENTERED);
 
     auto* list = new brls::Box(brls::Axis::COLUMN);
     list->setHeight(brls::View::AUTO);
+    list->setPadding(6.0f, 12.0f, 8.0f, 12.0f);
     list->setAlignItems(brls::AlignItems::STRETCH);
 
     std::shared_ptr<std::atomic<bool>> alive = m_alive;
@@ -4321,7 +4328,7 @@ void LevelUpLobbyActivity::openUpdateModal(const updater::UpdateManifest& manife
     metaLbl->setMarginBottom(8.0f);
     infoCard->addView(metaLbl);
 
-    auto* notesScroll = new brls::ScrollingFrame();
+    auto* notesScroll = new AppleScrollingFrame(m_isDarkTheme);
     notesScroll->setGrow(1.0f);
     notesScroll->setMinHeight(140.0f);
     notesScroll->setMarginBottom(8.0f);
@@ -4329,13 +4336,13 @@ void LevelUpLobbyActivity::openUpdateModal(const updater::UpdateManifest& manife
 
     auto* notesBox = new StyledSurfaceBox(brls::Axis::COLUMN);
     notesBox->setHeight(brls::View::AUTO);
-    notesBox->setPadding(6.0f, 8.0f, 6.0f, 8.0f);
+    notesBox->setPadding(6.0f, 12.0f, 6.0f, 8.0f);
     notesBox->setSurfaceRadius(8.0f);
     notesBox->setSurfaceColors(nvgRGBA(0, 0, 0, 0), nvgRGBA(0, 0, 0, 0), pal.cardBorderFocused);
-    notesBox->setSurfaceBorderWidth(0.0f);
+    notesBox->setSurfaceBorderWidth(1.0f);
     notesBox->setFocusable(true);
-    notesBox->setHideHighlightBackground(true);
-    notesBox->setHighlightCornerRadius(8.0f);
+    notesBox->setHideHighlight(true);
+    notesBox->setFocusElevation(true, 0.0f, 1.0f, 1.35f, nvgRGBA(0, 0, 0, 0));
     notesBox->setAlignItems(brls::AlignItems::STRETCH);
 
     auto* notesLbl = new brls::Label();

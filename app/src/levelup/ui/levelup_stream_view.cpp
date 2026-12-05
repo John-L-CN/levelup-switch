@@ -1226,12 +1226,13 @@ void LevelUpStreamView::openPauseOverlay() {
     });
     panel->addView(resumeBtn);
 
-    auto* scroll = new brls::ScrollingFrame();
+    auto* scroll = new AppleScrollingFrame(isDark);
     scroll->setGrow(1.0f);
     scroll->setScrollingBehavior(brls::ScrollingBehavior::CENTERED);
 
     auto* list = new brls::Box(brls::Axis::COLUMN);
     list->setHeight(brls::View::AUTO);
+    list->setPadding(6.0f, 12.0f, 6.0f, 12.0f);
     list->setAlignItems(brls::AlignItems::STRETCH);
 
     auto* quickRow = new brls::Box(brls::Axis::ROW);

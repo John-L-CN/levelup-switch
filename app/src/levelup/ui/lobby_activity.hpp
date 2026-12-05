@@ -132,7 +132,7 @@ class LevelUpLobbyActivity : public brls::Activity {
     VectorIconView* m_menuIcon = nullptr;
     brls::Label* m_menuLabel = nullptr;
     brls::Box* m_categoryStrip = nullptr;
-    brls::ScrollingFrame* m_scrollFrame = nullptr;
+    AppleScrollingFrame* m_scrollFrame = nullptr;
     brls::Box* m_footer = nullptr;
     brls::Box* m_hintRow = nullptr;
     brls::Label* m_accountHintLabel = nullptr;

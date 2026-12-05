@@ -1,36 +1,36 @@
 {
   "schema_version": 1,
-  "version": "0.4.10",
-  "tag": "v0.4.10",
-  "filename": "LevelUp-NX-v0.4.10.nro",
-  "size": 21140665,
-  "sha256": "c130e453736617d5a41043deb0fd6ffcfa4184340d6a62b1a85c52a5ae22fdb9",
-  "published_at": "2026-12-05T00:47:14Z",
-  "changelog": "- 优化大厅、各级菜单与游戏内菜单视觉效果，卡片选中增加立体抬高动效，设置项支持无极滑动条调节。",
+  "version": "0.4.11",
+  "tag": "v0.4.11",
+  "filename": "LevelUp-NX-v0.4.11.nro",
+  "size": 21141361,
+  "sha256": "5e0cabc191bb782005aebf96f64e2e59a51a92dd1a219b246009a58d7c6cccc4",
+  "published_at": "2026-12-05T01:29:44Z",
+  "changelog": "- 大厅与弹窗界面细节打磨：\n- 统一大厅顶栏胶囊与分类标签样式，移除菜单按钮与激活标签下方被截断的多余阴影。\n- 修复设置中心与游戏内菜单列表行选中放大被边缘裁剪的问题，改为不溢出的细腻聚焦高亮与柔和底色过渡。\n- 隐藏遮挡列表内容的粗大滚动条，替换为右侧边距内的极细胶囊滚动指示器。\n- 统一快捷菜单、游玩历史、操作说明与更新日志的选中框风格，消除不一致的粗蓝框。",
   "mirrors": [
     {
       "name": "Cloudflare CDN (主节点 · 压缩)",
-      "url": "https://levelup.niujuyan.de5.net/releases/v0.4.10/LevelUp-NX-v0.4.10.nro.zst",
+      "url": "https://levelup.niujuyan.de5.net/releases/v0.4.11/LevelUp-NX-v0.4.11.nro.zst",
       "encoding": "zstd",
-      "download_size": 8783713
+      "download_size": 8784442
     },
     {
       "name": "GitHub 加速节点 1 (gh-proxy)",
-      "url": "https://gh-proxy.com/https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.10/LevelUp-NX-v0.4.10.nro",
+      "url": "https://gh-proxy.com/https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.11/LevelUp-NX-v0.4.11.nro",
       "encoding": "raw",
-      "download_size": 21140665
+      "download_size": 21141361
     },
     {
       "name": "GitHub 加速节点 2 (ghproxy.net)",
-      "url": "https://ghproxy.net/https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.10/LevelUp-NX-v0.4.10.nro",
+      "url": "https://ghproxy.net/https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.11/LevelUp-NX-v0.4.11.nro",
       "encoding": "raw",
-      "download_size": 21140665
+      "download_size": 21141361
     },
     {
       "name": "GitHub 官方直连",
-      "url": "https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.10/LevelUp-NX-v0.4.10.nro",
+      "url": "https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.11/LevelUp-NX-v0.4.11.nro",
       "encoding": "raw",
-      "download_size": 21140665
+      "download_size": 21141361
     }
   ]
 }
