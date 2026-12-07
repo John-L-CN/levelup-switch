@@ -1146,8 +1146,8 @@ void LevelUpStreamView::openPauseOverlay() {
     }
 
     m_overlayOpen = true;
-    setBorealisInputsBlocked(false);
     m_orchestrator.setPausedForOverlay(true);
+    setBorealisInputsBlocked(false);
     brls::Application::getAudioPlayer()->play(brls::SOUND_CLICK_SIDEBAR);
 
     const bool isDark = syncSystemDarkTheme();
@@ -1561,8 +1561,8 @@ void LevelUpStreamView::showFailureDialog(const std::string& stageText, const st
         return;
     }
     m_errorDialogOpen = true;
-    setBorealisInputsBlocked(false);
     m_orchestrator.setPausedForOverlay(true);
+    setBorealisInputsBlocked(false);
 
     std::string msg = stageText;
     if (!errText.empty()) {
