@@ -5,7 +5,7 @@
   "filename": "LevelUp-NX-v0.4.15.nro",
   "size": 21238969,
   "sha256": "7a15c76dd47aff3f8630aa6d5619cdb7eee75e2dbc2c476f2065238f5149c8b1",
-  "published_at": "2026-12-07T16:38:50Z",
+  "published_at": "2026-12-07T16:49:10Z",
   "changelog": "- 网络体验优化：\n- 优化云端节点连接、线路备用切换与退出释放稳定性，减少连接异常与无效等待。\n- 界面问题修复：\n- 修复游戏内暂停菜单状态栏内容过长时的显示溢出问题。\n- 修复大厅游戏封面选中缩放动画时的文字抖动，优化选中高亮效果。",
   "mirrors": [
     {
@@ -15,22 +15,22 @@
       "download_size": 8819132
     },
     {
-      "name": "GitHub 加速节点 1 (gh-proxy)",
-      "url": "https://gh-proxy.com/https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.15/LevelUp-NX-v0.4.15.nro",
-      "encoding": "raw",
-      "download_size": 21238969
+      "name": "GitHub 加速节点 1 (gh-proxy · 压缩)",
+      "url": "https://gh-proxy.com/https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.15/LevelUp-NX-v0.4.15.nro.zst",
+      "encoding": "zstd",
+      "download_size": 8819132
     },
     {
-      "name": "GitHub 加速节点 2 (ghproxy.net)",
-      "url": "https://ghproxy.net/https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.15/LevelUp-NX-v0.4.15.nro",
-      "encoding": "raw",
-      "download_size": 21238969
+      "name": "GitHub 加速节点 2 (ghproxy.net · 压缩)",
+      "url": "https://ghproxy.net/https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.15/LevelUp-NX-v0.4.15.nro.zst",
+      "encoding": "zstd",
+      "download_size": 8819132
     },
     {
-      "name": "GitHub 官方直连",
-      "url": "https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.15/LevelUp-NX-v0.4.15.nro",
-      "encoding": "raw",
-      "download_size": 21238969
+      "name": "GitHub 官方直连 (压缩)",
+      "url": "https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.15/LevelUp-NX-v0.4.15.nro.zst",
+      "encoding": "zstd",
+      "download_size": 8819132
     }
   ]
 }
