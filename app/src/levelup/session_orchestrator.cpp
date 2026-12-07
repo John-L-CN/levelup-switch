@@ -1385,6 +1385,23 @@ bool SessionOrchestrator::sendTextInput(std::string_view utf8Text) {
     return m_rtc->sendControlPacket(pkt);
 }
 
+bool SessionOrchestrator::sendKeyboardKey(uint16_t vk, bool down, uint8_t mod) {
+    if (vk == 0) {
+        return false;
+    }
+    const auto pkt = input::buildKeyboardPacket(
+        m_input.nextSeq(),
+        static_cast<uint64_t>(unixMillisNow()),
+        vk,
+        down,
+        mod);
+    std::lock_guard lock(m_compMu);
+    if (!m_rtc) {
+        return false;
+    }
+    return m_rtc->sendControlPacket(pkt);
+}
+
 bool SessionOrchestrator::setVideoLevel(int level) {
     m_desiredVideoLevel.store(level);
     std::lock_guard lock(m_compMu);

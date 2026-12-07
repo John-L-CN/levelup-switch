@@ -469,6 +469,7 @@ void LevelUpStreamView::startSession() {
     lcfg.gyroInvertY = m_cfg.gyroInvertY;
     lcfg.dualPadAuto = m_cfg.dualPadAuto;
 
+    m_virtualKeyboard.close();
     m_touchControlsVisible = false;
     m_justShownOnTouch = false;
     m_swkbdOpen = false;
@@ -734,7 +735,14 @@ void LevelUpStreamView::draw(NVGcontext* vg,
         if (!m_overlayOpen && !m_errorDialogOpen && !m_swkbdOpen) {
             drawModeToast(vg, x, y, width, height);
         }
+        if (m_virtualKeyboard.isOpen()) {
+            m_virtualKeyboard.update(x, y, width, height);
+            m_virtualKeyboard.draw(vg, x, y, width, height);
+        }
     } else {
+        if (m_virtualKeyboard.isOpen()) {
+            m_virtualKeyboard.close();
+        }
         if (m_touchControlsVisible) {
             m_touchControlsVisible = false;
             m_orchestrator.setOverlayButtonRects(false, {}, {});
@@ -992,54 +1000,44 @@ void LevelUpStreamView::openVirtualKeyboard() {
     if (m_swkbdOpen || m_exiting || m_overlayOpen || m_errorDialogOpen) {
         return;
     }
-    auto* ime = brls::Application::getPlatform()->getImeManager();
-    if (!ime) {
-        return;
-    }
 
     m_swkbdOpen = true;
     m_touchControlsVisible = false;
     m_orchestrator.setOverlayButtonRects(false, {}, {});
     m_orchestrator.setPausedForOverlay(true);
+    if (m_uiPhase == SessionPhase::Streaming) {
+        setBorealisInputsBlocked(true);
+    }
 
     std::shared_ptr<std::atomic<bool>> alive = m_alive;
-    ime->openForText(
-        [this, alive](std::string text) {
+    m_virtualKeyboard.setCallbacks(
+        [this, alive](uint16_t vk, bool down, uint8_t mod) -> bool {
+            if (!alive->load() || m_exiting) {
+                return false;
+            }
+            return m_orchestrator.sendKeyboardKey(vk, down, mod);
+        },
+        [this, alive]() {
+            m_swkbdOpen = false;
             if (!alive->load() || m_exiting) {
                 return;
             }
-            if (!text.empty()) {
-                const bool ok = m_orchestrator.sendTextInput(text);
-                logInfo("[StreamView] virtual keyboard sent text bytes=" +
-                        std::to_string(text.size()) + " ok=" + std::string(ok ? "1" : "0"));
-                if (!ok) {
-                    brls::Application::notify("发送文本失败：控制通道未就绪");
-                }
+            if (!m_overlayOpen && !m_errorDialogOpen && m_windowFocused) {
+                brls::delay(120, [this, alive]() {
+                    if (alive->load() && !m_exiting && !m_swkbdOpen && !m_overlayOpen &&
+                        !m_errorDialogOpen && m_windowFocused) {
+                        m_orchestrator.setPausedForOverlay(false);
+                        if (m_uiPhase == SessionPhase::Streaming) {
+                            setBorealisInputsBlocked(true);
+                        }
+                    }
+                });
             }
-        },
-        "虚拟键盘输入",
-        "输入文字将直接发送到云端游戏",
-        128,
-        "");
-
-    m_swkbdOpen = false;
-    if (!alive->load() || m_exiting) {
-        return;
-    }
-    if (!m_overlayOpen && !m_errorDialogOpen && m_windowFocused) {
-        brls::delay(120, [this, alive]() {
-            if (alive->load() && !m_exiting && !m_swkbdOpen && !m_overlayOpen &&
-                !m_errorDialogOpen && m_windowFocused) {
-                m_orchestrator.setPausedForOverlay(false);
-                if (m_uiPhase == SessionPhase::Streaming) {
-                    setBorealisInputsBlocked(true);
-                }
-            }
+            m_lastTouchActivity = std::chrono::steady_clock::now();
+            m_touchControlsVisible = true;
+            m_orchestrator.setOverlayButtonRects(true, m_kbBtnRect, m_mouseBtnRect);
         });
-    }
-    m_lastTouchActivity = std::chrono::steady_clock::now();
-    m_touchControlsVisible = true;
-    m_orchestrator.setOverlayButtonRects(true, m_kbBtnRect, m_mouseBtnRect);
+    m_virtualKeyboard.open();
 }
 
 void LevelUpStreamView::drawModeToast(
@@ -1143,6 +1141,9 @@ void LevelUpStreamView::toggleTouchMouseMode() {
 void LevelUpStreamView::openPauseOverlay() {
     if (m_overlayOpen || m_exiting || m_errorDialogOpen) {
         return;
+    }
+    if (m_virtualKeyboard.isOpen()) {
+        m_virtualKeyboard.close();
     }
 
     m_overlayOpen = true;
@@ -1678,6 +1679,9 @@ void LevelUpStreamView::exitStream() {
     logInfo("[StreamView] exitStream: stopping orchestrator");
     m_popRequested = true;
     m_exiting = true;
+    if (m_virtualKeyboard.isOpen()) {
+        m_virtualKeyboard.close();
+    }
     m_stopping->store(true);
     setBorealisInputsBlocked(false);
 
