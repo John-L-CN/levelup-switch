@@ -641,25 +641,28 @@ class StyledSurfaceBox : public brls::Box {
     }
 
     void setFocusAccentLabel(brls::Label* label, NVGcolor normalColor, NVGcolor focusedColor) {
-        m_accentLabel = label;
-        m_normalLabelColor = normalColor;
-        m_focusedLabelColor = focusedColor;
-        if (m_accentLabel) {
-            m_accentLabel->setTextColor(isFocused() ? m_focusedLabelColor : m_normalLabelColor);
+        if (!label) {
+            return;
         }
+        m_accentLabels.push_back({label, normalColor, focusedColor});
+        label->setTextColor(isFocused() ? focusedColor : normalColor);
     }
 
     void onFocusGained() override {
         brls::Box::onFocusGained();
-        if (m_accentLabel) {
-            m_accentLabel->setTextColor(m_focusedLabelColor);
+        for (const auto& entry : m_accentLabels) {
+            if (entry.label) {
+                entry.label->setTextColor(entry.focusedColor);
+            }
         }
     }
 
     void onFocusLost() override {
         brls::Box::onFocusLost();
-        if (m_accentLabel) {
-            m_accentLabel->setTextColor(m_normalLabelColor);
+        for (const auto& entry : m_accentLabels) {
+            if (entry.label) {
+                entry.label->setTextColor(entry.normalColor);
+            }
         }
     }
 
@@ -940,9 +943,12 @@ class StyledSurfaceBox : public brls::Box {
     bool m_hasAnimTick = false;
     std::chrono::steady_clock::time_point m_lastAnimTick{};
 
-    brls::Label* m_accentLabel = nullptr;
-    NVGcolor m_normalLabelColor{};
-    NVGcolor m_focusedLabelColor{};
+    struct FocusAccentLabel {
+        brls::Label* label = nullptr;
+        NVGcolor normalColor{};
+        NVGcolor focusedColor{};
+    };
+    std::vector<FocusAccentLabel> m_accentLabels;
 };
 
 /// 更新进度条控件（圆角轨道 + 主题强调色填充）。

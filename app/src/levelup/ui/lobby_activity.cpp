@@ -1939,7 +1939,7 @@ void LevelUpLobbyActivity::rebuildGameGrid() {
                 card->setFocusElevation(
                     true,
                     8.0f,
-                    1.045f,
+                    1.055f,
                     1.35f,
                     m_isDarkTheme ? nvgRGBA(0, 0, 0, 210) : nvgRGBA(15, 23, 42, 105));
                 card->setHideHighlight(true);
@@ -1973,7 +1973,7 @@ void LevelUpLobbyActivity::rebuildGameGrid() {
                 title->setText(game.name.empty() ? game.fullName : game.name);
                 title->setFontSize(17.5f);
                 title->setSingleLine(true);
-                title->setTextColor(nvgRGB(255, 255, 255));
+                title->setTextColor(nvgRGBA(240, 244, 252, 228));
                 title->setMarginBottom(3.0f);
                 overlayBar->addView(title);
 
@@ -1982,11 +1982,13 @@ void LevelUpLobbyActivity::rebuildGameGrid() {
                 tag->setText(catText.empty() ? "云游戏" : catText);
                 tag->setFontSize(12.0f);
                 tag->setSingleLine(true);
-                tag->setTextColor(nvgRGBA(215, 224, 240, 210));
+                tag->setTextColor(nvgRGBA(215, 224, 240, 200));
                 overlayBar->addView(tag);
 
                 card->setFocusAccentLabel(
-                    tag, nvgRGBA(215, 224, 240, 210), nvgRGB(115, 190, 255));
+                    title, nvgRGBA(240, 244, 252, 228), nvgRGB(255, 255, 255));
+                card->setFocusAccentLabel(
+                    tag, nvgRGBA(215, 224, 240, 200), nvgRGB(145, 205, 255));
 
                 if (isFavoriteGame(game.gameId)) {
                     auto* favBadge = new StyledSurfaceBox(brls::Axis::ROW);
