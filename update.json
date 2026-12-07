@@ -1,34 +1,34 @@
 {
   "schema_version": 1,
-  "version": "0.4.14",
-  "tag": "v0.4.14",
-  "filename": "LevelUp-NX-v0.4.14.nro",
+  "version": "0.4.15",
+  "tag": "v0.4.15",
+  "filename": "LevelUp-NX-v0.4.15.nro",
   "size": 21238969,
-  "sha256": "09291fd96fd65d20fffebb15b959c52561842e5a4baafb7ab278d4838d48b851",
-  "published_at": "2026-12-07T05:43:08Z",
-  "changelog": "- 新增半透明内置虚拟键盘与云端中/英输入法切换：\n- 串流时支持呼出高通透半透明内置虚拟键盘，手柄（十字键 / 左摇杆 + 快捷键）与触屏均可直接操作，底部快捷键说明配备独立高对比度底条，透视画面的同时清晰易读。\n- 接入云端中/英文输入法切换，按 R 或点击「中/英」即可在云端直接切换中文输入。\n- 修复长按按键与暂停菜单时的异常持续震动：\n- 修复部分场景下长按手柄按键或打开游戏内暂停菜单后手柄持续震动不停止的问题。",
+  "sha256": "7a15c76dd47aff3f8630aa6d5619cdb7eee75e2dbc2c476f2065238f5149c8b1",
+  "published_at": "2026-12-07T16:38:50Z",
+  "changelog": "- 网络体验优化：\n- 优化云端节点连接、线路备用切换与退出释放稳定性，减少连接异常与无效等待。\n- 界面问题修复：\n- 修复游戏内暂停菜单状态栏内容过长时的显示溢出问题。\n- 修复大厅游戏封面选中缩放动画时的文字抖动，优化选中高亮效果。",
   "mirrors": [
     {
       "name": "Cloudflare CDN (主节点 · 压缩)",
-      "url": "https://levelup.niujuyan.de5.net/releases/v0.4.14/LevelUp-NX-v0.4.14.nro.zst",
+      "url": "https://levelup.niujuyan.de5.net/releases/v0.4.15/LevelUp-NX-v0.4.15.nro.zst",
       "encoding": "zstd",
-      "download_size": 8817561
+      "download_size": 8819132
     },
     {
       "name": "GitHub 加速节点 1 (gh-proxy)",
-      "url": "https://gh-proxy.com/https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.14/LevelUp-NX-v0.4.14.nro",
+      "url": "https://gh-proxy.com/https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.15/LevelUp-NX-v0.4.15.nro",
       "encoding": "raw",
       "download_size": 21238969
     },
     {
       "name": "GitHub 加速节点 2 (ghproxy.net)",
-      "url": "https://ghproxy.net/https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.14/LevelUp-NX-v0.4.14.nro",
+      "url": "https://ghproxy.net/https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.15/LevelUp-NX-v0.4.15.nro",
       "encoding": "raw",
       "download_size": 21238969
     },
     {
       "name": "GitHub 官方直连",
-      "url": "https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.14/LevelUp-NX-v0.4.14.nro",
+      "url": "https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.15/LevelUp-NX-v0.4.15.nro",
       "encoding": "raw",
       "download_size": 21238969
     }
