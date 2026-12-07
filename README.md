@@ -87,15 +87,15 @@ g++ -std=c++20 -DLEVELUP_NO_CURL -DLEVELUP_NO_RTC -Iapp/src -Ibuild/deps/switch/
 
 ### 发布（GitHub Releases）
 
-**Release 页只保留最新一版，且只有一个资产，文件名带版本号：`LevelUp-NX-vX.Y.Z.nro`。**
+**Release 页只保留最新一版，且仅包含当版安装包及 OTA 压缩包：`LevelUp-NX-vX.Y.Z.nro` 与 `LevelUp-NX-vX.Y.Z.nro.zst`。**
 
 本仓库是 Switch 1 单平台客户端，上游 `XITRIX/Moonlight-Switch` 的 "All Builds" 多平台产物（Android APK/IPA、Linux AppImage·deb·rpm·tar.gz、macOS、PSVita、SteamOS、Switch2、Windows 以及 100MB 的 Debug ELF）**与本项目无关，已从全部历史 Release 中删除，也不要再加回来**（每份约 860 MB，只会让下载页变乱）。v0.1.2～v0.1.7 的旧 Release 与对应 tag 已一并清理，只留当前版本。
 
 ```bash
-# 打包（只产出 LevelUp-NX-v0.2.0.nro）
+# 打包（产出 LevelUp-NX-v0.2.0.nro）
 python scripts/ci/collect_release.py v0.2.0 build/switch dist
 
-# 发布：创建/复用 tag 对应 Release → 删除所有其它资源 → 上传 LevelUp-NX-v0.2.0.nro → 校验只剩这一个文件
+# 发布：创建/复用 tag 对应 Release → 删除所有其它资源 → 上传 LevelUp-NX-v0.2.0.nro 与 .nro.zst → 校验只剩这两个文件
 python scripts/ci/publish_release.py --tag v0.2.0 --apply
 ```
 
