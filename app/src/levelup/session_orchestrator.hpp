@@ -62,7 +62,6 @@ struct SessionStatsSnapshot {
     SessionPhase phase = SessionPhase::Idle;
     std::string stageText;
     std::string errorText;
-    std::string edgeRegion;
     bool firstFrameDecoded = false;
     bool controlReady = false;
     bool rumbleActive = false;
@@ -173,13 +172,12 @@ class SessionOrchestrator {
     std::atomic<int64_t> m_applyOkMs{0};
     std::atomic<int64_t> m_firstFrameMs{-1};
 
-    // Edge /addVPad2 / /removeVPad2 会话信息与地区标签
-    mutable std::mutex m_edgeMu;
+    // Edge /addVPad2 / /removeVPad2 会话信息
+    std::mutex m_edgeMu;
     std::string m_edgeIp;
     int m_edgeBasePort = 0;
     std::string m_edgeFlowId;
     std::string m_cSessionId;
-    std::string m_edgeRegion;
 
     // Owned streaming components
     std::shared_ptr<api::Client> m_api;

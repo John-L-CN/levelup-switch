@@ -97,9 +97,6 @@ std::string formatCompactHud(const SessionStatsSnapshot& snap,
                   netBuf,
                   decBuf,
                   lossBuf);
-    if (!snap.edgeRegion.empty()) {
-        return snap.edgeRegion + " | " + buf;
-    }
     return buf;
 }
 
