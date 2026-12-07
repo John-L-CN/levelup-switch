@@ -115,6 +115,7 @@ class SessionOrchestrator {
     void setDualPadAuto(bool enabled);
     void setOverlayButtonRects(bool visible, input::TouchHitRect leftBtn, input::TouchHitRect rightBtn);
     bool sendTextInput(std::string_view utf8Text);
+    bool sendKeyboardKey(uint16_t vk, bool down, uint8_t mod = 0);
     bool setVideoLevel(int level);
 
     SessionStatsSnapshot stats() const;
