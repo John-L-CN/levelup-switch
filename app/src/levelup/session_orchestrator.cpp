@@ -155,7 +155,6 @@ void SessionOrchestrator::start(const SessionLaunchConfig& cfg) {
         m_edgeBasePort = 0;
         m_edgeFlowId.clear();
         m_cSessionId.clear();
-        m_edgeRegion.clear();
     }
     {
         std::lock_guard lock(m_stateMu);
@@ -263,7 +262,6 @@ void SessionOrchestrator::stop() {
         m_edgeBasePort = 0;
         m_edgeFlowId.clear();
         m_cSessionId.clear();
-        m_edgeRegion.clear();
     }
 
     auto removeVPadIfNeeded = [&](bool had, int32_t vpad, int32_t dpad, bool fromLs, const char* tag) {
@@ -750,10 +748,6 @@ void SessionOrchestrator::runLifecycle(SessionLaunchConfig cfg) {
             " spare=" + std::to_string(res.spareAddresses.size()) +
             " vpadTotal=" + std::to_string(res.vpadTotal) +
             " prealloc=" + std::to_string(res.vpadInfo.size()));
-    {
-        std::lock_guard lock(m_edgeMu);
-        m_edgeRegion = res.region;
-    }
     if (!res.vpadInfo.empty()) {
         if (res.vpadInfo[0].vpadId > 0) {
             m_vpadId.store(res.vpadInfo[0].vpadId);
@@ -1404,10 +1398,6 @@ SessionStatsSnapshot SessionOrchestrator::stats() const {
     snap.audioDropped = m_audio.droppedPackets();
     snap.audioConcealed = m_audio.concealedPackets();
     snap.audioLatencyMs = m_audio.latencyMs();
-    {
-        std::lock_guard lock(m_edgeMu);
-        snap.edgeRegion = m_edgeRegion;
-    }
     {
         std::lock_guard lock(m_compMu);
         if (m_rtc) {
