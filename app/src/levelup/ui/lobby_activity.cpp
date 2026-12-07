@@ -1939,7 +1939,7 @@ void LevelUpLobbyActivity::rebuildGameGrid() {
                 card->setFocusElevation(
                     true,
                     8.0f,
-                    1.055f,
+                    1.045f,
                     1.35f,
                     m_isDarkTheme ? nvgRGBA(0, 0, 0, 210) : nvgRGBA(15, 23, 42, 105));
                 card->setHideHighlight(true);
@@ -1969,7 +1969,7 @@ void LevelUpLobbyActivity::rebuildGameGrid() {
                 overlayBar->setSurfaceBorderWidth(0.0f);
                 overlayBar->setSurfaceRadii(0.0f, 0.0f, 14.0f, 14.0f);
 
-                auto* title = new brls::Label();
+                auto* title = new SmoothScaleLabel();
                 title->setText(game.name.empty() ? game.fullName : game.name);
                 title->setFontSize(17.5f);
                 title->setSingleLine(true);
@@ -1977,7 +1977,7 @@ void LevelUpLobbyActivity::rebuildGameGrid() {
                 title->setMarginBottom(3.0f);
                 overlayBar->addView(title);
 
-                auto* tag = new brls::Label();
+                auto* tag = new SmoothScaleLabel();
                 const std::string catText = joinGameCategories(game.categories);
                 tag->setText(catText.empty() ? "云游戏" : catText);
                 tag->setFontSize(12.0f);
