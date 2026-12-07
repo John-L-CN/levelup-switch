@@ -1190,16 +1190,14 @@ void LevelUpStreamView::openPauseOverlay() {
     const int subW = snap.video.width > 0 ? snap.video.width : m_targetWidth;
     const int subH = snap.video.height > 0 ? snap.video.height : m_targetHeight;
 
-    auto* statsCard = new StyledSurfaceBox(brls::Axis::ROW);
+    auto* statsCard = new StyledSurfaceBox(brls::Axis::COLUMN);
     statsCard->setPadding(8.0f, 12.0f, 8.0f, 12.0f);
     statsCard->setMarginBottom(14.0f);
-    statsCard->setJustifyContent(brls::JustifyContent::CENTER);
-    statsCard->setAlignItems(brls::AlignItems::CENTER);
+    statsCard->setAlignItems(brls::AlignItems::STRETCH);
     statsCard->setSurfaceRadius(11.0f);
     statsCard->setSurfaceColors(pal.modalSurface, pal.hairline);
     statsCard->setSurfaceBorderWidth(1.0f);
 
-    auto* subtitle = new brls::Label();
     std::string padStatus = "1P=#" + std::to_string(snap.vpadId);
     if (snap.vpadId2 > 0) {
         padStatus += "  ·  2P=#" + std::to_string(snap.vpadId2);
@@ -1210,14 +1208,24 @@ void LevelUpStreamView::openPauseOverlay() {
     } else {
         padStatus += "  ·  2P 未连接";
     }
-    subtitle->setText(formatCompactHud(
-        snap, subW, subH, m_fpsEstimate, m_bitrateKbps, m_recentPacketsLost, m_recentPacketsRecv) +
-        "  |  " + padStatus);
-    subtitle->setFontSize(13.5f);
-    subtitle->setSingleLine(true);
-    subtitle->setTextColor(pal.inkSecondary);
-    subtitle->setHorizontalAlign(brls::HorizontalAlign::CENTER);
-    statsCard->addView(subtitle);
+
+    auto* netLabel = new brls::Label();
+    netLabel->setText(formatCompactHud(
+        snap, subW, subH, m_fpsEstimate, m_bitrateKbps, m_recentPacketsLost, m_recentPacketsRecv));
+    netLabel->setFontSize(13.0f);
+    netLabel->setSingleLine(false);
+    netLabel->setTextColor(pal.inkSecondary);
+    netLabel->setHorizontalAlign(brls::HorizontalAlign::CENTER);
+    statsCard->addView(netLabel);
+
+    auto* padLabel = new brls::Label();
+    padLabel->setText(padStatus);
+    padLabel->setFontSize(13.0f);
+    padLabel->setSingleLine(false);
+    padLabel->setTextColor(pal.inkSecondary);
+    padLabel->setHorizontalAlign(brls::HorizontalAlign::CENTER);
+    padLabel->setMarginTop(4.0f);
+    statsCard->addView(padLabel);
     panel->addView(statsCard);
 
     LevelUpStreamView* self = this;
