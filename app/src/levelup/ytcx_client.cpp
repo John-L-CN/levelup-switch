@@ -479,15 +479,15 @@ bool curlGetText(const std::string& url,
 // 设备档案（CGReqLaunchGame.deviceInfo → protobuf field 7）：四代底子 + 官方统计标识。
 // 官方 lp-sdk 在这里报的是「设备本体」字段（Build.* + DisplayMetrics），不是本次编码尺寸；
 // 实际编码分辨率仍由 streamInfo.desiredWidth/desiredHeight 决定，二者互不影响。
-// model/device = daxiaswitch、manufacturer/product/board = Nintendo 为官方指定统计值；
-// 其余（brand/cpu/hardware/屏幕/系统版本）沿用真机 TB322FC 实测值
+// model = daxiaswitch、brand/manufacturer/produt/board = Nintendo 为官方指定统计值；
+// 其余（cpu/hardware/屏幕/系统版本）沿用真机 TB322FC 实测值
 // （见 .devdocs/DEVICE_MODEL_SPOOF.md）。
 std::string buildDeviceInfoJson(int width, int height) {
     (void)width;
     (void)height;
     nlohmann::json j = {
         {"board", "Nintendo"},
-        {"brand", "Lenovo"},
+        {"brand", "Nintendo"},
         {"cpu", "arm64-v8a"},
         {"hardware", "qcom"},
         {"manufacturer", "Nintendo"},
@@ -1765,6 +1765,11 @@ void BEClient::setDisconnectCallback(DisconnectCallback cb) {
     m_disconnectCb = std::move(cb);
 }
 
+void BEClient::setChargeCallback(ChargeCallback cb) {
+    std::lock_guard lock(m_cbMu);
+    m_chargeCb = std::move(cb);
+}
+
 bool BEClient::connect(std::string_view host,
                        int port,
                        std::string_view token,
@@ -2064,6 +2069,30 @@ void BEClient::handleIncomingBinary(const uint8_t* data, size_t len) {
     if (msg.cmd == kCmdRspFreeVPad) {
         const auto rsp = parseHeartbeatRsp(msg.payload.data(), msg.payload.size());
         logInfo("[BE] FreeVPad Rsp (cmd=36) err=" + std::to_string(rsp.errcode));
+        return;
+    }
+
+    if (msg.cmd == kCmdNtfGameCharge) {
+        ytcx::GameChargeNotify notify;
+        std::string parseErr;
+        if (!parseGameChargeNotify(msg.payload.data(), msg.payload.size(), notify, &parseErr)) {
+            logWarn("[BE] cmd=29 GameCharge parse failed: " + parseErr);
+            return;
+        }
+        logInfo("[BE] cmd=29 GameCharge event=" + std::to_string(notify.chargeEvent) +
+                " left=" + std::to_string(notify.leftDuration) +
+                " used=" + std::to_string(notify.usedDuration) +
+                " oldLeft=" + std::to_string(notify.oldLeftDuration) +
+                " effectTs=" + std::to_string(notify.effectTimestamp) +
+                " uid=" + std::to_string(notify.uid) + " gid=" + std::to_string(notify.gid));
+        ChargeCallback cb;
+        {
+            std::lock_guard lock(m_cbMu);
+            cb = m_chargeCb;
+        }
+        if (cb) {
+            cb(notify);
+        }
         return;
     }
 

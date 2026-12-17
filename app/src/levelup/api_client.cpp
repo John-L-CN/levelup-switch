@@ -213,17 +213,17 @@ bool performCurlRequest(const std::string& url,
 
 // 设备档案（服务端机型判定唯一来源）：
 //   - clientInfo 全程按官方 Android 客户端逐字节同构，键顺序不可改（服务端取前 50 字符做签名与风控）
-//   - 机型其余字段取自真机联想拯救者 Y700 四代（TB322FC）的 getprop / wm size；
-//     model / device / manufacturer / product / board 五项按官方要求改为统计标识
-//     （daxiaswitch / daxiaswitch / Nintendo / Nintendo / Nintendo），
+//   - screen 按 Switch 掌机 720p 报 1280*720；其余字段取自真机联想拯救者 Y700 四代（TB322FC）的 getprop / wm size；
+//     brand / manufacturer / device / product / board 按官方要求改为统计标识 Nintendo，
+//     model 保留 daxiaswitch，
 //     见 Switch/.devdocs/DEVICE_MODEL_SPOOF.md 的「真机指纹采集」一节
 //   - deviceId / androidId 由调用方传入（config.json 首次运行随机 32 hex，即"真机生成"语义），此处不拼接、不覆盖
 constexpr const char* kDeviceProfileY700Gen4 =
-    "{\"screen\":\"3040*1904\",\"os\":\"16\",\"sdkVersion\":36,\"deviceId\":\"";
+    "{\"screen\":\"1280*720\",\"os\":\"16\",\"sdkVersion\":36,\"deviceId\":\"";
 constexpr const char* kDeviceProfileY700Gen4Tail =
     "\",\"androidId\":\"";
 constexpr const char* kDeviceProfileY700Gen4Tail2 =
-    "\",\"brand\":\"Lenovo\",\"model\":\"daxiaswitch\",\"manufacturer\":\"Nintendo\",\"device\":\"daxiaswitch\","
+    "\",\"brand\":\"Nintendo\",\"model\":\"daxiaswitch\",\"manufacturer\":\"Nintendo\",\"device\":\"Nintendo\","
     "\"product\":\"Nintendo\",\"board\":\"Nintendo\",\"hardware\":\"qcom\","
     "\"incremental\":\"TB322FC_CN_OPEN_USER_Q00041.1_W_ZUXOS_1.5.10.259_ST_260611\","
     "\"isAdbEnabled\":true,\"isDeviceRooted\":false,\"cpuAbi\":\"arm64-v8a\","
@@ -405,6 +405,37 @@ bool parseUserInfoEnvelope(const nlohmann::json& data, UserInfo& out, std::strin
     return true;
 }
 
+namespace {
+
+int powerToPeriodMinutes(int points,
+                         int idleDurationSeconds,
+                         bool idleTime,
+                         int billingTier) {
+    if (points <= 0 && idleDurationSeconds <= 0) {
+        return 0;
+    }
+    // 服务端下发的 *PowerDuration 是官方标注的「折算闲时」秒数（闲时 600 点/小时）。
+    // 忙时单价翻倍（1200 点/小时），同样的点数只能玩一半分钟数；
+    // 类原生档位按官方 ×1.5 消耗折算（只影响可玩分钟数，不改变服务端余额）。
+    int64_t idleSeconds = idleDurationSeconds > 0
+                              ? static_cast<int64_t>(idleDurationSeconds)
+                              : static_cast<int64_t>(std::max(0, points)) * 6;
+    int64_t currentSeconds = idleTime ? idleSeconds : (idleSeconds / 2);
+    if (billingTier == 1) {
+        currentSeconds = (currentSeconds * 2) / 3;
+    }
+    return static_cast<int>(std::max<int64_t>(0, currentSeconds) / 60);
+}
+
+} // namespace
+
+PowerTimeMinutes convertPowerToPeriodMinutes(const UserInfo& info, int billingTier) {
+    PowerTimeMinutes out;
+    out.hp = powerToPeriodMinutes(info.hpPower, info.hpPowerDuration, info.idleTime, billingTier);
+    out.mp = powerToPeriodMinutes(info.mpPower, info.mpPowerDuration, info.idleTime, billingTier);
+    return out;
+}
+
 bool parseGameStartEnvelope(const nlohmann::json& data,
                             std::string_view rawDataJson,
                             GameStartInfo& out,
@@ -418,6 +449,12 @@ bool parseGameStartEnvelope(const nlohmann::json& data,
     out.gameName = data.value("gameName", "");
     if (data.contains("resolution") && data["resolution"].is_number_integer()) {
         out.resolution = data["resolution"].get<int>() != 0 ? 1 : 0;
+    }
+    out.tid = data.value("tid", "");
+    if (data.contains("gameDuration") && data["gameDuration"].is_object()) {
+        const auto& gd = data["gameDuration"];
+        out.remainDuration = anyJsonToInt64(gd, "remainDuration", 0);
+        out.remainPower = anyJsonToInt64(gd, "remainPower", 0);
     }
     out.rawJson = rawDataJson.empty() ? data.dump() : std::string(rawDataJson);
 
@@ -566,6 +603,37 @@ bool parsePowerProductsEnvelope(const nlohmann::json& data, PowerProductsInfo& o
     out = PowerProductsInfo{};
     out.periodDesc = data.value("periodDesc", "");
     out.consumeDesc = data.value("consumeDesc", "");
+    return true;
+}
+
+bool parseConsumeDataEnvelope(const nlohmann::json& data, ConsumeDataInfo& out, std::string* errOut) {
+    if (!data.is_object()) {
+        if (errOut) *errOut = "consumeData data is empty or not object";
+        return false;
+    }
+    out = ConsumeDataInfo{};
+    out.duration = anyJsonToInt64(data, "duration", 0);
+    out.power = anyJsonToInt(data, "power", 0);
+    out.hpPower = anyJsonToInt(data, "hpPower", 0);
+    out.mpPower = anyJsonToInt(data, "mpPower", 0);
+    out.desc = data.value("desc", "");
+    return true;
+}
+
+bool parseRechargeQRCodeEnvelope(const nlohmann::json& data, RechargeQRCodeResult& out, std::string* errOut) {
+    if (!data.is_object()) {
+        if (errOut) *errOut = "rechargeQRCode data is not object";
+        return false;
+    }
+    out = RechargeQRCodeResult{};
+    out.type = anyJsonToInt(data, "type", 0);
+    out.codeId = data.value("codeId", "");
+    out.buffer = data.value("buffer", "");
+    out.msg = data.value("msg", "");
+    if (out.buffer.empty()) {
+        if (errOut) *errOut = "rechargeQRCode buffer is empty";
+        return false;
+    }
     return true;
 }
 
@@ -774,6 +842,38 @@ bool Client::getPowerProducts(PowerProductsInfo& out,
         return false;
     }
     return parsePowerProductsEnvelope(data, out, errOut);
+}
+
+bool Client::getConsumeData(std::string_view tid,
+                            ConsumeDataInfo& out,
+                            std::string* errOut,
+                            const std::atomic<bool>* cancel,
+                            long timeoutSec) const {
+    nlohmann::json data;
+    RequestOptions opts;
+    opts.timeoutSec = timeoutSec;
+    opts.connectTimeoutSec = std::min<long>(timeoutSec, 6L);
+    opts.cancel = cancel;
+    if (!call("v1/app/game/consumeData", nlohmann::json{{"tid", std::string(tid)}}, &data,
+              errOut, nullptr, opts)) {
+        return false;
+    }
+    return parseConsumeDataEnvelope(data, out, errOut);
+}
+
+bool Client::getRechargeQRCode(RechargeQRCodeResult& out,
+                               std::string* errOut,
+                               const std::atomic<bool>* cancel,
+                               long timeoutSec) const {
+    nlohmann::json data;
+    RequestOptions opts;
+    opts.timeoutSec = timeoutSec;
+    opts.connectTimeoutSec = std::min<long>(timeoutSec, 6L);
+    opts.cancel = cancel;
+    if (!call("v1/app/user/rechargeQRCode", nlohmann::json::object(), &data, errOut, nullptr, opts)) {
+        return false;
+    }
+    return parseRechargeQRCodeEnvelope(data, out, errOut);
 }
 
 bool Client::getUserConfig(int configId,

@@ -89,7 +89,7 @@ std::string normalizeSearchStr(std::string_view s);
 std::string compactSearchStr(std::string_view s);
 std::vector<GameEntry> matchGames(const std::vector<GameEntry>& games, std::string_view query);
 
-/// 归一化画质档位（0=720p高清, 1=720p类原生, 2=1080p高清, 3=1080p类原生；非法值回落 1080p高清）。
+/// 归一化画质档位（0=720p超清, 1=720p准原生, 2=1080p超清, 3=1080p准原生；非法值回落 1080p超清）。
 int normalizeVideoProfile(int profile);
 
 /// 归一化触屏鼠标模式（仅接受 0=点击 / 1=触控板 / 2=鼠标锁定，其余值回落为 0）。
@@ -118,13 +118,13 @@ inline bool isUiXboxAbxy(int mode) {
 /// 根据是否底座模式与画质档位，决定向云端申请的目标分辨率（底座固定 1920x1080）。
 std::pair<int, int> resolveTargetResolution(bool docked, int videoProfile);
 
-/// 档位对应的码率档（2=高清, 3=类原生）。
+/// 档位对应的码率档（2=超清, 3=准原生）。
 int videoProfileVideoLevel(int videoProfile);
 
-/// 档位对应的账号计费档（仅 1080p 类原生为 1，其余为 0）。
+/// 档位对应的账号计费档（仅 1080p 准原生为 1，其余为 0）。
 int videoProfileBillingTier(int videoProfile);
 
-/// 档位是否为类原生（2=高清, 3=类原生）。
+/// 档位是否为准原生（2=超清, 3=准原生）。
 bool videoProfileIsNative(int videoProfile);
 
 class Store {

@@ -129,6 +129,8 @@ class LevelUpLobbyActivity : public brls::Activity {
     StyledSurfaceBox* m_accountBox = nullptr;
     VectorIconView* m_accountIcon = nullptr;
     brls::Label* m_accountLabel = nullptr;
+    StyledSurfaceBox* m_powerTimeBox = nullptr;
+    brls::Label* m_powerTimeLabel = nullptr;
     StyledSurfaceBox* m_menuBox = nullptr;
     VectorIconView* m_menuIcon = nullptr;
     brls::Label* m_menuLabel = nullptr;
