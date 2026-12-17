@@ -105,6 +105,16 @@ void SessionOrchestrator::setLearnedUnionCallback(LearnedUnionCallback cb) {
     m_learnedUnionCb = std::move(cb);
 }
 
+void SessionOrchestrator::setChargeCallback(ChargeCallback cb) {
+    std::lock_guard lock(m_cbMu);
+    m_chargeCb = std::move(cb);
+}
+
+std::string SessionOrchestrator::sessionTid() const {
+    std::lock_guard lock(m_tidMu);
+    return m_tid;
+}
+
 void SessionOrchestrator::setBeforeVideoCodecCloseCallback(
     video::VideoPipeline::BeforeCodecCloseCallback cb) {
     m_video.setBeforeCodecCloseCallback(std::move(cb));
@@ -163,6 +173,10 @@ void SessionOrchestrator::start(const SessionLaunchConfig& cfg) {
     {
         std::lock_guard lock(m_compMu);
         m_gameId = cfg.gameId;
+    }
+    {
+        std::lock_guard lock(m_tidMu);
+        m_tid.clear();
     }
     {
         std::lock_guard lock(m_unionMu);
@@ -590,6 +604,10 @@ void SessionOrchestrator::runLifecycle(SessionLaunchConfig cfg) {
     }
     m_gameStarted.store(true);
     m_pkgName.store(startInfo.pkgName);
+    {
+        std::lock_guard lock(m_tidMu);
+        m_tid = startInfo.tid;
+    }
     writePendingRelease(cfg.gameId, startInfo.pkgName);
     const int actualTier = startInfo.resolution == 1 ? 1 : 0;
     if (actualTier != (cfg.billingTier == 1 ? 1 : 0)) {
@@ -711,6 +729,16 @@ void SessionOrchestrator::runLifecycle(SessionLaunchConfig cfg) {
     // 4. BE WebSocket connect + cmd=7 + heartbeat + wait cmd=17
     setPhase(SessionPhase::WaitingBE, "连接 BE 网关等待分配边缘节点...");
     auto beClient = std::make_unique<ytcx::BEClient>();
+    beClient->setChargeCallback([this](const ytcx::GameChargeNotify& notify) {
+        ChargeCallback cb;
+        {
+            std::lock_guard lock(m_cbMu);
+            cb = m_chargeCb;
+        }
+        if (cb) {
+            cb(notify);
+        }
+    });
     beClient->setVPadCallback([this](int vpadId, int dpadId, int errcode) {
         if (errcode == 0 && vpadId > 0) {
             if (!m_allocatedVPad.exchange(true)) {

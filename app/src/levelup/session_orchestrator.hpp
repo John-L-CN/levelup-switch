@@ -83,6 +83,7 @@ class SessionOrchestrator {
   public:
     using PhaseCallback = std::function<void(SessionPhase phase, const std::string& text)>;
     using OverlayComboCallback = std::function<void()>;
+    using ChargeCallback = std::function<void(const ytcx::GameChargeNotify& notify)>;
     // union 选址学到的持久化信息（LP uuid / 游戏 pkgName），由上层写入 config.json
     using LearnedUnionCallback = std::function<void(const std::string& lpUuid, int64_t pkgName)>;
 
@@ -95,6 +96,7 @@ class SessionOrchestrator {
     void setPhaseCallback(PhaseCallback cb);
     void setOverlayComboCallback(OverlayComboCallback cb);
     void setLearnedUnionCallback(LearnedUnionCallback cb);
+    void setChargeCallback(ChargeCallback cb);
     void setBeforeVideoCodecCloseCallback(video::VideoPipeline::BeforeCodecCloseCallback cb);
 
     void start(const SessionLaunchConfig& cfg);
@@ -120,6 +122,8 @@ class SessionOrchestrator {
     bool setVideoLevel(int level);
 
     SessionStatsSnapshot stats() const;
+    /// 当前 startGame 返回的 tid（`v1/app/game/consumeData` 查询本次消耗需要）。
+    std::string sessionTid() const;
     bool isRunning() const { return m_active.load(); }
 
   private:
@@ -136,6 +140,10 @@ class SessionOrchestrator {
     PhaseCallback m_phaseCb;
     OverlayComboCallback m_overlayCb;
     LearnedUnionCallback m_learnedUnionCb;
+    ChargeCallback m_chargeCb;
+
+    mutable std::mutex m_tidMu;
+    std::string m_tid;
 
     std::atomic<bool> m_stopRequested{false};
     std::atomic<bool> m_active{false};

@@ -1,36 +1,36 @@
 {
   "schema_version": 1,
-  "version": "0.4.15",
-  "tag": "v0.4.15",
-  "filename": "LevelUp-NX-v0.4.15.nro",
-  "size": 21238969,
-  "sha256": "7a15c76dd47aff3f8630aa6d5619cdb7eee75e2dbc2c476f2065238f5149c8b1",
-  "published_at": "2026-12-07T16:49:10Z",
-  "changelog": "- 网络体验优化：\n- 优化云端节点连接、线路备用切换与退出释放稳定性，减少连接异常与无效等待。\n- 界面问题修复：\n- 修复游戏内暂停菜单状态栏内容过长时的显示溢出问题。\n- 修复大厅游戏封面选中缩放动画时的文字抖动，优化选中高亮效果。",
+  "version": "0.4.16",
+  "tag": "v0.4.16",
+  "filename": "LevelUp-NX-v0.4.16.nro",
+  "size": 21299081,
+  "sha256": "4d6f09151edbb889f99ab91b6e257e914290a5fd470e283b8a9d75998af598a6",
+  "published_at": "2026-12-17T12:13:47Z",
+  "changelog": "- 新增 1080p 准原生画质：画质档位现为 720p 超清 / 720p 准原生 / 1080p 超清 / 1080p 准原生四档；1080p 准原生画质 TV 模式更清晰，按 1.5 倍费率计费，有实力的玩家可以上；掌机模式建议选择 720p 准原生，1 倍费率。\n- 首页时间折算：大厅首页新增当前闲时/忙时余额折算显示，剩余可玩时间一目了然。\n- 余额不足提示：余额不足时弹出与官方一致的续费通知（含充值二维码与剩余时长提示），余额耗尽时结束游戏。",
   "mirrors": [
     {
       "name": "Cloudflare CDN (主节点 · 压缩)",
-      "url": "https://levelup.niujuyan.de5.net/releases/v0.4.15/LevelUp-NX-v0.4.15.nro.zst",
+      "url": "https://levelup.niujuyan.de5.net/releases/v0.4.16/LevelUp-NX-v0.4.16.nro.zst",
       "encoding": "zstd",
-      "download_size": 8819132
+      "download_size": 8835413
     },
     {
       "name": "GitHub 加速节点 1 (gh-proxy · 压缩)",
-      "url": "https://gh-proxy.com/https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.15/LevelUp-NX-v0.4.15.nro.zst",
+      "url": "https://gh-proxy.com/https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.16/LevelUp-NX-v0.4.16.nro.zst",
       "encoding": "zstd",
-      "download_size": 8819132
+      "download_size": 8835413
     },
     {
       "name": "GitHub 加速节点 2 (ghproxy.net · 压缩)",
-      "url": "https://ghproxy.net/https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.15/LevelUp-NX-v0.4.15.nro.zst",
+      "url": "https://ghproxy.net/https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.16/LevelUp-NX-v0.4.16.nro.zst",
       "encoding": "zstd",
-      "download_size": 8819132
+      "download_size": 8835413
     },
     {
       "name": "GitHub 官方直连 (压缩)",
-      "url": "https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.15/LevelUp-NX-v0.4.15.nro.zst",
+      "url": "https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.16/LevelUp-NX-v0.4.16.nro.zst",
       "encoding": "zstd",
-      "download_size": 8819132
+      "download_size": 8835413
     }
   ]
 }
