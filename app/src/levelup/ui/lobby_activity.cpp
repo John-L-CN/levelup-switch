@@ -505,15 +505,16 @@ std::string joinGameCategories(const std::vector<std::string>& cats) {
     return out;
 }
 
-std::string detectDisplayBadge(int handheldResolution) {
-    const int hhRes = normalizeHandheldResolution(handheldResolution);
+std::string detectDisplayBadge(int videoProfile) {
+    const auto [w, h] = resolveTargetResolution(false, videoProfile);
+    (void)w;
 #ifdef __SWITCH__
     if (appletGetOperationMode() == AppletOperationMode_Console) {
         return "底座 1080p60";
     }
-    return hhRes == AppConfig::kHandheldRes1080 ? "掌机 1080p60" : "掌机 720p60";
+    return h >= 1080 ? "掌机 1080p60" : "掌机 720p60";
 #else
-    return hhRes == AppConfig::kHandheldRes1080 ? "桌面 1080p60" : "桌面 720p60";
+    return h >= 1080 ? "桌面 1080p60" : "桌面 720p60";
 #endif
 }
 
@@ -575,6 +576,9 @@ LevelUpLobbyActivity::~LevelUpLobbyActivity() {
     }
     if (m_userInfoThread.joinable()) {
         m_userInfoThread.join();
+    }
+    if (m_qualitySyncThread.joinable()) {
+        m_qualitySyncThread.join();
     }
     if (m_favThread.joinable()) {
         m_favThread.join();
@@ -664,7 +668,7 @@ brls::View* LevelUpLobbyActivity::createContentView() {
     m_modeBadgeBox->setMarginRight(12.0f);
 
     m_modeBadge = new brls::Label();
-    m_modeBadge->setText(detectDisplayBadge(m_cfg.handheldResolution));
+    m_modeBadge->setText(detectDisplayBadge(m_cfg.videoProfile));
     m_modeBadge->setFontSize(12.5f);
     m_modeBadgeBox->addView(m_modeBadge);
     leftGroup->addView(m_modeBadgeBox);
@@ -910,15 +914,6 @@ brls::View* LevelUpLobbyActivity::createContentView() {
     m_creditBar->addView(m_creditSuffix);
 
     m_creditBar->registerClickAction([this](brls::View*) {
-        const auto now = std::chrono::steady_clock::now();
-        if (m_lastCreditTap.time_since_epoch().count() != 0 &&
-            std::chrono::duration_cast<std::chrono::milliseconds>(now - m_lastCreditTap).count() > 2500) {
-            m_creditTapCount = 0;
-        }
-        m_lastCreditTap = now;
-        if (++m_creditTapCount >= 20) {
-            m_qMenuUnlocked = true;
-        }
         brls::Application::notify("B站：牛巨眼 · 官方QQ群：1103495881");
         return true;
     });
@@ -1484,7 +1479,7 @@ void LevelUpLobbyActivity::updateHeaderUi() {
     const LobbyPalette& pal = currentLobbyPalette(m_isDarkTheme);
 
     if (m_modeBadge) {
-        m_modeBadge->setText(detectDisplayBadge(m_cfg.handheldResolution));
+        m_modeBadge->setText(detectDisplayBadge(m_cfg.videoProfile));
         m_modeBadge->setTextColor(pal.modeBadgeText);
     }
     if (m_modeBadgeBox) {
@@ -2345,7 +2340,7 @@ void LevelUpLobbyActivity::openGameDetailModal(const GameEntry& game) {
     std::snprintf(cfgBuf,
                   sizeof(cfgBuf),
                   "输出: %s  ·  HD震动: %s (%d%%)",
-                  detectDisplayBadge(m_cfg.handheldResolution).c_str(),
+                  detectDisplayBadge(m_cfg.videoProfile).c_str(),
                   m_cfg.rumbleEnabled ? "开" : "关",
                   m_cfg.rumbleStrength);
     auto* cfgLbl = new brls::Label();
@@ -3808,37 +3803,31 @@ void LevelUpLobbyActivity::openSettingsModal() {
 
     addSectionTitle("画面与音频", 10.0f);
 
-    const int resIdx =
-        normalizeHandheldResolution(m_cfg.handheldResolution) == AppConfig::kHandheldRes1080 ? 1 : 0;
-    auto* resCell = new AppleSelectorRow(
-        "掌机分辨率 (底座固定1080p)",
-        {"720p (省流量 6M/s)", "1080p (默认，12M/s超采样)"},
-        resIdx,
+    auto qualityCellHolder = std::make_shared<AppleSelectorRow*>(nullptr);
+    auto* qualityCell = new AppleSelectorRow(
+        "画质",
+        {"720p 高清 (1x)", "720p 类原生 (1x)", "1080p 高清 (1x)", "1080p 类原生 (1.5x)"},
+        normalizeVideoProfile(m_cfg.videoProfile),
         pal,
-        [this](int idx) {
-            m_cfg.handheldResolution =
-                (idx == 1) ? AppConfig::kHandheldRes1080 : AppConfig::kHandheldRes720;
-            m_store.saveConfig(m_cfg);
-            updateHeaderUi();
+        [this, qualityCellHolder](int idx) {
+            const int prev = normalizeVideoProfile(m_cfg.videoProfile);
+            const int next = normalizeVideoProfile(idx);
+            if (next == AppConfig::kQuality1080Native) {
+                brls::sync([this, qualityCellHolder, prev, next]() {
+                    brls::sync([this, qualityCellHolder, prev, next]() {
+                        openVideoProfileConfirmModal(next, [qualityCellHolder, prev]() {
+                            if (*qualityCellHolder) {
+                                (*qualityCellHolder)->setIndex(prev, false);
+                            }
+                        });
+                    });
+                });
+                return;
+            }
+            applyVideoProfile(next);
         });
-    list->addView(resCell);
-
-    if (m_qMenuUnlocked) {
-        const int effLevel = resolveEffectiveVideoLevel(
-            normalizeHandheldResolution(m_cfg.handheldResolution),
-            m_cfg.videoLevelOverride);
-        const int qIdx = (effLevel == 3) ? 1 : 0;
-        auto* qCell = new AppleSelectorRow(
-            "画质设置",
-            {"2", "3"},
-            qIdx,
-            pal,
-            [this](int idx) {
-                m_cfg.videoLevelOverride = (idx == 1) ? 3 : 2;
-                m_store.saveConfig(m_cfg);
-            });
-        list->addView(qCell);
-    }
+    *qualityCellHolder = qualityCell;
+    list->addView(qualityCell);
 
     auto* volCell = new AppleSliderRow(
         "串流音频音量",
@@ -4028,6 +4017,148 @@ void LevelUpLobbyActivity::openSettingsModal() {
     brls::Application::pushActivity(new TranslucentModalActivity(backdrop),
                                     brls::TransitionAnimation::NONE);
     brls::Application::giveFocus(autoUpdateCell);
+}
+
+void LevelUpLobbyActivity::applyVideoProfile(int profile) {
+    const int normalized = normalizeVideoProfile(profile);
+    m_cfg.videoProfile = normalized;
+    m_store.saveConfig(m_cfg);
+    updateHeaderUi();
+    logInfo("[Lobby] video profile=" + std::to_string(normalized));
+    syncVideoProfileAsync();
+}
+
+void LevelUpLobbyActivity::syncVideoProfileAsync() {
+    if (m_cfg.cred.sessionKey.empty()) {
+        return;
+    }
+    if (m_qualitySyncBusy.exchange(true)) {
+        return;
+    }
+    if (m_qualitySyncThread.joinable()) {
+        m_qualitySyncThread.join();
+    }
+
+    const std::string deviceId = m_cfg.deviceId;
+    const api::Credentials cred = m_cfg.cred;
+    const int choose = videoProfileBillingTier(m_cfg.videoProfile);
+    std::shared_ptr<std::atomic<bool>> alive = m_alive;
+    m_qualitySyncThread = std::thread([this, alive, deviceId, cred, choose]() {
+        api::Client client(deviceId, cred);
+        std::string err;
+        const bool ok = client.setUserConfig(0, choose, &err, &m_lobbyCancel);
+        if (!ok) {
+            logWarn("[Lobby] video profile sync failed: " + err);
+        }
+        m_qualitySyncBusy.store(false);
+        if (!alive->load()) {
+            return;
+        }
+        brls::sync([alive, ok]() {
+            if (!alive->load()) {
+                return;
+            }
+            if (!ok) {
+                brls::Application::notify("画质设置同步失败，启动游戏时会重试");
+            }
+        });
+    });
+}
+
+void LevelUpLobbyActivity::openVideoProfileConfirmModal(int nextProfile,
+                                                        std::function<void()> onCancel) {
+    const LobbyPalette& pal = currentLobbyPalette(m_isDarkTheme);
+
+    auto* backdrop = new brls::Box(brls::Axis::COLUMN);
+    backdrop->setJustifyContent(brls::JustifyContent::CENTER);
+    backdrop->setAlignItems(brls::AlignItems::CENTER);
+    backdrop->setBackgroundColor(pal.modalBackdrop);
+
+    auto* panel = new StyledSurfaceBox(brls::Axis::COLUMN);
+    panel->setWidth(560.0f);
+    panel->setHeight(brls::View::AUTO);
+    panel->setPadding(24.0f);
+    panel->setSurfaceRadius(20.0f);
+    panel->setSurfaceColors(pal.modalBg, pal.modalBorder);
+    panel->setSurfaceBorderWidth(1.0f);
+    panel->setSurfaceShadow(
+        true, pal.modalShadowInner, nvgRGBA(0, 0, 0, 0), 12.0f, 30.0f, 2.0f);
+    panel->setAlignItems(brls::AlignItems::STRETCH);
+
+    auto* title = new brls::Label();
+    title->setText("1080p 类原生 · 计费提示");
+    title->setFontSize(20.0f);
+    title->setTextColor(pal.inkPrimary);
+    title->setMarginBottom(10.0f);
+    panel->addView(title);
+
+    auto* body = new brls::Label();
+    body->setText(
+        "选择 1080p 类原生后，本账号将按 1.5 倍费率计费。\n"
+        "其余三档均按 1 倍费率计费。\n"
+        "切换后作用于后续启动的云游戏，是否继续？");
+    body->setFontSize(14.5f);
+    body->setSingleLine(false);
+    body->setTextColor(pal.inkSecondary);
+    body->setMarginBottom(18.0f);
+    panel->addView(body);
+
+    auto* btnRow = new brls::Box(brls::Axis::ROW);
+    btnRow->setJustifyContent(brls::JustifyContent::FLEX_END);
+    btnRow->setAlignItems(brls::AlignItems::CENTER);
+
+    auto closed = std::make_shared<std::atomic<bool>>(false);
+    auto close = [closed]() {
+        if (!closed->exchange(true)) {
+            brls::sync([]() {
+                brls::Application::popActivity(brls::TransitionAnimation::NONE);
+            });
+        }
+    };
+    auto cancelFn = std::make_shared<std::function<void()>>(std::move(onCancel));
+
+    auto* cancelBtn = new ApplePillButton(
+        "取消", AppleButtonTone::PrimaryWhenFocused, pal, 44.0f, 13.0f);
+    cancelBtn->setMinWidth(116.0f);
+    cancelBtn->setMarginRight(12.0f);
+    cancelBtn->registerClickAction([close, cancelFn](brls::View*) {
+        close();
+        if (cancelFn && *cancelFn) {
+            (*cancelFn)();
+        }
+        return true;
+    });
+    btnRow->addView(cancelBtn);
+
+    auto* confirmBtn = new ApplePillButton(
+        "确认切换 (1.5x)", AppleButtonTone::PrimaryWhenFocused, pal, 44.0f, 13.0f);
+    confirmBtn->setMinWidth(180.0f);
+    confirmBtn->registerClickAction([this, close, nextProfile](brls::View*) {
+        close();
+        applyVideoProfile(nextProfile);
+        return true;
+    });
+    btnRow->addView(confirmBtn);
+    panel->addView(btnRow);
+
+    backdrop->addView(panel);
+    backdrop->registerAction(
+        "返回",
+        brls::BUTTON_B,
+        [close, cancelFn](brls::View*) {
+            close();
+            if (cancelFn && *cancelFn) {
+                (*cancelFn)();
+            }
+            return true;
+        },
+        false,
+        false,
+        brls::SOUND_BACK);
+
+    brls::Application::pushActivity(
+        new TranslucentModalActivity(backdrop), brls::TransitionAnimation::NONE);
+    brls::Application::giveFocus(cancelBtn);
 }
 
 void LevelUpLobbyActivity::refreshUserInfoAsync() {

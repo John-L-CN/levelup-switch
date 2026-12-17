@@ -63,6 +63,7 @@ struct GameStartInfo {
     int64_t pkgName = 0;
     std::string userId;
     std::string gameName;
+    int resolution = 0;
     std::string rawJson;
 };
 
@@ -126,6 +127,10 @@ bool parseGameStartEnvelope(const nlohmann::json& data,
                             std::string_view rawDataJson,
                             GameStartInfo& out,
                             std::string* errOut = nullptr);
+bool parseUserConfigEnvelope(const nlohmann::json& data,
+                             int configId,
+                             int& outChoose,
+                             std::string* errOut = nullptr);
 bool parseGameListEnvelope(const nlohmann::json& data,
                            ListGamesResult& out,
                            std::string* errOut = nullptr);
@@ -190,6 +195,16 @@ class Client {
                           std::string* errOut = nullptr,
                           const std::atomic<bool>* cancel = nullptr,
                           long timeoutSec = 10) const;
+    bool getUserConfig(int configId,
+                       int& outChoose,
+                       std::string* errOut = nullptr,
+                       const std::atomic<bool>* cancel = nullptr,
+                       bool* outTransportError = nullptr) const;
+    bool setUserConfig(int configId,
+                       int choose,
+                       std::string* errOut = nullptr,
+                       const std::atomic<bool>* cancel = nullptr,
+                       bool* outTransportError = nullptr) const;
     bool startGame(std::string_view gameId,
                    GameStartInfo& out,
                    std::string* errOut = nullptr,

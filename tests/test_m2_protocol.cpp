@@ -83,6 +83,41 @@ int main() {
         assert(ui.mpMinutes() == 15);
     }
 
+    // 3b. startGame resolution + userconfig choose parsing
+    {
+        std::string err;
+        GameStartInfo si;
+        nlohmann::json startData = {
+            {"proData", "opaque"},
+            {"gameName", "Test Game"},
+            {"resolution", 1},
+            {"platformInfo", {{"userId", "u1"}, {"pkgName", 274}}},
+        };
+        assert(parseGameStartEnvelope(startData, startData.dump(), si, &err));
+        assert(si.resolution == 1);
+        assert(si.pkgName == 274 && si.userId == "u1");
+
+        auto legacyData = startData;
+        legacyData.erase("resolution");
+        GameStartInfo legacy;
+        assert(parseGameStartEnvelope(legacyData, "", legacy, &err));
+        assert(legacy.resolution == 0);
+
+        nlohmann::json cfgData;
+        cfgData["configList"] = nlohmann::json::array();
+        cfgData["configList"].push_back({{"configId", 0}, {"choose", 1}});
+        int choose = -1;
+        assert(parseUserConfigEnvelope(cfgData, 0, choose, &err));
+        assert(choose == 1);
+
+        cfgData["configList"][0]["choose"] = 0;
+        assert(parseUserConfigEnvelope(cfgData, 0, choose, &err));
+        assert(choose == 0);
+
+        assert(!parseUserConfigEnvelope(nlohmann::json::object(), 0, choose, &err));
+        assert(!parseUserConfigEnvelope(cfgData, 1, choose, &err));
+    }
+
     // 4. ProtoLite CGMessage + BuildLaunchGameProto + GameResource + AllocVPad + HeartbeatRsp
     {
         const auto devJson = buildDeviceInfoJson(1280, 720);

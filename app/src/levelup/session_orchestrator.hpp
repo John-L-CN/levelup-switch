@@ -29,6 +29,7 @@ struct SessionLaunchConfig {
     int height = 720;
     int maxFps = 60;
     int videoLevel = 3;
+    int billingTier = 0;
     bool vqFirst = true;
     bool rumbleEnabled = true;
     int rumbleStrengthPercent = 100;
