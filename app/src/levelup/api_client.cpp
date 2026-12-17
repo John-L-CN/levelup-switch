@@ -416,6 +416,9 @@ bool parseGameStartEnvelope(const nlohmann::json& data,
     out = GameStartInfo{};
     out.proData = data.value("proData", "");
     out.gameName = data.value("gameName", "");
+    if (data.contains("resolution") && data["resolution"].is_number_integer()) {
+        out.resolution = data["resolution"].get<int>() != 0 ? 1 : 0;
+    }
     out.rawJson = rawDataJson.empty() ? data.dump() : std::string(rawDataJson);
 
     if (data.contains("platformInfo") && data["platformInfo"].is_object()) {
@@ -431,6 +434,39 @@ bool parseGameStartEnvelope(const nlohmann::json& data,
         }
     }
     return !out.proData.empty();
+}
+
+bool parseUserConfigEnvelope(const nlohmann::json& data,
+                             int configId,
+                             int& outChoose,
+                             std::string* errOut) {
+    if (!data.is_object()) {
+        if (errOut) *errOut = "userconfig data is not object";
+        return false;
+    }
+    const nlohmann::json* list = nullptr;
+    if (data.contains("configList") && data["configList"].is_array()) {
+        list = &data["configList"];
+    } else if (data.contains("configs") && data["configs"].is_array()) {
+        list = &data["configs"];
+    }
+    if (!list) {
+        if (errOut) *errOut = "userconfig configList is missing";
+        return false;
+    }
+    for (const auto& item : *list) {
+        if (!item.is_object()) continue;
+        if (item.value("configId", -1) == configId) {
+            if (item.contains("choose") && item["choose"].is_number_integer()) {
+                outChoose = item["choose"].get<int>() != 0 ? 1 : 0;
+                return true;
+            }
+            if (errOut) *errOut = "userconfig choose is missing";
+            return false;
+        }
+    }
+    if (errOut) *errOut = "userconfig entry not found";
+    return false;
 }
 
 namespace {
@@ -738,6 +774,40 @@ bool Client::getPowerProducts(PowerProductsInfo& out,
         return false;
     }
     return parsePowerProductsEnvelope(data, out, errOut);
+}
+
+bool Client::getUserConfig(int configId,
+                           int& outChoose,
+                           std::string* errOut,
+                           const std::atomic<bool>* cancel,
+                           bool* outTransportError) const {
+    nlohmann::json data;
+    RequestOptions opts;
+    opts.timeoutSec = 10L;
+    opts.connectTimeoutSec = 6L;
+    opts.cancel = cancel;
+    nlohmann::json body;
+    body["configIds"] = nlohmann::json::array();
+    body["configIds"].push_back(configId);
+    if (!call("v1/app/userconfig/batchGet", body, &data, errOut, nullptr, opts,
+              outTransportError)) {
+        return false;
+    }
+    return parseUserConfigEnvelope(data, configId, outChoose, errOut);
+}
+
+bool Client::setUserConfig(int configId,
+                           int choose,
+                           std::string* errOut,
+                           const std::atomic<bool>* cancel,
+                           bool* outTransportError) const {
+    RequestOptions opts;
+    opts.timeoutSec = 10L;
+    opts.connectTimeoutSec = 6L;
+    opts.cancel = cancel;
+    const nlohmann::json body = {{"configId", configId}, {"choose", choose != 0 ? 1 : 0}};
+    return call("v1/app/userconfig/update", body, nullptr, errOut, nullptr, opts,
+                outTransportError);
 }
 
 bool Client::startGame(std::string_view gameId,

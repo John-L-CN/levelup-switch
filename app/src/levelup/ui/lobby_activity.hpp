@@ -12,6 +12,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -77,6 +78,9 @@ class LevelUpLobbyActivity : public brls::Activity {
     void openQuickMenuModal();
     void openPlayHistoryModal();
     void openSettingsModal();
+    void openVideoProfileConfirmModal(int nextProfile, std::function<void()> onCancel);
+    void applyVideoProfile(int profile);
+    void syncVideoProfileAsync();
     void openControlsGuideModal();
     void checkForUpdatesAsync(bool userInitiated);
     void openUpdateModal(const updater::UpdateManifest& manifest);
@@ -105,9 +109,6 @@ class LevelUpLobbyActivity : public brls::Activity {
     std::atomic<uint64_t> m_gridGeneration{0};
     bool m_needsGridRebuild = false;
     bool m_isDarkTheme = false;
-    int m_creditTapCount = 0;
-    std::chrono::steady_clock::time_point m_lastCreditTap{};
-    bool m_qMenuUnlocked = false;
 
     // Owned by Borealis View tree (valid while this Activity is alive)
     AmbientRootBox* m_root = nullptr;
@@ -159,6 +160,9 @@ class LevelUpLobbyActivity : public brls::Activity {
     std::atomic<bool> m_userInfoBusy{false};
     std::chrono::steady_clock::time_point m_lastUserInfoRefresh{};
     std::chrono::steady_clock::time_point m_nextUserInfoRefreshAllowed{};
+
+    std::thread m_qualitySyncThread;
+    std::atomic<bool> m_qualitySyncBusy{false};
 
     std::thread m_favThread;
     std::thread m_detailThread;

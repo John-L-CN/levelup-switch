@@ -382,7 +382,7 @@ std::pair<int, int> LevelUpStreamView::detectTargetResolution() const {
 #ifdef __SWITCH__
     docked = (appletGetOperationMode() == AppletOperationMode_Console);
 #endif
-    return resolveTargetResolution(docked, m_cfg.handheldResolution);
+    return resolveTargetResolution(docked, m_cfg.videoProfile);
 }
 
 void LevelUpStreamView::pollDockOperationMode() {
@@ -399,9 +399,11 @@ void LevelUpStreamView::pollDockOperationMode() {
     // 无论插/拔底座均统一维持 1080p 12M/s (level=2)，掌机端由 DKVideoRenderer 自动超采样下缩放。
     m_targetWidth = 1920;
     m_targetHeight = 1080;
-    m_orchestrator.setVideoLevel(2);
+    const int lv = videoProfileVideoLevel(m_cfg.videoProfile);
+    m_orchestrator.setVideoLevel(lv);
     logInfo("[StreamView] operation mode changed -> " +
-            std::string(docked ? "docked 1080p (level=2)" : "handheld 1080p supersample (level=2)"));
+            std::string(docked ? "docked 1080p" : "handheld 1080p supersample") +
+            " (level=" + std::to_string(lv) + ")");
 #endif
 }
 
@@ -427,8 +429,7 @@ void LevelUpStreamView::startSession() {
     m_lastDocked = isDocked;
     logInfo("[StreamView] target resolution " + std::to_string(m_targetWidth) + "x" +
             std::to_string(m_targetHeight) + " (mode=" + (isDocked ? "docked" : "handheld") +
-            ", handheldSetting=" +
-            std::to_string(normalizeHandheldResolution(m_cfg.handheldResolution)) + "p)");
+            ", profile=" + std::to_string(normalizeVideoProfile(m_cfg.videoProfile)) + ")");
 
     m_uiPhase = SessionPhase::Idle;
     m_uiStageText = "正在启动云游戏连接...";
@@ -455,7 +456,8 @@ void LevelUpStreamView::startSession() {
     lcfg.width = m_targetWidth;
     lcfg.height = m_targetHeight;
     lcfg.maxFps = 60;
-    lcfg.videoLevel = resolveEffectiveVideoLevel(m_targetHeight, m_cfg.videoLevelOverride);
+    lcfg.videoLevel = videoProfileVideoLevel(m_cfg.videoProfile);
+    lcfg.billingTier = videoProfileBillingTier(m_cfg.videoProfile);
     lcfg.vqFirst = m_cfg.vqFirst;
     lcfg.rumbleEnabled = m_cfg.rumbleEnabled;
     lcfg.rumbleStrengthPercent = m_cfg.rumbleStrength;

@@ -19,8 +19,8 @@ int main() {
     {
         auto c1 = store.loadConfig();
         assert(c1.deviceId.size() == 32);
-        // 掌机分辨率默认 1080p (2档 12M/s)
-        assert(c1.handheldResolution == AppConfig::kHandheldRes1080);
+        // 默认画质档位 1080p 高清 (1x)
+        assert(c1.videoProfile == AppConfig::kQuality1080High);
         assert(c1.touchMouseMode == AppConfig::kTouchMouseClick);
         assert(c1.vqFirst == true);
         assert(c1.rumbleEnabled == true && c1.rumbleStrength == 100);
@@ -30,8 +30,7 @@ int main() {
         c1.cred.userId = 4242;
         c1.cred.nickName = "SwitchTester";
         c1.rumbleStrength = 75;
-        c1.videoLevel = 4; // 旧配置里的档位必须被忽略
-        c1.handheldResolution = AppConfig::kHandheldRes1080;
+        c1.videoProfile = AppConfig::kQuality1080Native;
         c1.touchMouseMode = AppConfig::kTouchMouseTrackpad;
         c1.vqFirst = false;
         assert(store.saveConfig(c1));
@@ -40,8 +39,7 @@ int main() {
         assert(c2.deviceId == c1.deviceId);
         assert(c2.cred.sessionKey == "s1" && c2.cred.userId == 4242);
         assert(c2.rumbleStrength == 75 && c2.vqFirst == false);
-        assert(c2.videoLevel == AppConfig::kFixedVideoLevel);
-        assert(c2.handheldResolution == AppConfig::kHandheldRes1080);
+        assert(c2.videoProfile == AppConfig::kQuality1080Native);
         assert(c2.touchMouseMode == AppConfig::kTouchMouseTrackpad);
 
         // 第三种触屏鼠标模式：鼠标锁定（2）持久化和越界值回落
@@ -52,7 +50,16 @@ int main() {
         auto cLocked = store.loadConfig();
         assert(cLocked.touchMouseMode == AppConfig::kTouchMouseLocked);
 
-        // 非法数字或类型错误的 handheldResolution 回落到 1080p，且不破坏其余字段
+        // 旧版 handheldResolution 迁移：720 -> 720p高清，其余 -> 1080p高清
+        {
+            std::ofstream ofs(store.configPath(), std::ios::binary | std::ios::trunc);
+            ofs << R"({"deviceId":")" << c1.deviceId
+                << R"(","sessionKey":"s1","handheldResolution":720})";
+        }
+        auto cLegacy720 = store.loadConfig();
+        assert(cLegacy720.videoProfile == AppConfig::kQuality720High);
+
+        // 非法数字或类型错误的 handheldResolution 回落到 1080p高清，且不破坏其余字段
         {
             std::ofstream ofs(store.configPath(), std::ios::binary | std::ios::trunc);
             ofs << R"({"deviceId":")" << c1.deviceId
@@ -60,7 +67,7 @@ int main() {
         }
         auto cBadInt = store.loadConfig();
         assert(cBadInt.deviceId == c1.deviceId && cBadInt.cred.sessionKey == "s1");
-        assert(cBadInt.handheldResolution == AppConfig::kHandheldRes1080);
+        assert(cBadInt.videoProfile == AppConfig::kQuality1080High);
 
         {
             std::ofstream ofs(store.configPath(), std::ios::binary | std::ios::trunc);
@@ -69,14 +76,42 @@ int main() {
         }
         auto cBadType = store.loadConfig();
         assert(cBadType.deviceId == c1.deviceId && cBadType.cred.sessionKey == "s1");
-        assert(cBadType.handheldResolution == AppConfig::kHandheldRes1080);
+        assert(cBadType.videoProfile == AppConfig::kQuality1080High);
 
-        // 底座固定 1920x1080，掌机按设置走 720p / 1080p
-        assert((resolveTargetResolution(true, 720) == std::pair<int, int>{1920, 1080}));
-        assert((resolveTargetResolution(true, 1080) == std::pair<int, int>{1920, 1080}));
-        assert((resolveTargetResolution(false, 720) == std::pair<int, int>{1280, 720}));
-        assert((resolveTargetResolution(false, 1080) == std::pair<int, int>{1920, 1080}));
-        assert((resolveTargetResolution(false, 999) == std::pair<int, int>{1920, 1080}));
+        // 四档画质映射：底座固定 1080p，掌机按档位；仅 1080p 类原生为 1.5x 档
+        assert(normalizeVideoProfile(AppConfig::kQuality720High) == AppConfig::kQuality720High);
+        assert(normalizeVideoProfile(AppConfig::kQuality720Native) == AppConfig::kQuality720Native);
+        assert(normalizeVideoProfile(AppConfig::kQuality1080High) == AppConfig::kQuality1080High);
+        assert(normalizeVideoProfile(AppConfig::kQuality1080Native) == AppConfig::kQuality1080Native);
+        assert(normalizeVideoProfile(-1) == AppConfig::kQualityDefault);
+        assert(normalizeVideoProfile(4) == AppConfig::kQualityDefault);
+
+        assert((resolveTargetResolution(true, AppConfig::kQuality720High) ==
+                std::pair<int, int>{1920, 1080}));
+        assert((resolveTargetResolution(true, AppConfig::kQuality1080Native) ==
+                std::pair<int, int>{1920, 1080}));
+        assert((resolveTargetResolution(false, AppConfig::kQuality720High) ==
+                std::pair<int, int>{1280, 720}));
+        assert((resolveTargetResolution(false, AppConfig::kQuality720Native) ==
+                std::pair<int, int>{1280, 720}));
+        assert((resolveTargetResolution(false, AppConfig::kQuality1080High) ==
+                std::pair<int, int>{1920, 1080}));
+        assert((resolveTargetResolution(false, AppConfig::kQuality1080Native) ==
+                std::pair<int, int>{1920, 1080}));
+
+        assert(videoProfileVideoLevel(AppConfig::kQuality720High) == 2);
+        assert(videoProfileVideoLevel(AppConfig::kQuality720Native) == 3);
+        assert(videoProfileVideoLevel(AppConfig::kQuality1080High) == 2);
+        assert(videoProfileVideoLevel(AppConfig::kQuality1080Native) == 3);
+        assert(!videoProfileIsNative(AppConfig::kQuality720High));
+        assert(videoProfileIsNative(AppConfig::kQuality720Native));
+        assert(!videoProfileIsNative(AppConfig::kQuality1080High));
+        assert(videoProfileIsNative(AppConfig::kQuality1080Native));
+
+        assert(videoProfileBillingTier(AppConfig::kQuality720High) == 0);
+        assert(videoProfileBillingTier(AppConfig::kQuality720Native) == 0);
+        assert(videoProfileBillingTier(AppConfig::kQuality1080High) == 0);
+        assert(videoProfileBillingTier(AppConfig::kQuality1080Native) == 1);
 
         // ABXY 三档布局归一化、语义判定、持久化及旧字段迁移
         assert(normalizeAbxyLayoutMode(AppConfig::kAbxySwitch) == AppConfig::kAbxySwitch);
@@ -158,7 +193,7 @@ int main() {
     // 5. Corrupted / null-typed games_library.json must not throw, falls back to bundled romfs
     {
         std::ofstream ofs(store.libraryCachePath(), std::ios::binary | std::ios::trunc);
-        ofs << R"({"categories":[{"id":1,"name":null}],"games":[{"gid":null,"gameId":"bad","gameName":123}]})";
+        ofs << R"({"categories":[{"id":1,"name":null}],"games":[{"gid":null,"gameId":null,"gameName":123}]})";
         ofs.close();
         const auto lib = store.loadLibrary();
         assert(lib.games.size() == 238);

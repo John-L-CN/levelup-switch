@@ -1087,6 +1087,8 @@ enum class AppleButtonTone {
     Primary,
     Secondary,
     Destructive,
+    /// 中性色未聚焦，获得焦点后才变为强调蓝（用于同一组选项按钮，避免默认蓝底误导焦点）。
+    PrimaryWhenFocused,
 };
 
 class ApplePillButton : public StyledSurfaceBox {
@@ -1144,7 +1146,18 @@ class ApplePillButton : public StyledSurfaceBox {
 
     void applyTone(AppleButtonTone tone, const LobbyPalette& pal) {
         setSurfaceShadow(false, nvgRGBA(0, 0, 0, 0));
-        if (tone == AppleButtonTone::Primary) {
+        if (tone == AppleButtonTone::PrimaryWhenFocused) {
+            const NVGcolor focusBorder =
+                pal.isDark ? nvgRGBA(135, 206, 255, 245) : nvgRGBA(0, 74, 185, 235);
+            setSurfaceColors(pal.surfacePill, pal.surfacePillBorder, focusBorder);
+            setFocusBackgroundColor(pal.accent);
+            setInnerFocusRing(
+                true, pal.isDark ? nvgRGBA(255, 255, 255, 120) : nvgRGBA(255, 255, 255, 165));
+            setFocusElevation(true, 0.0f, 1.0f, 1.8f, nvgRGBA(0, 0, 0, 0));
+            if (m_label) {
+                setFocusAccentLabel(m_label, pal.inkPrimary, nvgRGB(255, 255, 255));
+            }
+        } else if (tone == AppleButtonTone::Primary) {
             setSurfaceColors(
                 pal.accent,
                 nvgRGBA(0, 0, 0, 0),

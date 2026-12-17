@@ -304,9 +304,11 @@ std::vector<GameEntry> matchGames(const std::vector<GameEntry>& games, std::stri
     return out;
 }
 
-int normalizeHandheldResolution(int res) {
-    return res == AppConfig::kHandheldRes720 ? AppConfig::kHandheldRes720
-                                             : AppConfig::kHandheldRes1080;
+int normalizeVideoProfile(int profile) {
+    if (profile >= AppConfig::kQuality720High && profile <= AppConfig::kQuality1080Native) {
+        return profile;
+    }
+    return AppConfig::kQualityDefault;
 }
 
 int normalizeTouchMouseMode(int mode) {
@@ -341,11 +343,30 @@ int normalizeGyroSensitivity(int percent) {
     return std::clamp(percent, 25, 300);
 }
 
-std::pair<int, int> resolveTargetResolution(bool docked, int handheldResolution) {
-    if (docked || normalizeHandheldResolution(handheldResolution) == AppConfig::kHandheldRes1080) {
+std::pair<int, int> resolveTargetResolution(bool docked, int videoProfile) {
+    const int profile = normalizeVideoProfile(videoProfile);
+    if (docked || profile == AppConfig::kQuality1080High ||
+        profile == AppConfig::kQuality1080Native) {
         return {1920, 1080};
     }
     return {1280, 720};
+}
+
+int videoProfileVideoLevel(int videoProfile) {
+    const int profile = normalizeVideoProfile(videoProfile);
+    if (profile == AppConfig::kQuality720Native || profile == AppConfig::kQuality1080Native) {
+        return 3;
+    }
+    return 2;
+}
+
+int videoProfileBillingTier(int videoProfile) {
+    return normalizeVideoProfile(videoProfile) == AppConfig::kQuality1080Native ? 1 : 0;
+}
+
+bool videoProfileIsNative(int videoProfile) {
+    const int profile = normalizeVideoProfile(videoProfile);
+    return profile == AppConfig::kQuality720Native || profile == AppConfig::kQuality1080Native;
 }
 
 Store::Store(std::string rootDir, std::string romfsLibraryPath)
@@ -435,13 +456,15 @@ AppConfig Store::loadConfig() const {
                 cfg.cred.mobile = j.value("mobile", "");
                 cfg.lpUuid = j.value("lpUuid", "");
                 cfg.lastPkgName = j.value("lastPkgName", int64_t{0});
-                const int vlOv = j.value("vlOverride", 0);
-                cfg.videoLevelOverride = (vlOv == 2 || vlOv == 3) ? vlOv : 0;
-                int hhRes = AppConfig::kHandheldRes1080;
-                if (j.contains("handheldResolution") && j["handheldResolution"].is_number_integer()) {
-                    hhRes = j["handheldResolution"].get<int>();
+                cfg.videoProfile = AppConfig::kQualityDefault;
+                if (j.contains("videoProfile") && j["videoProfile"].is_number_integer()) {
+                    cfg.videoProfile = normalizeVideoProfile(j["videoProfile"].get<int>());
+                } else if (j.contains("handheldResolution") &&
+                           j["handheldResolution"].is_number_integer()) {
+                    cfg.videoProfile = j["handheldResolution"].get<int>() == 720
+                                           ? AppConfig::kQuality720High
+                                           : AppConfig::kQuality1080High;
                 }
-                cfg.handheldResolution = normalizeHandheldResolution(hhRes);
                 cfg.vqFirst = j.value("vqFirst", true);
                 cfg.rumbleEnabled = j.value("rumbleEnabled", true);
                 cfg.rumbleStrength = std::clamp(j.value("rumbleStrength", 100), 0, 100);
@@ -497,8 +520,7 @@ bool Store::saveConfig(const AppConfig& cfg) const {
         {"mobile", cfg.cred.mobile},
         {"lpUuid", cfg.lpUuid},
         {"lastPkgName", cfg.lastPkgName},
-        {"vlOverride", (cfg.videoLevelOverride == 2 || cfg.videoLevelOverride == 3) ? cfg.videoLevelOverride : 0},
-        {"handheldResolution", normalizeHandheldResolution(cfg.handheldResolution)},
+        {"videoProfile", normalizeVideoProfile(cfg.videoProfile)},
         {"vqFirst", cfg.vqFirst},
         {"rumbleEnabled", cfg.rumbleEnabled},
         {"rumbleStrength", std::clamp(cfg.rumbleStrength, 0, 100)},

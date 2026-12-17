@@ -508,10 +508,43 @@ void SessionOrchestrator::runLifecycle(SessionLaunchConfig cfg) {
         return;
     }
 
-    // 2. startGame -> proData + pkgName (never hold m_compMu across network I/O!)
+    // 2. 先写入账号档位，startGame 返回的 resolution 才是本局实际生效的档位。
+    setPhase(SessionPhase::StartingGame, "同步画质配置...");
+    std::string err;
+    {
+        bool transportErr = false;
+        bool synced = localApi->setUserConfig(
+            0, cfg.billingTier, &err, &m_stopRequested, &transportErr);
+        if (!synced && !aborted() &&
+            (transportErr || isLikelyTransientNetworkError(err))) {
+            logWarn("[Session] account config sync transient error (" + err +
+                    "), retrying once");
+            WaitNetworkPolicy retryNetPolicy;
+            retryNetPolicy.maxWaitMs = 5000;
+            retryNetPolicy.postResumeGuardWindowMs = 0;
+            if (waitForNetworkReady(retryNetPolicy, &m_stopRequested) == WaitNetworkStatus::Ready &&
+                sleepInterruptible(700) && !aborted()) {
+                err.clear();
+                transportErr = false;
+                synced = localApi->setUserConfig(
+                    0, cfg.billingTier, &err, &m_stopRequested, &transportErr);
+            }
+        }
+        if (aborted()) {
+            return;
+        }
+        if (!synced) {
+            setPhase(SessionPhase::Failed, "画质配置同步失败", err);
+            return;
+        }
+    }
+    if (!sleepInterruptible(250) || aborted()) {
+        return;
+    }
+
+    // 3. startGame -> proData + pkgName (never hold m_compMu across network I/O!)
     setPhase(SessionPhase::StartingGame, "申请云端游戏实例 (startGame)...");
     api::GameStartInfo startInfo;
-    std::string err;
     {
         bool transportErr = false;
         bool started = localApi->startGame(
@@ -558,8 +591,25 @@ void SessionOrchestrator::runLifecycle(SessionLaunchConfig cfg) {
     m_gameStarted.store(true);
     m_pkgName.store(startInfo.pkgName);
     writePendingRelease(cfg.gameId, startInfo.pkgName);
+    const int actualTier = startInfo.resolution == 1 ? 1 : 0;
+    if (actualTier != (cfg.billingTier == 1 ? 1 : 0)) {
+        logWarn("[Session] startGame tier mismatch expected=" +
+                std::to_string(cfg.billingTier) + " got=" + std::to_string(actualTier) +
+                " resolution=" + std::to_string(startInfo.resolution));
+        std::string stopErr;
+        const bool released =
+            localApi->stopGame(cfg.gameId, &stopErr, &m_stopRequested, 10L, false);
+        if (released) {
+            m_gameStarted.store(false);
+            clearPendingRelease();
+        }
+        setPhase(SessionPhase::Failed, "画质档位校验失败",
+                 "云端返回的档位与所选画质不一致，请重试");
+        return;
+    }
     logInfo("[Session] startGame OK pkg=" + std::to_string(startInfo.pkgName) +
-            " user=" + startInfo.userId);
+            " user=" + startInfo.userId + " tier=" + std::to_string(actualTier) +
+            " videoLevel=" + std::to_string(cfg.videoLevel));
     if (aborted()) return;
 
     const std::string devInfo = ytcx::buildDeviceInfoJson(cfg.width, cfg.height);
