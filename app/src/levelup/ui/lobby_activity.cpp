@@ -959,6 +959,8 @@ brls::View* LevelUpLobbyActivity::createContentView() {
         if (wokeNow) {
             m_seenResumeEpoch = resumeEpoch();
             m_nextUserInfoRefreshAllowed = now + std::chrono::seconds(4);
+            levelup::setBackgroundSuspendAllowed(true);
+            levelup::syncFrameLimiter();
             logInfo("[Lobby] system wake detected (epoch=" + std::to_string(m_seenResumeEpoch) +
                     "), deferring background poll 4s");
             input::zeroAllVibrationDevices("lobby-wake");
@@ -1128,6 +1130,9 @@ void LevelUpLobbyActivity::applyChromeTheme() {
 }
 
 void LevelUpLobbyActivity::onResume() {
+    // 回到大厅时确保恢复 SuspendHomeSleep 与 vsync，防止长休眠唤醒丢失焦点事件后卡在 2fps。
+    levelup::setBackgroundSuspendAllowed(true);
+    levelup::syncFrameLimiter();
     // 回到大厅时把震动归零一次：上一局串流的强度、或 borealis clearVibration() 在
     // 手柄 style 变化时误写的满幅，都会让手柄在大厅里一直震。
     input::zeroAllVibrationDevices("lobby-resume");
