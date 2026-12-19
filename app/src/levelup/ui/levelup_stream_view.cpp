@@ -263,13 +263,38 @@ LevelUpStreamView::LevelUpStreamView(GameEntry game,
             return;
         }
         m_backgroundLostTime = {};
-        logInfo("[StreamView] background keepalive timeout (5m): disconnecting back to lobby");
-        if (m_overlayOpen || m_errorDialogOpen) {
-            m_overlayOpen = false;
-            m_errorDialogOpen = false;
-            brls::Application::popActivity(brls::TransitionAnimation::NONE);
+        if (m_timeoutDisconnecting) {
+            return;
         }
-        exitStream();
+        m_timeoutDisconnecting = true;
+        logInfo("[StreamView] background keepalive timeout (5m): disconnecting back to lobby");
+        // Defer popActivity/exitStream outside runLoopEvent.fire() so ~LevelUpStreamView()
+        // never unsubscribes m_runLoopSub while brls::Event::fire() iterates its std::list.
+        std::shared_ptr<std::atomic<bool>> alive = m_alive;
+        brls::sync([this, alive]() {
+            if (!alive->load() || m_exiting || m_popRequested) {
+                return;
+            }
+            if (m_overlayOpen || m_errorDialogOpen || m_renewalDialogOpen) {
+                if (m_overlayOpen) {
+                    if (m_overlayAlive) {
+                        m_overlayAlive->store(false);
+                    }
+                    if (m_consumeCancel) {
+                        m_consumeCancel->store(true);
+                    }
+                    m_sessionTimeValue = nullptr;
+                    m_sessionConsumeValue = nullptr;
+                    m_sessionDurationSynced = false;
+                    m_sessionShownTotalSec = -1;
+                }
+                m_overlayOpen = false;
+                m_errorDialogOpen = false;
+                m_renewalDialogOpen = false;
+                brls::Application::popActivity(brls::TransitionAnimation::NONE);
+            }
+            exitStream();
+        });
     });
 
     registerAction(
