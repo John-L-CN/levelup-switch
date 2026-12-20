@@ -133,6 +133,7 @@ AVFrame* AVFrameQueue::pop(bool* consumed) {
 
     if (lowLatencyLatestWins) {
         if (queue.empty()) {
+            consecutiveBacklogPops = 0;
             if (bufferFrame) {
                 fakeFrameUsedStat++;
                 emptyQueueStat++;
@@ -140,16 +141,36 @@ AVFrame* AVFrameQueue::pop(bool* consumed) {
             return bufferFrame;
         }
 
-        // Latest-Frame-Wins: drop any stale queued frames and present the freshest decoded frame immediately.
+        // Smart Latest-Frame-Wins:
+        // - No startup buffering: present immediately when queue has 1 frame.
+        // - If queue has 2 frames due to a single +/-3ms jitter/VSync phase miss, play front
+        //   smoothly instead of causing a "freeze 1 frame + jump 2 frames" stutter.
+        // - Only drop stale frames when queue >= 3 or backlog (>= 2) persists for 3+ VSyncs.
+        bool dropToLatest = false;
+        if (queue.size() >= 3) {
+            dropToLatest = true;
+            consecutiveBacklogPops = 0;
+        } else if (queue.size() == 2) {
+            consecutiveBacklogPops++;
+            if (consecutiveBacklogPops >= 3) {
+                dropToLatest = true;
+                consecutiveBacklogPops = 0;
+            }
+        } else {
+            consecutiveBacklogPops = 0;
+        }
+
         recycleFrame(freeQueue, bufferFrame);
         std::chrono::steady_clock::time_point pickedEnqueueTime = now;
-        while (queue.size() > 1) {
-            AVFrame* dropped = queue.front();
-            queue.pop();
-            if (!enqueueTimes.empty()) enqueueTimes.pop();
-            recycleFrame(freeQueue, dropped);
-            framesDroppedStat++;
-            pacingSkipStat++;
+        if (dropToLatest) {
+            while (queue.size() > 1) {
+                AVFrame* dropped = queue.front();
+                queue.pop();
+                if (!enqueueTimes.empty()) enqueueTimes.pop();
+                recycleFrame(freeQueue, dropped);
+                framesDroppedStat++;
+                pacingSkipStat++;
+            }
         }
         bufferFrame = queue.front();
         queue.pop();
@@ -324,12 +345,14 @@ void AVFrameQueue::configure(
     frameCredit = 0.0;
     startupBuffering = true;
     playoutResyncNeeded = true;
+    consecutiveBacklogPops = 0;
     renderQueueWaitEmaUs = 0;
 }
 
 void AVFrameQueue::setLowLatencyMode(bool enabled) {
     std::lock_guard<std::mutex> lock(m_mutex);
     lowLatencyLatestWins = enabled;
+    consecutiveBacklogPops = 0;
     if (enabled) {
         targetBufferedFrames = 0;
         startupBuffering = false;
@@ -566,5 +589,6 @@ void AVFrameQueue::cleanup() {
     queue = {};
     enqueueTimes = {};
     freeQueue = {};
+    consecutiveBacklogPops = 0;
     renderQueueWaitEmaUs = 0;
 }

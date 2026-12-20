@@ -59,6 +59,7 @@ private:
     bool transferOwnership = false;
     bool lowLatencyLatestWins = false;
     size_t targetBufferedFrames = 0;
+    size_t consecutiveBacklogPops = 0;
     uint64_t renderQueueWaitEmaUs = 0;
     int streamFps = 0;
     std::chrono::nanoseconds adaptiveFrameInterval{0};
