@@ -66,30 +66,14 @@ std::string formatCompactHud(const SessionStatsSnapshot& snap,
         std::snprintf(netBuf, sizeof(netBuf), "RTT --");
     }
 
-    char decBuf[64];
+    char decBuf[32];
     if (snap.video.decodedFrames > 0) {
-        const double decMs = static_cast<double>(snap.video.decodeTimeUs) / 1000.0;
-        const double qWaitMs =
-            static_cast<double>(snap.video.decodeQueueWaitUs + snap.video.renderQueueWaitUs) / 1000.0;
         std::snprintf(decBuf,
                       sizeof(decBuf),
-                      "解码 %.1fms | 排队 %.1fms(q%u)",
-                      decMs,
-                      qWaitMs,
-                      snap.video.renderQueueSize);
+                      "解码 %.1fms",
+                      static_cast<double>(snap.video.decodeTimeUs) / 1000.0);
     } else {
         std::snprintf(decBuf, sizeof(decBuf), "解码 --");
-    }
-
-    char inBuf[48];
-    if (snap.inputPerf.pollIntervalUs > 0) {
-        std::snprintf(inBuf,
-                      sizeof(inBuf),
-                      "输入 %.1fms/%.1fms",
-                      static_cast<double>(snap.inputPerf.inputToSendUs) / 1000.0,
-                      static_cast<double>(snap.inputPerf.pollIntervalUs) / 1000.0);
-    } else {
-        std::snprintf(inBuf, sizeof(inBuf), "输入 --");
     }
 
     char lossBuf[48];
@@ -106,17 +90,16 @@ std::string formatCompactHud(const SessionStatsSnapshot& snap,
                       pct);
     }
 
-    char buf[320];
+    char buf[256];
     std::snprintf(buf,
                   sizeof(buf),
-                  "%dx%d | %.1ffps | %s | %s | %s | %s | %s",
+                  "%dx%d | %.1ffps | %s | %s | %s | %s",
                   w,
                   h,
                   std::max(0.0, fps),
                   bwBuf,
                   netBuf,
                   decBuf,
-                  inBuf,
                   lossBuf);
     return buf;
 }

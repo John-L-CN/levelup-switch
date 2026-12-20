@@ -189,9 +189,8 @@ void VideoPipeline::start(int initialWidth, int initialHeight, int targetFps) {
     m_width.store(initialWidth);
 
 #if defined(__SWITCH__) && !defined(LEVELUP_HOST_TEST) && defined(BOREALIS_USE_DEKO3D)
-    // Low-latency Latest-Frame-Wins mode: eliminate 1-2 frame startup/FIFO buffering in AVFrameHolder.
-    Settings::instance().set_frames_queue_size(1);
-    AVFrameHolder::instance().prepare(targetFps > 0 ? targetFps : 60, true, 4, true);
+    Settings::instance().set_frames_queue_size(2);
+    AVFrameHolder::instance().prepare(targetFps > 0 ? targetFps : 60, true, 6, false);
 #else
     (void)targetFps;
 #endif
