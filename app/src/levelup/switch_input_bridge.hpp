@@ -221,6 +221,13 @@ class TouchMouseProcessor {
     int64_t m_downTimeMs = 0;
 };
 
+struct InputPerfSnapshot {
+    uint32_t pollIntervalUs = 0;
+    uint32_t inputToSendUs = 0;
+    uint32_t maxPollGapUs = 0;
+    uint64_t packetsSent = 0;
+};
+
 class SwitchInputBridge {
   public:
     using SendPacketFn = std::function<bool(const std::vector<uint8_t>& pkt)>;
@@ -264,6 +271,7 @@ class SwitchInputBridge {
     bool swapAbXy() const { return m_swapAbXy.load(); }
     TouchMouseMode touchMouseMode() const { return m_touchMouseMode.load(); }
     uint32_t nextSeq() { return m_seq.fetch_add(1) + 1; }
+    InputPerfSnapshot perfStats() const;
 
   private:
     void workerLoop();
@@ -288,6 +296,10 @@ class SwitchInputBridge {
     std::atomic<int> m_gyroSensitivityPercent{100};
     std::atomic<bool> m_gyroInvertY{false};
     std::atomic<uint32_t> m_seq{0};
+    std::atomic<uint32_t> m_pollIntervalUs{0};
+    std::atomic<uint32_t> m_inputToSendUs{0};
+    std::atomic<uint32_t> m_maxPollGapUs{0};
+    std::atomic<uint64_t> m_packetsSent{0};
 
     std::mutex m_overlayRectMu;
     bool m_overlayButtonsVisible = false;

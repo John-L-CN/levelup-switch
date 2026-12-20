@@ -69,16 +69,19 @@ bool AVFrameQueue::push(AVFrame* item) {
         return false;
     }
 
+    const auto now = std::chrono::steady_clock::now();
     queue.push(queuedFrame);
-    recordArrivalLocked(std::chrono::steady_clock::now());
+    enqueueTimes.push(now);
+    recordArrivalLocked(now);
     pushesSincePop++;
     maxPushBurstStat = std::max(maxPushBurstStat, pushesSincePop);
 
     if (queue.size() > limit) {
-        const size_t keepFrames = targetBufferedFrames + 1;
+        const size_t keepFrames = lowLatencyLatestWins ? 1 : (targetBufferedFrames + 1);
         while (queue.size() > keepFrames) {
             AVFrame* droppedFrame = queue.front();
             queue.pop();
+            if (!enqueueTimes.empty()) enqueueTimes.pop();
             recycleFrame(freeQueue, droppedFrame);
             framesDroppedStat++;
             overflowDropStat++;
@@ -126,6 +129,42 @@ AVFrame* AVFrameQueue::pop(bool* consumed) {
             averageDrawInterval =
                 (averageDrawInterval * 15 + drawInterval) / 16;
         }
+    }
+
+    if (lowLatencyLatestWins) {
+        if (queue.empty()) {
+            if (bufferFrame) {
+                fakeFrameUsedStat++;
+                emptyQueueStat++;
+            }
+            return bufferFrame;
+        }
+
+        // Latest-Frame-Wins: drop any stale queued frames and present the freshest decoded frame immediately.
+        recycleFrame(freeQueue, bufferFrame);
+        std::chrono::steady_clock::time_point pickedEnqueueTime = now;
+        while (queue.size() > 1) {
+            AVFrame* dropped = queue.front();
+            queue.pop();
+            if (!enqueueTimes.empty()) enqueueTimes.pop();
+            recycleFrame(freeQueue, dropped);
+            framesDroppedStat++;
+            pacingSkipStat++;
+        }
+        bufferFrame = queue.front();
+        queue.pop();
+        if (!enqueueTimes.empty()) {
+            pickedEnqueueTime = enqueueTimes.front();
+            enqueueTimes.pop();
+        }
+        const auto waitUs = std::chrono::duration_cast<std::chrono::microseconds>(now - pickedEnqueueTime).count();
+        const uint64_t sampleUs = static_cast<uint64_t>(std::clamp<int64_t>(waitUs, 0, 999999));
+        renderQueueWaitEmaUs = (renderQueueWaitEmaUs == 0) ? sampleUs : ((renderQueueWaitEmaUs * 7ULL + sampleUs) / 8ULL);
+        if (consumed) {
+            *consumed = true;
+        }
+        localClockPacedFrameStat++;
+        return bufferFrame;
     }
 
     if (startupBuffering && queue.size() <= targetBufferedFrames) {
@@ -223,9 +262,14 @@ AVFrame* AVFrameQueue::pop(bool* consumed) {
     const size_t consumeCount = std::min(queue.size(), dueFrames);
 
     recycleFrame(freeQueue, bufferFrame);
+    std::chrono::steady_clock::time_point pickedEnqueueTime = now;
     for (size_t i = 0; i < consumeCount; i++) {
         AVFrame* item = queue.front();
         queue.pop();
+        if (!enqueueTimes.empty()) {
+            pickedEnqueueTime = enqueueTimes.front();
+            enqueueTimes.pop();
+        }
 
         if (i + 1 < consumeCount) {
             recycleFrame(freeQueue, item);
@@ -235,6 +279,9 @@ AVFrame* AVFrameQueue::pop(bool* consumed) {
             bufferFrame = item;
         }
     }
+    const auto waitUs = std::chrono::duration_cast<std::chrono::microseconds>(now - pickedEnqueueTime).count();
+    const uint64_t sampleUs = static_cast<uint64_t>(std::clamp<int64_t>(waitUs, 0, 999999));
+    renderQueueWaitEmaUs = (renderQueueWaitEmaUs == 0) ? sampleUs : ((renderQueueWaitEmaUs * 7ULL + sampleUs) / 8ULL);
 
     if (consumed) {
         *consumed = true;
@@ -277,6 +324,27 @@ void AVFrameQueue::configure(
     frameCredit = 0.0;
     startupBuffering = true;
     playoutResyncNeeded = true;
+    renderQueueWaitEmaUs = 0;
+}
+
+void AVFrameQueue::setLowLatencyMode(bool enabled) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    lowLatencyLatestWins = enabled;
+    if (enabled) {
+        targetBufferedFrames = 0;
+        startupBuffering = false;
+        playoutResyncNeeded = false;
+    }
+}
+
+uint32_t AVFrameQueue::getRenderQueueWaitUs() const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return static_cast<uint32_t>(renderQueueWaitEmaUs);
+}
+
+bool AVFrameQueue::isLowLatencyMode() const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return lowLatencyLatestWins;
 }
 
 size_t AVFrameQueue::size() const {
@@ -367,16 +435,19 @@ bool AVFrameQueue::pushTransferredLocked(AVFrame* item) {
         return false;
     }
 
+    const auto now = std::chrono::steady_clock::now();
     queue.push(item);
-    recordArrivalLocked(std::chrono::steady_clock::now());
+    enqueueTimes.push(now);
+    recordArrivalLocked(now);
     pushesSincePop++;
     maxPushBurstStat = std::max(maxPushBurstStat, pushesSincePop);
 
     if (queue.size() > limit) {
-        const size_t keepFrames = targetBufferedFrames + 1;
+        const size_t keepFrames = lowLatencyLatestWins ? 1 : (targetBufferedFrames + 1);
         while (queue.size() > keepFrames) {
             AVFrame* droppedFrame = queue.front();
             queue.pop();
+            if (!enqueueTimes.empty()) enqueueTimes.pop();
             recycleFrame(freeQueue, droppedFrame);
             framesDroppedStat++;
             overflowDropStat++;
@@ -451,10 +522,11 @@ void AVFrameQueue::resetArrivalRateEstimatorLocked() {
 }
 
 void AVFrameQueue::trimToPlayoutWindowLocked() {
-    const size_t keepFrames = targetBufferedFrames + 1;
+    const size_t keepFrames = lowLatencyLatestWins ? 1 : (targetBufferedFrames + 1);
     while (queue.size() > keepFrames) {
         AVFrame* droppedFrame = queue.front();
         queue.pop();
+        if (!enqueueTimes.empty()) enqueueTimes.pop();
         recycleFrame(freeQueue, droppedFrame);
         framesDroppedStat++;
         pacingSkipStat++;
@@ -492,5 +564,7 @@ void AVFrameQueue::cleanup() {
     freeFrameQueue(queue);
     freeFrameQueue(freeQueue);
     queue = {};
+    enqueueTimes = {};
     freeQueue = {};
+    renderQueueWaitEmaUs = 0;
 }

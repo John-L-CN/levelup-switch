@@ -1715,7 +1715,11 @@ bool RtcSession::start(int timeoutMs, std::string* errOut, const std::atomic<boo
     m_impl->pc->onDataChannel([weakImpl](std::shared_ptr<rtc::DataChannel> dc) {
         auto impl = weakImpl.lock();
         if (!impl || impl->closing.load() || !dc) return;
-        logInfo("[RTC] DataChannel: " + dc->label());
+        const auto rel = dc->reliability();
+        logInfo("[RTC] DataChannel: " + dc->label() +
+                " unordered=" + std::string(rel.unordered ? "1" : "0") +
+                " maxRetransmits=" + (rel.maxRetransmits ? std::to_string(*rel.maxRetransmits) : "none") +
+                " maxLifeMs=" + (rel.maxPacketLifeTime ? std::to_string(rel.maxPacketLifeTime->count()) : "none"));
         if (dc->label() != "control") {
             return;
         }

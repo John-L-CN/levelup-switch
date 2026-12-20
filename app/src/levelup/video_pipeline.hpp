@@ -48,6 +48,9 @@ struct PipelineStatsSnapshot {
     uint64_t keyRequests = 0;
     uint64_t queueFullDrops = 0;
     uint32_t decodeTimeUs = 0;
+    uint32_t decodeQueueWaitUs = 0;
+    uint32_t renderQueueWaitUs = 0;
+    uint32_t renderQueueSize = 0;
     int width = 0;
     int height = 0;
     bool needKey = false;
@@ -88,6 +91,7 @@ class VideoPipeline {
         bool isKey = false;
         uint32_t pts = 0;
         bool flushBeforeFeed = false;
+        int64_t queuedAtUs = 0;
     };
 
     void onDepacked(DepackedFrame&& frame);
@@ -134,6 +138,7 @@ class VideoPipeline {
     std::atomic<uint64_t> m_keyRequests{0};
     std::atomic<uint64_t> m_queueFullDrops{0};
     std::atomic<uint32_t> m_decodeTimeUs{0};
+    std::atomic<uint32_t> m_decodeQueueWaitUs{0};
     std::atomic<int> m_width{0};
     std::atomic<int> m_height{0};
 };

@@ -1287,21 +1287,30 @@ void SessionOrchestrator::runLifecycle(SessionLaunchConfig cfg) {
         monitorTicks++;
         if ((monitorTicks % 20) == 0 && m_firstFrame.load()) {
             const auto vst = m_video.stats();
+            const auto ip = m_input.perfStats();
             std::string perf = "[Perf] aud(dec=" + std::to_string(m_audio.decodedPackets()) +
                                " drop=" + std::to_string(m_audio.droppedPackets()) +
                                " plc=" + std::to_string(m_audio.concealedPackets()) +
                                " trim=" + std::to_string(m_audio.trimmedPackets()) +
                                " lat=" + std::to_string(m_audio.latencyMs()) +
-                               "ms) vid(rtp=" + std::to_string(vst.rtpPackets) +
+                               "ms) in(poll=" + std::to_string(ip.pollIntervalUs) +
+                               "us max=" + std::to_string(ip.maxPollGapUs) +
+                               "us send=" + std::to_string(ip.inputToSendUs) +
+                               "us pkts=" + std::to_string(ip.packetsSent) +
+                               ") vid(rtp=" + std::to_string(vst.rtpPackets) +
                                " gaps=" + std::to_string(vst.rtpGaps) +
                                " oob=" + std::to_string(vst.rtpOutOfOrder) +
                                " depack=" + std::to_string(vst.framesDepacked) +
                                " dec=" + std::to_string(vst.decodedFrames) +
+                               " decUs=" + std::to_string(vst.decodeTimeUs) +
+                               " dqUs=" + std::to_string(vst.decodeQueueWaitUs) +
                                " skip=" + std::to_string(vst.skippedFrames) +
                                " err=" + std::to_string(vst.decodeErrors) + ")";
 #if defined(__SWITCH__) && defined(BOREALIS_USE_DEKO3D)
             auto& avh = AVFrameHolder::instance();
             perf += " avq(sz=" + std::to_string(avh.getFrameQueueSize()) +
+                    " ll=" + std::string(avh.isLowLatencyMode() ? "1" : "0") +
+                    " qwaitUs=" + std::to_string(avh.getRenderQueueWaitUs()) +
                     " drop=" + std::to_string(avh.getFrameDropStat()) +
                     " empty=" + std::to_string(avh.getFrameQueueEmptyStat()) +
                     " resync=" + std::to_string(avh.getFrameQueuePlayoutResyncStat()) +
@@ -1472,6 +1481,7 @@ SessionStatsSnapshot SessionOrchestrator::stats() const {
     snap.maxVpadNum = m_maxVpadNum.load();
     snap.rumbleActive = m_rumble.isActive();
     snap.video = m_video.stats();
+    snap.inputPerf = m_input.perfStats();
     snap.audioDecoded = m_audio.decodedPackets();
     snap.audioDropped = m_audio.droppedPackets();
     snap.audioConcealed = m_audio.concealedPackets();

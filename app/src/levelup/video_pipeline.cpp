@@ -8,6 +8,7 @@
 #include <cstring>
 
 #if defined(__SWITCH__) && !defined(LEVELUP_HOST_TEST)
+#include <switch.h>
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavutil/hwcontext.h>
@@ -82,6 +83,48 @@ namespace {
 
 constexpr size_t kMaxEncodedQueue = 64;
 
+int64_t steadyMicrosNow() {
+    return std::chrono::duration_cast<std::chrono::microseconds>(
+               std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
+
+#if defined(__SWITCH__) && !defined(LEVELUP_HOST_TEST)
+void configureDecodeThreadScheduling() {
+    s32 preferredCore = -1;
+    u64 affinityMask = 0;
+    s32 targetCore = -1;
+    if (R_SUCCEEDED(svcGetThreadCoreMask(&preferredCore, &affinityMask, CUR_THREAD_HANDLE))) {
+        int ordinal = 2; // Prefer Core 2 (isolate from UI/deko3d on Core 0 and 250Hz HID input on Core 1)
+        s32 lastAllowed = -1;
+        for (s32 core = 0; core < 64; ++core) {
+            if ((affinityMask & (1ULL << core)) == 0) {
+                continue;
+            }
+            lastAllowed = core;
+            if (ordinal == 0) {
+                targetCore = core;
+                break;
+            }
+            ordinal--;
+        }
+        if (targetCore < 0) {
+            targetCore = lastAllowed;
+        }
+        if (targetCore >= 0) {
+            const Result pinRc = svcSetThreadCoreMask(
+                CUR_THREAD_HANDLE, targetCore, static_cast<u32>(1ULL << targetCore));
+            if (R_FAILED(pinRc)) {
+                svcSetThreadCoreMask(CUR_THREAD_HANDLE, targetCore, static_cast<u32>(affinityMask));
+            }
+        }
+    }
+    const Result prioRc = svcSetThreadPriority(CUR_THREAD_HANDLE, 0x24);
+    logInfo("[Video] decode thread scheduled: core=" + std::to_string(targetCore) +
+            " prio=0x24 rc=0x" + std::to_string(static_cast<unsigned>(prioRc)));
+}
+#endif
+
 } // namespace
 
 VideoPipeline::VideoPipeline() = default;
@@ -142,11 +185,13 @@ void VideoPipeline::start(int initialWidth, int initialHeight, int targetFps) {
     m_keyRequests.store(0);
     m_queueFullDrops.store(0);
     m_decodeTimeUs.store(0);
+    m_decodeQueueWaitUs.store(0);
     m_width.store(initialWidth);
 
 #if defined(__SWITCH__) && !defined(LEVELUP_HOST_TEST) && defined(BOREALIS_USE_DEKO3D)
-    Settings::instance().set_frames_queue_size(2);
-    AVFrameHolder::instance().prepare(targetFps > 0 ? targetFps : 60, true, 6);
+    // Low-latency Latest-Frame-Wins mode: eliminate 1-2 frame startup/FIFO buffering in AVFrameHolder.
+    Settings::instance().set_frames_queue_size(1);
+    AVFrameHolder::instance().prepare(targetFps > 0 ? targetFps : 60, true, 4, true);
 #else
     (void)targetFps;
 #endif
@@ -356,6 +401,7 @@ void VideoPipeline::onDepacked(DepackedFrame&& df) {
                 df.keyframe,
                 df.pts,
                 flushBeforeFeed,
+                steadyMicrosNow(),
             });
         }
     }
@@ -436,6 +482,11 @@ PipelineStatsSnapshot VideoPipeline::stats() const {
     snap.keyRequests = m_keyRequests.load();
     snap.queueFullDrops = m_queueFullDrops.load();
     snap.decodeTimeUs = m_decodeTimeUs.load(std::memory_order_relaxed);
+    snap.decodeQueueWaitUs = m_decodeQueueWaitUs.load(std::memory_order_relaxed);
+#if defined(__SWITCH__) && !defined(LEVELUP_HOST_TEST) && defined(BOREALIS_USE_DEKO3D)
+    snap.renderQueueWaitUs = AVFrameHolder::instance().getRenderQueueWaitUs();
+    snap.renderQueueSize = static_cast<uint32_t>(AVFrameHolder::instance().getFrameQueueSize());
+#endif
     snap.width = m_width.load();
     snap.height = m_height.load();
     return snap;
@@ -445,6 +496,7 @@ void VideoPipeline::decodeLoop() {
 #if !defined(__SWITCH__) || defined(LEVELUP_HOST_TEST) || !defined(BOREALIS_USE_DEKO3D)
     // Host test path: drain queue without FFmpeg NVDEC
     uint64_t decodeEmaUs = 0;
+    uint64_t decQueueWaitEmaUs = 0;
     while (m_running.load()) {
         FrameItem item;
         {
@@ -453,6 +505,13 @@ void VideoPipeline::decodeLoop() {
             if (!m_running.load()) break;
             item = std::move(m_frameQueue.front());
             m_frameQueue.pop_front();
+        }
+        if (item.queuedAtUs > 0) {
+            const int64_t qWait = steadyMicrosNow() - item.queuedAtUs;
+            const uint64_t sampleQ = static_cast<uint64_t>(std::clamp<int64_t>(qWait, 0, 999999));
+            decQueueWaitEmaUs =
+                (decQueueWaitEmaUs == 0) ? sampleQ : ((decQueueWaitEmaUs * 7ULL + sampleQ) / 8ULL);
+            m_decodeQueueWaitUs.store(static_cast<uint32_t>(decQueueWaitEmaUs), std::memory_order_relaxed);
         }
         const auto decodeStart = std::chrono::steady_clock::now();
         m_fedFrames.fetch_add(1);
@@ -472,6 +531,8 @@ void VideoPipeline::decodeLoop() {
         }
     }
 #else
+    configureDecodeThreadScheduling();
+
     AVBufferRef* hwDeviceCtx = nullptr;
     AVCodecContext* codecCtx = nullptr;
     AVPacket* pkt = av_packet_alloc();
@@ -479,6 +540,7 @@ void VideoPipeline::decodeLoop() {
     std::vector<uint8_t> curSps;
     int64_t ptsCounter = 0;
     uint64_t decodeEmaUs = 0;
+    uint64_t decQueueWaitEmaUs = 0;
 
     auto closeCodec = [&]() {
         if (codecCtx) {
@@ -557,6 +619,13 @@ void VideoPipeline::decodeLoop() {
             if (!m_running.load()) break;
             item = std::move(m_frameQueue.front());
             m_frameQueue.pop_front();
+        }
+        if (item.queuedAtUs > 0) {
+            const int64_t qWait = steadyMicrosNow() - item.queuedAtUs;
+            const uint64_t sampleQ = static_cast<uint64_t>(std::clamp<int64_t>(qWait, 0, 999999));
+            decQueueWaitEmaUs =
+                (decQueueWaitEmaUs == 0) ? sampleQ : ((decQueueWaitEmaUs * 7ULL + sampleQ) / 8ULL);
+            m_decodeQueueWaitUs.store(static_cast<uint32_t>(decQueueWaitEmaUs), std::memory_order_relaxed);
         }
 
         bool needKeyNow = false;
