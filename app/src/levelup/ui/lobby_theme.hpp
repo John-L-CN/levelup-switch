@@ -271,6 +271,7 @@ enum class VectorIconKind {
     ChevronRight,
     Download,
     Star,
+    Timer,
 };
 
 /// NanoVG 矢量图标控件（抗锯齿、高分屏锐利、主题色可控）。
@@ -560,6 +561,36 @@ class VectorIconView : public brls::View {
             nvgClosePath(vg);
             nvgFillColor(vg, col);
             nvgFill(vg);
+            break;
+        }
+        case VectorIconKind::Timer: {
+            // 计时器/秒表矢量图标（官方 2.0.3 左下角游玩时长胶囊）
+            const float strokeW = std::max(1.4f, s * 0.10f);
+            const float r = s * 0.36f;
+            const float dialY = cy + s * 0.06f;
+            nvgStrokeWidth(vg, strokeW);
+            nvgStrokeColor(vg, col);
+            nvgLineCap(vg, NVG_ROUND);
+            nvgLineJoin(vg, NVG_ROUND);
+
+            // 顶部小按键
+            nvgBeginPath(vg);
+            nvgMoveTo(vg, cx - s * 0.14f, cy - s * 0.40f);
+            nvgLineTo(vg, cx + s * 0.14f, cy - s * 0.40f);
+            nvgStroke(vg);
+
+            // 表盘外圆
+            nvgBeginPath(vg);
+            nvgCircle(vg, cx, dialY, r);
+            nvgStroke(vg);
+
+            // 指针（12 点方向 + 右上斜指）
+            nvgBeginPath(vg);
+            nvgMoveTo(vg, cx, dialY);
+            nvgLineTo(vg, cx, dialY - r * 0.56f);
+            nvgMoveTo(vg, cx, dialY);
+            nvgLineTo(vg, cx + r * 0.42f, dialY + r * 0.24f);
+            nvgStroke(vg);
             break;
         }
         }

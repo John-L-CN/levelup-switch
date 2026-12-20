@@ -343,6 +343,10 @@ int normalizeGyroSensitivity(int percent) {
     return std::clamp(percent, 25, 300);
 }
 
+int normalizeGyroAntiDeadzone(int percent) {
+    return std::clamp(percent, 0, AppConfig::kGyroAntiDeadzoneMax);
+}
+
 std::pair<int, int> resolveTargetResolution(bool docked, int videoProfile) {
     const int profile = normalizeVideoProfile(videoProfile);
     if (docked || profile == AppConfig::kQuality1080High ||
@@ -490,6 +494,8 @@ AppConfig Store::loadConfig() const {
                 cfg.gyroMode = normalizeGyroMode(j.value("gyroMode", AppConfig::kGyroOff));
                 cfg.gyroTarget = normalizeGyroTarget(j.value("gyroTarget", AppConfig::kGyroTargetStick));
                 cfg.gyroSensitivity = normalizeGyroSensitivity(j.value("gyroSensitivity", 100));
+                cfg.gyroAntiDeadzone = normalizeGyroAntiDeadzone(
+                    j.value("gyroAntiDeadzone", AppConfig::kGyroAntiDeadzoneDefault));
                 cfg.gyroInvertY = j.value("gyroInvertY", false);
                 cfg.dualPadAuto = j.value("dualPadAuto", true);
                 cfg.autoCheckUpdate = j.value("autoCheckUpdate", true);
@@ -535,6 +541,7 @@ bool Store::saveConfig(const AppConfig& cfg) const {
         {"gyroMode", normalizeGyroMode(cfg.gyroMode)},
         {"gyroTarget", normalizeGyroTarget(cfg.gyroTarget)},
         {"gyroSensitivity", normalizeGyroSensitivity(cfg.gyroSensitivity)},
+        {"gyroAntiDeadzone", normalizeGyroAntiDeadzone(cfg.gyroAntiDeadzone)},
         {"gyroInvertY", cfg.gyroInvertY},
         {"dualPadAuto", cfg.dualPadAuto},
         {"autoCheckUpdate", cfg.autoCheckUpdate},

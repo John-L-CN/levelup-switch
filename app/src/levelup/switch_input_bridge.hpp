@@ -92,9 +92,61 @@ struct GyroSample {
 struct GyroAimOutput {
     int32_t stickDx = 0;
     int32_t stickDy = 0;
+    float stickNormX = 0.0f; // pre-anti-deadzone normalized stick vector [-1, 1]
+    float stickNormY = 0.0f;
     int16_t mouseDx = 0;
     int16_t mouseDy = 0;
 };
+
+/// Official 2.0.3 / DS4Windows-style One-Euro adaptive gyro smoother with reversal reset.
+class GyroSmoothing {
+  public:
+    static constexpr float kMinHz = 8.0f;
+    static constexpr float kDerivativeHz = 4.0f;
+    static constexpr float kBeta = 6.0f;
+
+    void reset();
+    void update(float dtSec, float inputX, float inputY);
+
+    float x() const { return m_x; }
+    float y() const { return m_y; }
+
+  private:
+    bool m_initialized = false;
+    float m_rawX = 0.0f;
+    float m_rawY = 0.0f;
+    float m_derivativeX = 0.0f;
+    float m_derivativeY = 0.0f;
+    float m_x = 0.0f;
+    float m_y = 0.0f;
+};
+
+/// Official 2.0.3 / DS4Windows-style circular anti-deadzone right-stick + gyro mixer.
+class RightStickMixer {
+  public:
+    static constexpr float kHalfAxisStep = 1.5259255e-5f; // 0.5 / 32767
+
+    void mix(float stickX, float stickY, float gyroX, float gyroY, int antiDeadzonePercent);
+
+    float x() const { return m_x; }
+    float y() const { return m_y; }
+
+  private:
+    float m_x = 0.0f;
+    float m_y = 0.0f;
+};
+
+/// Convert normalized [-1, 1] axis to int16_t matching GameControllerInput.toAxis().
+int16_t normalizedAxisToInt16(float value);
+
+/// Mix physical right stick (int16) with normalized gyro vector [-1, 1] and circular anti-deadzone.
+void mixRightStickWithGyro(int16_t stickRx,
+                           int16_t stickRy,
+                           float gyroX,
+                           float gyroY,
+                           int antiDeadzonePercent,
+                           int16_t& outRx,
+                           int16_t& outRy);
 
 /// Compute gyro aim delta for right stick or relative mouse from Switch six-axis sample.
 GyroAimOutput computeGyroAim(const GyroSample& sample,
@@ -103,9 +155,11 @@ GyroAimOutput computeGyroAim(const GyroSample& sample,
                              bool invertY,
                              float dtSec,
                              float& mouseAccumX,
-                             float& mouseAccumY);
+                             float& mouseAccumY,
+                             int antiDeadzonePercent = 40);
 
-/// Stateful TotK-style World/Player Space gyro processor with gravity LPF and stationary bias tracking.
+/// Stateful TotK-style World/Player Space gyro processor with gravity LPF,
+/// stationary bias tracking, and official 2.0.3 DS4Windows-style stick smoothing.
 class GyroAimProcessor {
   public:
     void resetAim();
@@ -116,7 +170,8 @@ class GyroAimProcessor {
                                 GyroTarget target,
                                 int sensitivityPercent,
                                 bool invertY,
-                                float dtSec);
+                                float dtSec,
+                                int antiDeadzonePercent = 40);
 
     void debugState(float& upX,
                     float& upY,
@@ -148,9 +203,12 @@ class GyroAimProcessor {
     float m_mouseAccumX = 0.0f;
     float m_mouseAccumY = 0.0f;
 
-    // Adaptive velocity low-pass filter state.
+    // Adaptive velocity low-pass filter state (RelativeMouse mode).
     float m_filtYawRight = 0.0f;
     float m_filtPitchUp = 0.0f;
+
+    // Official 2.0.3 One-Euro smoother (RightStick mode).
+    GyroSmoothing m_stickSmoothing;
 
     // Latest filtered angular rates for diagnostics.
     float m_lastYawRight = 0.0f;
@@ -259,6 +317,7 @@ class SwitchInputBridge {
     void setGyroMode(GyroMode mode);
     void setGyroTarget(GyroTarget target);
     void setGyroSensitivityPercent(int percent);
+    void setGyroAntiDeadzonePercent(int percent);
     void setGyroInvertY(bool invert);
     void setOverlayButtonRects(bool visible, TouchHitRect leftBtn, TouchHitRect rightBtn);
 
@@ -294,6 +353,7 @@ class SwitchInputBridge {
     std::atomic<GyroMode> m_gyroMode{GyroMode::Off};
     std::atomic<GyroTarget> m_gyroTarget{GyroTarget::RightStick};
     std::atomic<int> m_gyroSensitivityPercent{100};
+    std::atomic<int> m_gyroAntiDeadzonePercent{40};
     std::atomic<bool> m_gyroInvertY{false};
     std::atomic<uint32_t> m_seq{0};
     std::atomic<uint32_t> m_pollIntervalUs{0};

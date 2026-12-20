@@ -284,7 +284,8 @@ LevelUpStreamView::LevelUpStreamView(GameEntry game,
                         m_consumeCancel->store(true);
                     }
                     m_sessionTimeValue = nullptr;
-                    m_sessionConsumeValue = nullptr;
+                    m_sessionHpValue = nullptr;
+                    m_sessionMpValue = nullptr;
                     m_sessionDurationSynced = false;
                     m_sessionShownTotalSec = -1;
                 }
@@ -565,6 +566,7 @@ void LevelUpStreamView::startSession() {
     lcfg.gyroMode = toInputGyroMode(m_cfg.gyroMode);
     lcfg.gyroTarget = toInputGyroTarget(m_cfg.gyroTarget);
     lcfg.gyroSensitivityPercent = normalizeGyroSensitivity(m_cfg.gyroSensitivity);
+    lcfg.gyroAntiDeadzonePercent = normalizeGyroAntiDeadzone(m_cfg.gyroAntiDeadzone);
     lcfg.gyroInvertY = m_cfg.gyroInvertY;
     lcfg.dualPadAuto = m_cfg.dualPadAuto;
 
@@ -1285,47 +1287,6 @@ void LevelUpStreamView::openPauseOverlay() {
     titleRow->addView(title);
     panel->addView(titleRow);
 
-    // 官方串流设置菜单顶部内容：本次游戏时长 / 本次游玩消耗（数据来自 consumeData）
-    auto* sessionCard = new StyledSurfaceBox(brls::Axis::COLUMN);
-    sessionCard->setPadding(8.0f, 12.0f, 8.0f, 12.0f);
-    sessionCard->setMarginBottom(10.0f);
-    sessionCard->setAlignItems(brls::AlignItems::STRETCH);
-    sessionCard->setSurfaceRadius(11.0f);
-    sessionCard->setSurfaceColors(pal.modalSurface, pal.hairline);
-    sessionCard->setSurfaceBorderWidth(1.0f);
-
-    auto* sessionTimeRow = new brls::Box(brls::Axis::ROW);
-    sessionTimeRow->setJustifyContent(brls::JustifyContent::SPACE_BETWEEN);
-    sessionTimeRow->setAlignItems(brls::AlignItems::CENTER);
-    auto* sessionTimeTitle = new brls::Label();
-    sessionTimeTitle->setText("本次游戏时长");
-    sessionTimeTitle->setFontSize(13.5f);
-    sessionTimeTitle->setTextColor(pal.inkSecondary);
-    sessionTimeRow->addView(sessionTimeTitle);
-    m_sessionTimeValue = new brls::Label();
-    m_sessionTimeValue->setText("--:--:--");
-    m_sessionTimeValue->setFontSize(13.5f);
-    m_sessionTimeValue->setTextColor(pal.inkPrimary);
-    sessionTimeRow->addView(m_sessionTimeValue);
-    sessionCard->addView(sessionTimeRow);
-
-    auto* sessionConsumeRow = new brls::Box(brls::Axis::ROW);
-    sessionConsumeRow->setJustifyContent(brls::JustifyContent::SPACE_BETWEEN);
-    sessionConsumeRow->setAlignItems(brls::AlignItems::CENTER);
-    sessionConsumeRow->setMarginTop(4.0f);
-    auto* sessionConsumeTitle = new brls::Label();
-    sessionConsumeTitle->setText("本次游玩消耗");
-    sessionConsumeTitle->setFontSize(13.5f);
-    sessionConsumeTitle->setTextColor(pal.inkSecondary);
-    sessionConsumeRow->addView(sessionConsumeTitle);
-    m_sessionConsumeValue = new brls::Label();
-    m_sessionConsumeValue->setText("HP --  MP --");
-    m_sessionConsumeValue->setFontSize(13.5f);
-    m_sessionConsumeValue->setTextColor(pal.inkPrimary);
-    sessionConsumeRow->addView(m_sessionConsumeValue);
-    sessionCard->addView(sessionConsumeRow);
-    panel->addView(sessionCard);
-
     m_overlayAlive = std::make_shared<std::atomic<bool>>(true);
     m_sessionDurationSynced = false;
     m_sessionBaseDurationSec = 0;
@@ -1619,6 +1580,29 @@ void LevelUpStreamView::openPauseOverlay() {
         62.0f);
     list->addView(gyroSensRow);
 
+    auto* gyroAntiDeadzoneRow = new AppleSliderRow(
+        "陀螺仪去死区",
+        0,
+        AppConfig::kGyroAntiDeadzoneMax,
+        5,
+        normalizeGyroAntiDeadzone(m_cfg.gyroAntiDeadzone),
+        "%",
+        pal,
+        [self, alive](int val) {
+            if (!alive->load()) {
+                return;
+            }
+            const int clamped = normalizeGyroAntiDeadzone(val);
+            self->m_cfg.gyroAntiDeadzone = clamped;
+            self->m_orchestrator.setGyroAntiDeadzonePercent(clamped);
+            self->m_store.saveConfig(self->m_cfg);
+            if (self->m_onConfigChanged) {
+                self->m_onConfigChanged(self->m_cfg);
+            }
+        },
+        62.0f);
+    list->addView(gyroAntiDeadzoneRow);
+
     auto* gyroInvertRow = new AppleToggleRow(
         "陀螺仪 Y 轴反转",
         m_cfg.gyroInvertY,
@@ -1654,6 +1638,51 @@ void LevelUpStreamView::openPauseOverlay() {
     panel->addView(exitBtn);
 
     backdrop->addView(panel);
+
+    // 官方 2.0.3 同款左下角游玩时长/消耗胶囊（从菜单移出，固定显示在左下角）
+    const NVGcolor limeAccent = nvgRGB(204, 255, 0); // @color/color_ccff00
+    const NVGcolor pillWhite = nvgRGB(255, 255, 255);
+    auto* playSummaryPill = new StyledSurfaceBox(brls::Axis::ROW);
+    playSummaryPill->setPositionType(brls::PositionType::ABSOLUTE);
+    playSummaryPill->setPositionLeft(24.0f);
+    playSummaryPill->setPositionBottom(16.0f);
+    playSummaryPill->setHeight(34.0f);
+    playSummaryPill->setPadding(0.0f, 14.0f, 0.0f, 14.0f);
+    playSummaryPill->setAlignItems(brls::AlignItems::CENTER);
+    playSummaryPill->setSurfaceRadius(17.0f);
+    playSummaryPill->setSurfaceColors(nvgRGBA(53, 53, 53, 232), nvgRGBA(255, 255, 255, 41));
+    playSummaryPill->setSurfaceBorderWidth(1.0f);
+    playSummaryPill->setHideHighlight(true);
+    playSummaryPill->setFocusable(false);
+
+    auto* timerIcon = new VectorIconView(VectorIconKind::Timer, 16.0f, limeAccent);
+    timerIcon->setMarginRight(8.0f);
+    playSummaryPill->addView(timerIcon);
+
+    auto makePillLabel = [](const std::string& text, NVGcolor color, float marginRight = 0.0f) {
+        auto* lbl = new brls::Label();
+        lbl->setText(text);
+        lbl->setFontSize(13.0f);
+        lbl->setSingleLine(true);
+        lbl->setTextColor(color);
+        if (marginRight > 0.0f) {
+            lbl->setMarginRight(marginRight);
+        }
+        return lbl;
+    };
+
+    playSummaryPill->addView(makePillLabel("游玩时长", pillWhite, 6.0f));
+    m_sessionTimeValue = makePillLabel("--:--:--", pillWhite, 16.0f);
+    playSummaryPill->addView(m_sessionTimeValue);
+    playSummaryPill->addView(makePillLabel("游玩消耗", pillWhite, 6.0f));
+    playSummaryPill->addView(makePillLabel("HP", limeAccent, 4.0f));
+    m_sessionHpValue = makePillLabel("--", pillWhite, 10.0f);
+    playSummaryPill->addView(m_sessionHpValue);
+    playSummaryPill->addView(makePillLabel("MP", limeAccent, 4.0f));
+    m_sessionMpValue = makePillLabel("--", pillWhite, 0.0f);
+    playSummaryPill->addView(m_sessionMpValue);
+    backdrop->addView(playSummaryPill);
+
     backdrop->registerAction(
         "返回游戏",
         brls::BUTTON_B,
@@ -1687,7 +1716,8 @@ void LevelUpStreamView::dismissPauseOverlay(bool requestKeyFrame, bool exitAfter
         m_consumeCancel->store(true);
     }
     m_sessionTimeValue = nullptr;
-    m_sessionConsumeValue = nullptr;
+    m_sessionHpValue = nullptr;
+    m_sessionMpValue = nullptr;
     m_sessionDurationSynced = false;
     m_sessionShownTotalSec = -1;
 
@@ -1733,7 +1763,8 @@ void LevelUpStreamView::fetchSessionConsumeAsync() {
     auto overlayAlive = m_overlayAlive;
     if (tid.empty()) {
         if (m_sessionTimeValue) m_sessionTimeValue->setText("--:--:--");
-        if (m_sessionConsumeValue) m_sessionConsumeValue->setText("HP --  MP --");
+        if (m_sessionHpValue) m_sessionHpValue->setText("--");
+        if (m_sessionMpValue) m_sessionMpValue->setText("--");
         return;
     }
     auto cancel = std::make_shared<std::atomic<bool>>(false);
@@ -1759,13 +1790,11 @@ void LevelUpStreamView::fetchSessionConsumeAsync() {
             if (m_sessionTimeValue) {
                 m_sessionTimeValue->setText(ok ? formatHms(info.duration) : "--:--:--");
             }
-            if (m_sessionConsumeValue) {
-                if (ok) {
-                    m_sessionConsumeValue->setText("HP " + std::to_string(info.hpPower) +
-                                                   "  MP " + std::to_string(info.mpPower));
-                } else {
-                    m_sessionConsumeValue->setText("HP --  MP --");
-                }
+            if (m_sessionHpValue) {
+                m_sessionHpValue->setText(ok ? std::to_string(info.hpPower) : "--");
+            }
+            if (m_sessionMpValue) {
+                m_sessionMpValue->setText(ok ? std::to_string(info.mpPower) : "--");
             }
             if (ok) {
                 m_sessionBaseDurationSec = info.duration;
@@ -2090,6 +2119,51 @@ void LevelUpStreamView::showRenewalNoticeDialog() {
     panel->addView(exitBtn);
 
     backdrop->addView(panel);
+
+    // 官方 2.0.3 同款左下角游玩时长/消耗胶囊（从菜单移出，固定显示在左下角）
+    const NVGcolor limeAccent = nvgRGB(204, 255, 0); // @color/color_ccff00
+    const NVGcolor pillWhite = nvgRGB(255, 255, 255);
+    auto* playSummaryPill = new StyledSurfaceBox(brls::Axis::ROW);
+    playSummaryPill->setPositionType(brls::PositionType::ABSOLUTE);
+    playSummaryPill->setPositionLeft(24.0f);
+    playSummaryPill->setPositionBottom(16.0f);
+    playSummaryPill->setHeight(34.0f);
+    playSummaryPill->setPadding(0.0f, 14.0f, 0.0f, 14.0f);
+    playSummaryPill->setAlignItems(brls::AlignItems::CENTER);
+    playSummaryPill->setSurfaceRadius(17.0f);
+    playSummaryPill->setSurfaceColors(nvgRGBA(53, 53, 53, 232), nvgRGBA(255, 255, 255, 41));
+    playSummaryPill->setSurfaceBorderWidth(1.0f);
+    playSummaryPill->setHideHighlight(true);
+    playSummaryPill->setFocusable(false);
+
+    auto* timerIcon = new VectorIconView(VectorIconKind::Timer, 16.0f, limeAccent);
+    timerIcon->setMarginRight(8.0f);
+    playSummaryPill->addView(timerIcon);
+
+    auto makePillLabel = [](const std::string& text, NVGcolor color, float marginRight = 0.0f) {
+        auto* lbl = new brls::Label();
+        lbl->setText(text);
+        lbl->setFontSize(13.0f);
+        lbl->setSingleLine(true);
+        lbl->setTextColor(color);
+        if (marginRight > 0.0f) {
+            lbl->setMarginRight(marginRight);
+        }
+        return lbl;
+    };
+
+    playSummaryPill->addView(makePillLabel("游玩时长", pillWhite, 6.0f));
+    m_sessionTimeValue = makePillLabel("--:--:--", pillWhite, 16.0f);
+    playSummaryPill->addView(m_sessionTimeValue);
+    playSummaryPill->addView(makePillLabel("游玩消耗", pillWhite, 6.0f));
+    playSummaryPill->addView(makePillLabel("HP", limeAccent, 4.0f));
+    m_sessionHpValue = makePillLabel("--", pillWhite, 10.0f);
+    playSummaryPill->addView(m_sessionHpValue);
+    playSummaryPill->addView(makePillLabel("MP", limeAccent, 4.0f));
+    m_sessionMpValue = makePillLabel("--", pillWhite, 0.0f);
+    playSummaryPill->addView(m_sessionMpValue);
+    backdrop->addView(playSummaryPill);
+
     backdrop->registerAction(
         "返回",
         brls::BUTTON_B,
@@ -2196,6 +2270,51 @@ void LevelUpStreamView::showFailureDialog(const std::string& stageText, const st
     panel->addView(backBtn);
 
     backdrop->addView(panel);
+
+    // 官方 2.0.3 同款左下角游玩时长/消耗胶囊（从菜单移出，固定显示在左下角）
+    const NVGcolor limeAccent = nvgRGB(204, 255, 0); // @color/color_ccff00
+    const NVGcolor pillWhite = nvgRGB(255, 255, 255);
+    auto* playSummaryPill = new StyledSurfaceBox(brls::Axis::ROW);
+    playSummaryPill->setPositionType(brls::PositionType::ABSOLUTE);
+    playSummaryPill->setPositionLeft(24.0f);
+    playSummaryPill->setPositionBottom(16.0f);
+    playSummaryPill->setHeight(34.0f);
+    playSummaryPill->setPadding(0.0f, 14.0f, 0.0f, 14.0f);
+    playSummaryPill->setAlignItems(brls::AlignItems::CENTER);
+    playSummaryPill->setSurfaceRadius(17.0f);
+    playSummaryPill->setSurfaceColors(nvgRGBA(53, 53, 53, 232), nvgRGBA(255, 255, 255, 41));
+    playSummaryPill->setSurfaceBorderWidth(1.0f);
+    playSummaryPill->setHideHighlight(true);
+    playSummaryPill->setFocusable(false);
+
+    auto* timerIcon = new VectorIconView(VectorIconKind::Timer, 16.0f, limeAccent);
+    timerIcon->setMarginRight(8.0f);
+    playSummaryPill->addView(timerIcon);
+
+    auto makePillLabel = [](const std::string& text, NVGcolor color, float marginRight = 0.0f) {
+        auto* lbl = new brls::Label();
+        lbl->setText(text);
+        lbl->setFontSize(13.0f);
+        lbl->setSingleLine(true);
+        lbl->setTextColor(color);
+        if (marginRight > 0.0f) {
+            lbl->setMarginRight(marginRight);
+        }
+        return lbl;
+    };
+
+    playSummaryPill->addView(makePillLabel("游玩时长", pillWhite, 6.0f));
+    m_sessionTimeValue = makePillLabel("--:--:--", pillWhite, 16.0f);
+    playSummaryPill->addView(m_sessionTimeValue);
+    playSummaryPill->addView(makePillLabel("游玩消耗", pillWhite, 6.0f));
+    playSummaryPill->addView(makePillLabel("HP", limeAccent, 4.0f));
+    m_sessionHpValue = makePillLabel("--", pillWhite, 10.0f);
+    playSummaryPill->addView(m_sessionHpValue);
+    playSummaryPill->addView(makePillLabel("MP", limeAccent, 4.0f));
+    m_sessionMpValue = makePillLabel("--", pillWhite, 0.0f);
+    playSummaryPill->addView(m_sessionMpValue);
+    backdrop->addView(playSummaryPill);
+
     backdrop->registerAction(
         "返回大厅",
         brls::BUTTON_B,
