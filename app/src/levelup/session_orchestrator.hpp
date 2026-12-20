@@ -73,6 +73,7 @@ struct SessionStatsSnapshot {
     int maxVpadNum = 0;
     video::PipelineStatsSnapshot video{};
     net::RtcStatsSnapshot rtc{};
+    input::InputPerfSnapshot inputPerf{};
     uint64_t audioDecoded = 0;
     uint64_t audioDropped = 0;
     uint64_t audioConcealed = 0;

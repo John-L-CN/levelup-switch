@@ -16,6 +16,62 @@
 namespace levelup::input {
 namespace {
 
+bool axisChangedSignificantly(int16_t cur, int16_t prev) {
+    if (cur == prev) return false;
+    if (cur == 0 || prev == 0) return true;
+    return std::abs(static_cast<int32_t>(cur) - static_cast<int32_t>(prev)) >= 64;
+}
+
+bool gamepadChangedSignificantly(const GamepadState& cur, const GamepadState& prev) {
+    if (cur.buttons != prev.buttons ||
+        cur.leftTrigger != prev.leftTrigger ||
+        cur.rightTrigger != prev.rightTrigger) {
+        return true;
+    }
+    return axisChangedSignificantly(cur.lx, prev.lx) ||
+           axisChangedSignificantly(cur.ly, prev.ly) ||
+           axisChangedSignificantly(cur.rx, prev.rx) ||
+           axisChangedSignificantly(cur.ry, prev.ry);
+}
+
+#if defined(__SWITCH__) && !defined(LEVELUP_HOST_TEST)
+void configureInputThreadScheduling() {
+    s32 preferredCore = -1;
+    u64 affinityMask = 0;
+    s32 targetCore = -1;
+    if (R_SUCCEEDED(svcGetThreadCoreMask(&preferredCore, &affinityMask, CUR_THREAD_HANDLE))) {
+        int ordinal = 1; // Prefer Core 1 (isolate from UI/deko3d on Core 0 and NVDEC on Core 2)
+        s32 lastAllowed = -1;
+        for (s32 core = 0; core < 64; ++core) {
+            if ((affinityMask & (1ULL << core)) == 0) {
+                continue;
+            }
+            lastAllowed = core;
+            if (ordinal == 0) {
+                targetCore = core;
+                break;
+            }
+            ordinal--;
+        }
+        if (targetCore < 0) {
+            targetCore = lastAllowed;
+        }
+        if (targetCore >= 0) {
+            // Pin strictly to targetCore when available, fallback to preferred core with full mask.
+            const Result pinRc = svcSetThreadCoreMask(
+                CUR_THREAD_HANDLE, targetCore, static_cast<u32>(1ULL << targetCore));
+            if (R_FAILED(pinRc)) {
+                svcSetThreadCoreMask(CUR_THREAD_HANDLE, targetCore, static_cast<u32>(affinityMask));
+            }
+        }
+    }
+    // Raise above Borealis main thread (0x20) so 250Hz HID polling is never starved by UI/render.
+    const Result prioRc = svcSetThreadPriority(CUR_THREAD_HANDLE, 0x1F);
+    logInfo("[Input] worker thread scheduled: core=" + std::to_string(targetCore) +
+            " prio=0x1F rc=0x" + std::to_string(static_cast<unsigned>(prioRc)));
+}
+#endif
+
 inline int16_t clampAxis16(int32_t v) {
     return static_cast<int16_t>(std::clamp<int32_t>(v, -32768, 32767));
 }
@@ -615,8 +671,21 @@ void SwitchInputBridge::start() {
     m_vpadId2.store(0);
     m_p2Connected.store(false);
     m_seq.store(0);
+    m_pollIntervalUs.store(0, std::memory_order_relaxed);
+    m_inputToSendUs.store(0, std::memory_order_relaxed);
+    m_maxPollGapUs.store(0, std::memory_order_relaxed);
+    m_packetsSent.store(0, std::memory_order_relaxed);
     m_running.store(true);
     m_thread = std::thread([this]() { workerLoop(); });
+}
+
+InputPerfSnapshot SwitchInputBridge::perfStats() const {
+    InputPerfSnapshot snap;
+    snap.pollIntervalUs = m_pollIntervalUs.load(std::memory_order_relaxed);
+    snap.inputToSendUs = m_inputToSendUs.load(std::memory_order_relaxed);
+    snap.maxPollGapUs = m_maxPollGapUs.load(std::memory_order_relaxed);
+    snap.packetsSent = m_packetsSent.load(std::memory_order_relaxed);
+    return snap;
 }
 
 void SwitchInputBridge::stop() {
@@ -716,6 +785,8 @@ void SwitchInputBridge::setOverlayButtonRects(bool visible, TouchHitRect leftBtn
 
 void SwitchInputBridge::workerLoop() {
 #if defined(__SWITCH__) && !defined(LEVELUP_HOST_TEST)
+    configureInputThreadScheduling();
+
     PadState padHandheld{};
     PadState padWireless[4]{};
     padInitialize(&padHandheld, HidNpadIdType_Handheld);
@@ -821,14 +892,34 @@ void SwitchInputBridge::workerLoop() {
     };
 
     auto nextTick = std::chrono::steady_clock::now();
+    auto prevLoopStart = std::chrono::steady_clock::time_point{};
+    uint64_t pollEmaUs = 0;
+    uint64_t sendEmaUs = 0;
+    uint32_t maxGapWindowUs = 0;
+    int64_t maxGapResetMs = unixMillisNow();
 
     while (m_running.load()) {
+        const auto loopStart = std::chrono::steady_clock::now();
+        if (prevLoopStart != std::chrono::steady_clock::time_point{}) {
+            const auto gapUs = std::chrono::duration_cast<std::chrono::microseconds>(
+                loopStart - prevLoopStart).count();
+            const uint64_t clampedGap = static_cast<uint64_t>(std::clamp<int64_t>(gapUs, 0, 999999));
+            pollEmaUs = (pollEmaUs == 0) ? clampedGap : ((pollEmaUs * 15ULL + clampedGap) / 16ULL);
+            m_pollIntervalUs.store(static_cast<uint32_t>(pollEmaUs), std::memory_order_relaxed);
+            if (clampedGap > maxGapWindowUs) {
+                maxGapWindowUs = static_cast<uint32_t>(clampedGap);
+                m_maxPollGapUs.store(maxGapWindowUs, std::memory_order_relaxed);
+            }
+        }
+        prevLoopStart = loopStart;
+
         padUpdate(&padHandheld);
         bool wirelessConn[4] = {false, false, false, false};
         for (int i = 0; i < 4; ++i) {
             padUpdate(&padWireless[i]);
             wirelessConn[i] = (padWireless[i].style_set != 0);
         }
+        const auto captureDone = std::chrono::steady_clock::now();
 
         const bool handheldActive = (padHandheld.active_handheld != 0);
         const uint16_t curVPad2 = m_vpadId2.load();
@@ -1077,17 +1168,24 @@ void SwitchInputBridge::workerLoop() {
             const bool p2Active = routing.p2Connected() && vpad2 > 0;
             const uint16_t activeCount = p2Active ? 2U : 1U;
 
-            if (cur != lastState || (nowMs - lastSendMs) >= 100) {
+            if (gamepadChangedSignificantly(cur, lastState) || (nowMs - lastSendMs) >= 100) {
                 lastState = cur;
                 lastSendMs = nowMs;
-                sendPkt(buildGamepadPacket(
-                    nextSeq(), static_cast<uint64_t>(nowMs), vpad1, cur, activeCount));
+                if (sendPkt(buildGamepadPacket(
+                        nextSeq(), static_cast<uint64_t>(nowMs), vpad1, cur, activeCount))) {
+                    const auto sendUs = std::chrono::duration_cast<std::chrono::microseconds>(
+                        std::chrono::steady_clock::now() - captureDone).count();
+                    const uint64_t clampedSend = static_cast<uint64_t>(std::clamp<int64_t>(sendUs, 1, 999999));
+                    sendEmaUs = (sendEmaUs == 0) ? clampedSend : ((sendEmaUs * 7ULL + clampedSend) / 8ULL);
+                    m_inputToSendUs.store(static_cast<uint32_t>(sendEmaUs), std::memory_order_relaxed);
+                    m_packetsSent.fetch_add(1, std::memory_order_relaxed);
+                }
             }
 
             if (p2Active) {
                 const GamepadState cur2 = mapSwitchHidToGamepad(
                     btns2, stL2.x, stL2.y, stR2.x, stR2.y, m_invertStickY.load(), m_swapAbXy.load());
-                if (!wasP2Sending || cur2 != lastState2 || (nowMs - lastSendMs2) >= 100) {
+                if (!wasP2Sending || gamepadChangedSignificantly(cur2, lastState2) || (nowMs - lastSendMs2) >= 100) {
                     lastState2 = cur2;
                     lastSendMs2 = nowMs;
                     wasP2Sending = true;
@@ -1130,10 +1228,16 @@ void SwitchInputBridge::workerLoop() {
             touchProc.reset(nowMs, sendPkt, seqFn);
         }
 
-        nextTick += std::chrono::milliseconds(8);
+        if ((nowMs - maxGapResetMs) >= 5000) {
+            maxGapResetMs = nowMs;
+            maxGapWindowUs = 0;
+        }
+
+        // 250Hz (4ms) high-frequency HID polling decoupled from Borealis 60Hz VSync
+        nextTick += std::chrono::milliseconds(4);
         const auto nowSteady = std::chrono::steady_clock::now();
-        if (nextTick + std::chrono::milliseconds(24) < nowSteady) {
-            nextTick = nowSteady + std::chrono::milliseconds(8);
+        if (nextTick + std::chrono::milliseconds(16) < nowSteady) {
+            nextTick = nowSteady + std::chrono::milliseconds(4);
         }
         std::unique_lock lock(m_cvMu);
         m_cv.wait_until(lock, nextTick, [this]() { return !m_running.load(); });
