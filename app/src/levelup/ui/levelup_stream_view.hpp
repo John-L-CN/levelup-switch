@@ -124,12 +124,13 @@ class LevelUpStreamView : public brls::Box {
     uint64_t m_recentPacketsRecv = 0;
     std::string m_hudLine;
 
-    // 游戏内设置菜单：本次游戏时长 / 本次游玩消耗（官方 v1/app/game/consumeData 内容）
+    // 游戏内暂停浮层左下角：游玩时长 / 游玩消耗胶囊（同步官方 2.0.3 layout_play_details）
     std::thread m_consumeThread;
     std::shared_ptr<std::atomic<bool>> m_consumeCancel;
     std::shared_ptr<std::atomic<bool>> m_overlayAlive;
     brls::Label* m_sessionTimeValue = nullptr;
-    brls::Label* m_sessionConsumeValue = nullptr;
+    brls::Label* m_sessionHpValue = nullptr;
+    brls::Label* m_sessionMpValue = nullptr;
     int64_t m_sessionBaseDurationSec = 0;
     std::chrono::steady_clock::time_point m_sessionBaseAt{};
     bool m_sessionDurationSynced = false;

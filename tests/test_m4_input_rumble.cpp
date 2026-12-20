@@ -501,6 +501,40 @@ int main() {
                 }
             }
         }
+
+        // 9h. Official 2.0.3 DS4Windows GyroSmoothing + RightStickMixer anti-deadzone
+        {
+            // GyroSmoothing: converges toward input & resets immediately on direction reversal
+            GyroSmoothing sm;
+            sm.update(0.01f, 0.05f, 0.0f);
+            assert(sm.x() > 0.0f && sm.x() <= 0.05f);
+            sm.update(0.01f, -0.05f, 0.0f); // dot < 0 -> reversal reset
+            assert(sm.x() < 0.0f);
+            sm.update(0.01f, 0.0f, 0.0f);
+            assert(sm.x() == 0.0f && sm.y() == 0.0f);
+
+            // RightStickMixer: zero gyro passes physical stick through untouched
+            RightStickMixer mixer;
+            mixer.mix(0.25f, -0.15f, 0.0f, 0.0f, 40);
+            assert(std::fabs(mixer.x() - 0.25f) < 1e-6f);
+            assert(std::fabs(mixer.y() - (-0.15f)) < 1e-6f);
+
+            // RightStickMixer: tiny gyro lifts radially past 40% anti-deadzone floor
+            mixer.mix(0.0f, 0.0f, 0.05f, 0.05f, 40);
+            const float diagMag = std::hypot(mixer.x(), mixer.y());
+            assert(diagMag > 0.40f && diagMag < 0.50f);
+            assert(std::fabs(mixer.x() - mixer.y()) < 1e-5f); // isotropic diagonal
+
+            // RightStickMixer: 0% anti-deadzone leaves gyro unboosted
+            mixer.mix(0.0f, 0.0f, 0.10f, 0.0f, 0);
+            assert(std::fabs(mixer.x() - 0.10f) < 1e-5f);
+
+            // mixRightStickWithGyro int16 wrapper
+            int16_t rx = 0, ry = 0;
+            mixRightStickWithGyro(0, 0, 0.10f, 0.0f, 40, rx, ry);
+            // 0.40 + 0.60 * 0.10 = 0.46 -> ~15073
+            assert(rx >= 15000 && rx <= 15150 && ry == 0);
+        }
     }
 
     // 10. Dual-gamepad packet activeControllerCount/vpadId & Switch multi-slot routing

@@ -3867,6 +3867,20 @@ void LevelUpLobbyActivity::openSettingsModal() {
         });
     list->addView(gyroSensCell);
 
+    auto* gyroAntiDeadzoneCell = new AppleSliderRow(
+        "陀螺仪去死区",
+        0,
+        AppConfig::kGyroAntiDeadzoneMax,
+        5,
+        normalizeGyroAntiDeadzone(m_cfg.gyroAntiDeadzone),
+        "%",
+        pal,
+        [this](int val) {
+            m_cfg.gyroAntiDeadzone = normalizeGyroAntiDeadzone(val);
+            m_store.saveConfig(m_cfg);
+        });
+    list->addView(gyroAntiDeadzoneCell);
+
     auto* gyroInvertCell = new AppleToggleRow(
         "陀螺仪反转 Y 轴",
         m_cfg.gyroInvertY,
