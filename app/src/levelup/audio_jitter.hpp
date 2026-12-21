@@ -122,6 +122,28 @@ class JitterBuffer {
         return Take::None;
     }
 
+    /// 查询距离下一次可执行 take()（消费/对齐/触发 PLC）还需等待多少毫秒。
+    /// 返回 -1 表示队空（仅需等待新包到达）；返回 0 表示立即可执行。
+    int64_t nextActionDelayMs(int64_t nowMs) const {
+        if (!m_seqInit || m_queue.empty()) {
+            return -1;
+        }
+        size_t idx = 0;
+        while (idx < m_queue.size() &&
+               static_cast<int32_t>(m_queue[idx].extSeq - m_nextSeq) < 0) {
+            ++idx;
+        }
+        if (idx >= m_queue.size()) {
+            return -1;
+        }
+        const int32_t lead = static_cast<int32_t>(m_queue[idx].extSeq - m_nextSeq);
+        if (lead <= 0 || lead > m_maxGap) {
+            return 0;
+        }
+        const int64_t rem = m_gapWaitMs - (nowMs - m_queue[idx].arrivalMs);
+        return rem <= 0 ? 0 : rem;
+    }
+
     size_t size() const { return m_queue.size(); }
     bool initialized() const { return m_seqInit; }
     uint32_t nextSeq() const { return m_nextSeq; }

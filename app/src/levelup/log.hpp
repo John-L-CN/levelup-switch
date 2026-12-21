@@ -25,6 +25,7 @@ inline void logWarn(const std::string& msg) {
 #else
     std::fprintf(stderr, "[WARN] %s\n", msg.c_str());
 #endif
+    std::fflush(nullptr);
 }
 
 inline void logError(const std::string& msg) {
@@ -33,6 +34,7 @@ inline void logError(const std::string& msg) {
 #else
     std::fprintf(stderr, "[ERROR] %s\n", msg.c_str());
 #endif
+    std::fflush(nullptr);
 }
 
 inline void logDebug(const std::string& msg) {

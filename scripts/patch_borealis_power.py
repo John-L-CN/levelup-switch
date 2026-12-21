@@ -1,0 +1,299 @@
+#!/usr/bin/env python3
+"""Idempotent power-saving hooks for extern/borealis on Switch 1.
+
+1. `switch_input.cpp` (`LEVELUP_SWITCH_POWER_HOOK`):
+   - `levelupSwitchUseOnDemandSensors()`: skips always-on SixAxis sensor start/stop
+     and per-frame `handleControllerSensors()` polling.
+   - `levelupSwitchDisableSystemButtonThread()`: skips launching the 20Hz
+     `system_button_thread` when unused.
+   - `levelupSwitchFastStreamingInput()`: skips redundant half-Joy-Con, USB mouse,
+     256-key keyboard, and unified controller scans during fullscreen streaming
+     (while keeping `updateTouchStates()` active for touch overlay/virtual keyboard).
+
+2. `switch_video.hpp` & `switch_video.cpp` (`LEVELUP_SWITCH_SKIP_CLEAR_HOOK`):
+   - `levelupSwitchSkipBackgroundClear()`: selects a secondary static command list
+     (`renderCmdlistNoColorClear`) that skips the full-screen `clearColor` pass
+     when 16:9 streaming video covers 100% of the viewport.
+
+Usage: patch_borealis_power.py <switch_input.cpp> <switch_video.hpp> <switch_video.cpp>
+Exit status is always 0 unless CLI args are invalid - the build must not be
+blocked by an upstream refactor.
+"""
+
+from __future__ import annotations
+
+import sys
+
+INPUT_SENTINEL = "LEVELUP_SWITCH_POWER_HOOK"
+VIDEO_SENTINEL = "LEVELUP_SWITCH_SKIP_CLEAR_HOOK"
+
+INPUT_NS_OLD = """using namespace std::chrono_literals;
+
+namespace brls"""
+
+INPUT_NS_NEW = """using namespace std::chrono_literals;
+
+// """ + INPUT_SENTINEL + """: weak power-saving hooks overridden by LevelUp-NX.
+extern "C" {
+__attribute__((weak)) bool levelupSwitchUseOnDemandSensors()
+{
+    return false;
+}
+
+__attribute__((weak)) bool levelupSwitchDisableSystemButtonThread()
+{
+    return false;
+}
+
+__attribute__((weak)) bool levelupSwitchFastStreamingInput()
+{
+    return false;
+}
+}
+
+namespace brls"""
+
+SYS_BTN_THREAD_OLD = """SwitchInputManager::SwitchInputManager()
+{
+    this->system_button_thread = std::jthread(&SwitchInputManager::system_button_thread_fn, this);"""
+
+SYS_BTN_THREAD_NEW = """SwitchInputManager::SwitchInputManager()
+{
+    if (!levelupSwitchDisableSystemButtonThread())
+        this->system_button_thread = std::jthread(&SwitchInputManager::system_button_thread_fn, this);"""
+
+SIXAXIS_START_OLD = """    hidStartSixAxisSensor(this->m_six_axis_sensor_handle[0]);
+    hidStartSixAxisSensor(this->m_six_axis_sensor_handle[1]);
+    hidStartSixAxisSensor(this->m_six_axis_sensor_handle[2]);
+    hidStartSixAxisSensor(this->m_six_axis_sensor_handle[3]);"""
+
+SIXAXIS_START_NEW = """    if (!levelupSwitchUseOnDemandSensors())
+    {
+        hidStartSixAxisSensor(this->m_six_axis_sensor_handle[0]);
+        hidStartSixAxisSensor(this->m_six_axis_sensor_handle[1]);
+        hidStartSixAxisSensor(this->m_six_axis_sensor_handle[2]);
+        hidStartSixAxisSensor(this->m_six_axis_sensor_handle[3]);
+    }"""
+
+SIXAXIS_STOP_OLD = """    hidStopSixAxisSensor(this->m_six_axis_sensor_handle[0]);
+    hidStopSixAxisSensor(this->m_six_axis_sensor_handle[1]);
+    hidStopSixAxisSensor(this->m_six_axis_sensor_handle[2]);
+    hidStopSixAxisSensor(this->m_six_axis_sensor_handle[3]);"""
+
+SIXAXIS_STOP_NEW = """    if (!levelupSwitchUseOnDemandSensors())
+    {
+        hidStopSixAxisSensor(this->m_six_axis_sensor_handle[0]);
+        hidStopSixAxisSensor(this->m_six_axis_sensor_handle[1]);
+        hidStopSixAxisSensor(this->m_six_axis_sensor_handle[2]);
+        hidStopSixAxisSensor(this->m_six_axis_sensor_handle[3]);
+    }"""
+
+UNIFIED_CTRL_OLD = """void SwitchInputManager::updateUnifiedControllerState(ControllerState* state)
+{
+    for (size_t i         = 0; i < _BUTTON_MAX; i++)
+        state->buttons[i] = false;
+
+    for (size_t i      = 0; i < _AXES_MAX; i++)
+        state->axes[i] = 0;
+
+    auto connected = getControllersConnectedCount();"""
+
+UNIFIED_CTRL_NEW = """void SwitchInputManager::updateUnifiedControllerState(ControllerState* state)
+{
+    for (size_t i         = 0; i < _BUTTON_MAX; i++)
+        state->buttons[i] = false;
+
+    for (size_t i      = 0; i < _AXES_MAX; i++)
+        state->axes[i] = 0;
+
+    if (levelupSwitchFastStreamingInput())
+        return;
+
+    auto connected = getControllersConnectedCount();"""
+
+RUNLOOP_START_OLD = """void SwitchInputManager::runloopStart()
+{
+    refreshHalfJoyConClaims();"""
+
+RUNLOOP_START_NEW = """void SwitchInputManager::runloopStart()
+{
+    if (levelupSwitchFastStreamingInput())
+        return;
+
+    refreshHalfJoyConClaims();"""
+
+HANDLE_SENSORS_OLD = """void SwitchInputManager::handleControllerSensors()
+{
+    HidSixAxisSensorState sixaxis = { 0 };"""
+
+HANDLE_SENSORS_NEW = """void SwitchInputManager::handleControllerSensors()
+{
+    if (levelupSwitchUseOnDemandSensors())
+        return;
+
+    HidSixAxisSensorState sixaxis = { 0 };"""
+
+VIDEO_HPP_OLD = """    DkCmdList framebuffersCmdLists[FRAMEBUFFERS_COUNT];
+    DkCmdList renderCmdlist;"""
+
+VIDEO_HPP_NEW = """    DkCmdList framebuffersCmdLists[FRAMEBUFFERS_COUNT];
+    DkCmdList renderCmdlist;
+    DkCmdList renderCmdlistNoColorClear; // """ + VIDEO_SENTINEL
+
+VIDEO_CPP_NS_OLD = """#define DATA_POOL_SIZE 1 * 1024 * 1024
+
+namespace brls"""
+
+VIDEO_CPP_NS_NEW = """#define DATA_POOL_SIZE 1 * 1024 * 1024
+
+// """ + VIDEO_SENTINEL + """: weak hook to skip redundant fullscreen clearColor.
+extern "C" {
+__attribute__((weak)) bool levelupSwitchSkipBackgroundClear()
+{
+    return false;
+}
+}
+
+namespace brls"""
+
+VIDEO_RECORD_OLD = """    // Bind required state
+    this->cmdbuf.bindRasterizerState(rasterizerState);
+    this->cmdbuf.bindColorState(colorState);
+    this->cmdbuf.bindColorWriteState(colorWriteState);
+
+    this->renderCmdlist = cmdbuf.finishList();
+}"""
+
+VIDEO_RECORD_NEW = """    // Bind required state
+    this->cmdbuf.bindRasterizerState(rasterizerState);
+    this->cmdbuf.bindColorState(colorState);
+    this->cmdbuf.bindColorWriteState(colorWriteState);
+
+    this->renderCmdlist = cmdbuf.finishList();
+
+    // """ + VIDEO_SENTINEL + """: secondary static cmdlist without color clear for fullscreen video
+    this->cmdbuf.setViewports(0, { { 0.0f, 0.0f, this->framebufferWidth, this->framebufferHeight, 0.0f, 1.0f } });
+    this->cmdbuf.setScissors(0, { { 0, 0, static_cast<uint32_t>(this->framebufferWidth), static_cast<uint32_t>(this->framebufferHeight) } });
+    this->cmdbuf.clearDepthStencil(true, 1.0f, 0xFF, 0);
+    this->cmdbuf.bindRasterizerState(rasterizerState);
+    this->cmdbuf.bindColorState(colorState);
+    this->cmdbuf.bindColorWriteState(colorWriteState);
+
+    this->renderCmdlistNoColorClear = cmdbuf.finishList();
+}"""
+
+VIDEO_BEGIN_OLD = """    // Run the main rendering command list
+    queue.submitCommands(this->renderCmdlist);"""
+
+VIDEO_BEGIN_NEW = """    // Run the main rendering command list
+    queue.submitCommands(levelupSwitchSkipBackgroundClear()
+        ? this->renderCmdlistNoColorClear
+        : this->renderCmdlist);"""
+
+
+def patch_switch_input(path: str) -> str:
+    try:
+        with open(path, "r", encoding="utf-8", newline="") as handle:
+            raw = handle.read()
+    except OSError as exc:
+        return f"switch_input skipped ({exc})"
+
+    if INPUT_SENTINEL in raw:
+        return "switch_input already patched"
+
+    crlf = "\r\n" in raw
+    norm = raw.replace("\r\n", "\n")
+
+    replacements = [
+        (INPUT_NS_OLD, INPUT_NS_NEW),
+        (SYS_BTN_THREAD_OLD, SYS_BTN_THREAD_NEW),
+        (SIXAXIS_START_OLD, SIXAXIS_START_NEW),
+        (SIXAXIS_STOP_OLD, SIXAXIS_STOP_NEW),
+        (UNIFIED_CTRL_OLD, UNIFIED_CTRL_NEW),
+        (RUNLOOP_START_OLD, RUNLOOP_START_NEW),
+        (HANDLE_SENSORS_OLD, HANDLE_SENSORS_NEW),
+    ]
+    for old, _ in replacements:
+        if old not in norm:
+            return "switch_input pattern not found, left untouched"
+
+    for old, new in replacements:
+        norm = norm.replace(old, new, 1)
+
+    out = norm.replace("\n", "\r\n") if crlf else norm
+    with open(path, "w", encoding="utf-8", newline="") as handle:
+        handle.write(out)
+
+    return "switch_input patched" + (" (crlf)" if crlf else "")
+
+
+def patch_switch_video_hpp(path: str) -> str:
+    try:
+        with open(path, "r", encoding="utf-8", newline="") as handle:
+            raw = handle.read()
+    except OSError as exc:
+        return f"switch_video.hpp skipped ({exc})"
+
+    if VIDEO_SENTINEL in raw:
+        return "switch_video.hpp already patched"
+
+    crlf = "\r\n" in raw
+    norm = raw.replace("\r\n", "\n")
+
+    if VIDEO_HPP_OLD not in norm:
+        return "switch_video.hpp pattern not found, left untouched"
+
+    norm = norm.replace(VIDEO_HPP_OLD, VIDEO_HPP_NEW, 1)
+    out = norm.replace("\n", "\r\n") if crlf else norm
+    with open(path, "w", encoding="utf-8", newline="") as handle:
+        handle.write(out)
+
+    return "switch_video.hpp patched" + (" (crlf)" if crlf else "")
+
+
+def patch_switch_video_cpp(path: str) -> str:
+    try:
+        with open(path, "r", encoding="utf-8", newline="") as handle:
+            raw = handle.read()
+    except OSError as exc:
+        return f"switch_video.cpp skipped ({exc})"
+
+    if VIDEO_SENTINEL in raw:
+        return "switch_video.cpp already patched"
+
+    crlf = "\r\n" in raw
+    norm = raw.replace("\r\n", "\n")
+
+    replacements = [
+        (VIDEO_CPP_NS_OLD, VIDEO_CPP_NS_NEW),
+        (VIDEO_RECORD_OLD, VIDEO_RECORD_NEW),
+        (VIDEO_BEGIN_OLD, VIDEO_BEGIN_NEW),
+    ]
+    for old, _ in replacements:
+        if old not in norm:
+            return "switch_video.cpp pattern not found, left untouched"
+
+    for old, new in replacements:
+        norm = norm.replace(old, new, 1)
+
+    out = norm.replace("\n", "\r\n") if crlf else norm
+    with open(path, "w", encoding="utf-8", newline="") as handle:
+        handle.write(out)
+
+    return "switch_video.cpp patched" + (" (crlf)" if crlf else "")
+
+
+def main() -> int:
+    if len(sys.argv) != 4:
+        print("usage: patch_borealis_power.py <switch_input.cpp> <switch_video.hpp> <switch_video.cpp>")
+        return 0
+
+    msg1 = patch_switch_input(sys.argv[1])
+    msg2 = patch_switch_video_hpp(sys.argv[2])
+    msg3 = patch_switch_video_cpp(sys.argv[3])
+    print(f"{msg1}; {msg2}; {msg3}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -197,7 +197,10 @@ void SessionOrchestrator::start(const SessionLaunchConfig& cfg) {
 }
 
 void SessionOrchestrator::stop() {
-    m_stopRequested.store(true);
+    {
+        std::lock_guard lock(m_stateMu);
+        m_stopRequested.store(true);
+    }
     m_stopCv.notify_all();
 
     // Immediately cut rumble motors and game inputs before waiting on network teardown
@@ -1012,6 +1015,9 @@ void SessionOrchestrator::runLifecycle(SessionLaunchConfig cfg) {
     });
     m_input.setPlayer2PresenceCallback([this](bool connected) {
         logInfo(std::string("[Input] P2 controller ") + (connected ? "connected" : "disconnected"));
+        {
+            std::lock_guard lock(m_stateMu);
+        }
         m_stopCv.notify_all();
     });
     m_input.setSendCallback([&rtcPtr = *rtcSess](const std::vector<uint8_t>& pkt) {
@@ -1247,7 +1253,7 @@ void SessionOrchestrator::runLifecycle(SessionLaunchConfig cfg) {
                     m_vpad2Denied.store(false);
                 }
                 std::unique_lock lock(m_stateMu);
-                m_stopCv.wait_for(lock, std::chrono::milliseconds(500), [this]() {
+                m_stopCv.wait(lock, [this]() {
                     return m_stopRequested.load() || m_input.isPlayer2Connected();
                 });
                 continue;
@@ -1277,7 +1283,7 @@ void SessionOrchestrator::runLifecycle(SessionLaunchConfig cfg) {
             }
 
             std::unique_lock lock(m_stateMu);
-            m_stopCv.wait_for(lock, std::chrono::milliseconds(500), [this]() {
+            m_stopCv.wait(lock, [this]() {
                 return m_stopRequested.load() || !m_input.isPlayer2Connected();
             });
         }
@@ -1287,7 +1293,7 @@ void SessionOrchestrator::runLifecycle(SessionLaunchConfig cfg) {
     int monitorTicks = 0;
     while (!aborted()) {
         monitorTicks++;
-        if ((monitorTicks % 20) == 0 && m_firstFrame.load()) {
+        if ((monitorTicks % 60) == 0 && m_firstFrame.load()) {
             const auto vst = m_video.stats();
             const auto ip = m_input.perfStats();
             std::string perf = "[Perf] aud(dec=" + std::to_string(m_audio.decodedPackets()) +
@@ -1335,7 +1341,7 @@ void SessionOrchestrator::runLifecycle(SessionLaunchConfig cfg) {
             setPhase(SessionPhase::Failed, "连接中断", deadReason);
             break;
         }
-        if (!sleepInterruptible(250)) {
+        if (!sleepInterruptible(500)) {
             break;
         }
     }
@@ -1353,6 +1359,7 @@ void SessionOrchestrator::setPausedForOverlay(bool paused) {
 void SessionOrchestrator::setBackgroundPowerSave(bool enabled) {
     m_video.setPaused(enabled);
     m_audio.setPaused(enabled);
+    m_input.setBackgroundPowerSave(enabled);
 }
 
 void SessionOrchestrator::setRumbleEnabled(bool enabled) {

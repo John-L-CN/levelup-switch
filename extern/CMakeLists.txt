@@ -37,6 +37,29 @@ if (PLATFORM_SWITCH)
     else ()
         message(WARNING "borealis audio hook & dpad fix skipped: target files not found")
     endif ()
+
+    set(_levelup_borealis_video_hpp
+        "${CMAKE_CURRENT_SOURCE_DIR}/borealis/library/include/borealis/platforms/switch/switch_video.hpp")
+    set(_levelup_borealis_video_cpp
+        "${CMAKE_CURRENT_SOURCE_DIR}/borealis/library/lib/platforms/switch/switch_video.cpp")
+    if (EXISTS "${_levelup_borealis_input}" AND EXISTS "${_levelup_borealis_video_hpp}" AND EXISTS "${_levelup_borealis_video_cpp}")
+        execute_process(
+            COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/patch_borealis_power.py"
+                    "${_levelup_borealis_input}"
+                    "${_levelup_borealis_video_hpp}"
+                    "${_levelup_borealis_video_cpp}"
+            RESULT_VARIABLE _levelup_borealis_power_rc
+            OUTPUT_VARIABLE _levelup_borealis_power_out
+            ERROR_VARIABLE _levelup_borealis_power_err)
+        string(STRIP "${_levelup_borealis_power_out}" _levelup_borealis_power_out)
+        if (_levelup_borealis_power_rc EQUAL 0)
+            message(STATUS "borealis power hooks: ${_levelup_borealis_power_out}${_levelup_borealis_power_err}")
+        else ()
+            message(WARNING "borealis power hooks failed (rc=${_levelup_borealis_power_rc}): ${_levelup_borealis_power_out}${_levelup_borealis_power_err}")
+        endif ()
+    else ()
+        message(WARNING "borealis power hooks skipped: target files not found")
+    endif ()
 endif ()
 
 add_subdirectory(borealis/library)

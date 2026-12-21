@@ -38,8 +38,6 @@ constexpr int kTargetQueuedMs = 40;
 constexpr int kPrebufferMs = 20;
 
 constexpr size_t kMaxPayloadBytes = 1500;
-constexpr int kFeederQueueFullWaitMs = 6;
-constexpr int kFeederEmptyWaitMs = 10;
 
 int64_t steadyMs() {
     using namespace std::chrono;
@@ -71,6 +69,7 @@ struct AudioPlayer::Impl {
     mutable std::mutex qmu;
     std::condition_variable qcv;
     JitterBuffer jitter;
+    uint64_t pushSeq = 0;
     uint64_t audrenDrops = 0;
 
     std::atomic<bool> feederRunning{false};
@@ -130,8 +129,11 @@ struct AudioPlayer::Impl {
             return;
         }
 
-        audrvUpdate(drv);
-        const int idx = findFreeWavebuf();
+        int idx = findFreeWavebuf();
+        if (idx < 0) {
+            audrvUpdate(drv);
+            idx = findFreeWavebuf();
+        }
         if (idx < 0) {
             std::lock_guard lock(qmu);
             audrenDrops++;
@@ -187,9 +189,11 @@ struct AudioPlayer::Impl {
             }
 
             if (curQueuedMs >= kTargetQueuedMs) {
+                const int waitMs = std::clamp(curQueuedMs - kTargetQueuedMs + 4, 4, 15);
                 std::unique_lock lock(qmu);
-                qcv.wait_for(lock, std::chrono::milliseconds(kFeederQueueFullWaitMs), [this]() {
-                    return !feederRunning.load(std::memory_order_relaxed);
+                qcv.wait_for(lock, std::chrono::milliseconds(waitMs), [this]() {
+                    return !feederRunning.load(std::memory_order_relaxed) ||
+                           (owner && owner->m_paused.load(std::memory_order_relaxed));
                 });
                 continue;
             }
@@ -197,11 +201,27 @@ struct AudioPlayer::Impl {
             JitterBuffer::Take action = JitterBuffer::Take::None;
             {
                 std::unique_lock lock(qmu);
-                action = jitter.take(steadyMs(), payload);
+                const int64_t nowMs = steadyMs();
+                action = jitter.take(nowMs, payload);
                 if (action == JitterBuffer::Take::None) {
-                    qcv.wait_for(lock, std::chrono::milliseconds(kFeederEmptyWaitMs), [this]() {
-                        return !feederRunning.load(std::memory_order_relaxed) || jitter.size() > 0;
-                    });
+                    const uint64_t seenPush = pushSeq;
+                    const int64_t delayMs = jitter.nextActionDelayMs(nowMs);
+                    if (delayMs < 0) {
+                        qcv.wait_for(lock, std::chrono::milliseconds(50), [this, seenPush]() {
+                            return !feederRunning.load(std::memory_order_relaxed) ||
+                                   (owner && owner->m_paused.load(std::memory_order_relaxed)) ||
+                                   pushSeq != seenPush;
+                        });
+                    } else if (delayMs > 0) {
+                        qcv.wait_for(
+                            lock,
+                            std::chrono::milliseconds(std::min<int64_t>(delayMs, 20)),
+                            [this, seenPush]() {
+                                return !feederRunning.load(std::memory_order_relaxed) ||
+                                       (owner && owner->m_paused.load(std::memory_order_relaxed)) ||
+                                       pushSeq != seenPush;
+                            });
+                    }
                     continue;
                 }
             }
@@ -425,7 +445,9 @@ void AudioPlayer::pushOpusPacket(const uint8_t* data, size_t len, uint16_t rtpSe
     }
     {
         std::lock_guard ringLock(impl->qmu);
-        impl->jitter.push(rtpSeq, data, len, steadyMs());
+        if (impl->jitter.push(rtpSeq, data, len, steadyMs())) {
+            ++impl->pushSeq;
+        }
         impl->syncCountersLocked();
     }
     impl->qcv.notify_one();

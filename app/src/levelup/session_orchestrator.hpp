@@ -127,6 +127,7 @@ class SessionOrchestrator {
     bool setVideoLevel(int level);
 
     SessionStatsSnapshot stats() const;
+    bool hasFirstFrameDecoded() const { return m_firstFrame.load(std::memory_order_relaxed); }
     /// 当前 startGame 返回的 tid（`v1/app/game/consumeData` 查询本次消耗需要）。
     std::string sessionTid() const;
     bool isRunning() const { return m_active.load(); }

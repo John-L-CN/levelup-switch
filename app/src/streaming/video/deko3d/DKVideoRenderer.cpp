@@ -948,8 +948,14 @@ void DKVideoRenderer::recordStaticCommands(AVFrame* frame) {
                   static_cast<uint32_t>(height)}}});
     };
 
-    auto drawDecodePass = [&](const Transformation& transformState) {
-        cmdbuf.clearColor(0, DkColorMask_RGBA, 0.0f, 0.0f, 0.0f, 0.0f);
+    auto drawDecodePass = [&](const Transformation& transformState, bool allowSkipClear = false) {
+        const bool skipClear =
+            allowSkipClear &&
+            std::fabs(transformState.uv_data[0]) < 1e-4f &&
+            std::fabs(transformState.uv_data[1]) < 1e-4f;
+        if (!skipClear) {
+            cmdbuf.clearColor(0, DkColorMask_RGBA, 0.0f, 0.0f, 0.0f, 0.0f);
+        }
         bindFullscreenState(fragmentShader);
         cmdbuf.bindTextures(DkStage_Fragment, 0,
                             dkMakeTextureHandle(lumaTextureId, 0));
@@ -969,7 +975,7 @@ void DKVideoRenderer::recordStaticCommands(AVFrame* frame) {
         sourceTextureId >= 0 && upscalingFragmentShader && easuUniformBuffer) {
         bindRenderTarget(sourceTargetImage, m_source_target_width,
                          m_source_target_height);
-        drawDecodePass(sourceTransformState);
+        drawDecodePass(sourceTransformState, false);
         // EASU samples a neighbourhood of the source that crosses tiles, so a
         // same-tile barrier is not enough here.
         cmdbuf.barrier(DkBarrier_Fragments, DkInvalidateFlags_Image);
@@ -987,9 +993,9 @@ void DKVideoRenderer::recordStaticCommands(AVFrame* frame) {
     } else if (useDithering || useRcas) {
         bindRenderTarget(upscalingTargetImage, m_upscaling_target_width,
                          m_upscaling_target_height);
-        drawDecodePass(displayTransformState);
+        drawDecodePass(displayTransformState, false);
     } else {
-        drawDecodePass(displayTransformState);
+        drawDecodePass(displayTransformState, true);
     }
 
     if (useUpscaling || useDithering || useRcas) {
@@ -1001,7 +1007,7 @@ void DKVideoRenderer::recordStaticCommands(AVFrame* frame) {
         cmdbuf.barrier(DkBarrier_Fragments, DkInvalidateFlags_Image);
     }
 #else
-    drawDecodePass(displayTransformState);
+    drawDecodePass(displayTransformState, true);
 #endif
     cmdlist = cmdbuf.finishList();
 

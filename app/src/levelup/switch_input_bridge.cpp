@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 
 #if defined(__SWITCH__) && !defined(LEVELUP_HOST_TEST)
 #include <switch.h>
@@ -888,6 +889,8 @@ void SwitchInputBridge::setRoutingChangedCallback(RoutingChangedFn fn) {
 void SwitchInputBridge::start() {
     stop();
     m_paused.store(false);
+    m_bgPowerSave.store(false);
+    m_overlayRectDirty.store(true, std::memory_order_release);
     m_vpadId.store(1);
     m_vpadId2.store(0);
     m_p2Connected.store(false);
@@ -910,7 +913,10 @@ InputPerfSnapshot SwitchInputBridge::perfStats() const {
 }
 
 void SwitchInputBridge::stop() {
-    m_running.store(false);
+    {
+        std::lock_guard lock(m_cvMu);
+        m_running.store(false);
+    }
     m_cv.notify_all();
     if (m_thread.joinable()) {
         m_thread.join();
@@ -933,7 +939,14 @@ void SwitchInputBridge::stop() {
 }
 
 void SwitchInputBridge::setPaused(bool paused) {
-    const bool prev = m_paused.exchange(paused);
+    bool prev = false;
+    {
+        std::lock_guard lock(m_cvMu);
+        prev = m_paused.exchange(paused);
+    }
+    if (prev != paused) {
+        m_cv.notify_all();
+    }
     if (!prev && paused) {
         SendPacketFn fn;
         {
@@ -950,6 +963,17 @@ void SwitchInputBridge::setPaused(bool paused) {
                 fn(buildGamepadPacket(nextSeq(), ts, vpad2, zero, activeCount));
             }
         }
+    }
+}
+
+void SwitchInputBridge::setBackgroundPowerSave(bool enabled) {
+    bool prev = false;
+    {
+        std::lock_guard lock(m_cvMu);
+        prev = m_bgPowerSave.exchange(enabled);
+    }
+    if (prev != enabled) {
+        m_cv.notify_all();
     }
 }
 
@@ -1006,10 +1030,13 @@ void SwitchInputBridge::setGyroInvertY(bool invert) {
 }
 
 void SwitchInputBridge::setOverlayButtonRects(bool visible, TouchHitRect leftBtn, TouchHitRect rightBtn) {
-    std::lock_guard lock(m_overlayRectMu);
-    m_overlayButtonsVisible = visible;
-    m_overlayLeftBtn = leftBtn;
-    m_overlayRightBtn = rightBtn;
+    {
+        std::lock_guard lock(m_overlayRectMu);
+        m_overlayButtonsVisible = visible;
+        m_overlayLeftBtn = leftBtn;
+        m_overlayRightBtn = rightBtn;
+    }
+    m_overlayRectDirty.store(true, std::memory_order_release);
 }
 
 void SwitchInputBridge::workerLoop() {
@@ -1034,7 +1061,6 @@ void SwitchInputBridge::workerLoop() {
     bool hasGyroHandheld = false;
     if (R_SUCCEEDED(hidGetSixAxisSensorHandles(
             &gyroHandheldHandle, 1, HidNpadIdType_Handheld, HidNpadStyleTag_NpadHandheld))) {
-        hidStartSixAxisSensor(gyroHandheldHandle);
         hasGyroHandheld = true;
     }
 
@@ -1042,7 +1068,6 @@ void SwitchInputBridge::workerLoop() {
     bool hasGyroFullKey = false;
     if (R_SUCCEEDED(hidGetSixAxisSensorHandles(
             &gyroFullKeyHandle, 1, HidNpadIdType_No1, HidNpadStyleTag_NpadFullKey))) {
-        hidStartSixAxisSensor(gyroFullKeyHandle);
         hasGyroFullKey = true;
     }
 
@@ -1050,10 +1075,26 @@ void SwitchInputBridge::workerLoop() {
     bool hasGyroJoyDual = false;
     if (R_SUCCEEDED(hidGetSixAxisSensorHandles(
             gyroJoyDualHandles, 2, HidNpadIdType_No1, HidNpadStyleTag_NpadJoyDual))) {
-        hidStartSixAxisSensor(gyroJoyDualHandles[0]);
-        hidStartSixAxisSensor(gyroJoyDualHandles[1]);
         hasGyroJoyDual = true;
     }
+
+    bool gyroSensorActive = false;
+    HidSixAxisSensorHandle runningGyroHandle{};
+    auto syncGyroSensor = [&](bool wantOn, const HidSixAxisSensorHandle& handle) {
+        if (wantOn) {
+            if (!gyroSensorActive || std::memcmp(&runningGyroHandle, &handle, sizeof(handle)) != 0) {
+                if (gyroSensorActive) {
+                    hidStopSixAxisSensor(runningGyroHandle);
+                }
+                hidStartSixAxisSensor(handle);
+                runningGyroHandle = handle;
+                gyroSensorActive = true;
+            }
+        } else if (gyroSensorActive) {
+            hidStopSixAxisSensor(runningGyroHandle);
+            gyroSensorActive = false;
+        }
+    };
 
     static_assert(nxhid::kA == HidNpadButton_A, "A bit mismatch");
     static_assert(nxhid::kB == HidNpadButton_B, "B bit mismatch");
@@ -1075,6 +1116,7 @@ void SwitchInputBridge::workerLoop() {
     int64_t lastGyroMs = 0;
     int64_t lastGyroLogMs = 0;
     uint64_t lastGyroSampleNum = 0;
+    int missedGyroPolls = 0;
     float lastGyroNormX = 0.0f;
     float lastGyroNormY = 0.0f;
     bool lastRudderLeft = false;
@@ -1082,6 +1124,8 @@ void SwitchInputBridge::workerLoop() {
     GyroAimProcessor gyroProc;
     int64_t comboStartMs = 0;
     bool comboFired = false;
+    int wirelessScanDiv = 0;
+    bool cachedOverlayVisible = false;
 
     TouchMouseProcessor touchProc;
 
@@ -1130,6 +1174,28 @@ void SwitchInputBridge::workerLoop() {
     int64_t maxGapResetMs = unixMillisNow();
 
     while (m_running.load()) {
+        if (m_bgPowerSave.load()) {
+            syncGyroSensor(false, {});
+            gyroProc.resetAim();
+            lastGyroMs = 0;
+            lastGyroSampleNum = 0;
+            missedGyroPolls = 0;
+            lastGyroNormX = 0.0f;
+            lastGyroNormY = 0.0f;
+            lastRudderLeft = false;
+            lastRudderRight = false;
+            comboStartMs = 0;
+            comboFired = false;
+            touchProc.reset(unixMillisNow(), sendPkt, seqFn);
+            {
+                std::unique_lock lock(m_cvMu);
+                m_cv.wait(lock, [this]() { return !m_running.load() || !m_bgPowerSave.load(); });
+            }
+            nextTick = std::chrono::steady_clock::now();
+            prevLoopStart = {};
+            continue;
+        }
+
         const auto loopStart = std::chrono::steady_clock::now();
         if (prevLoopStart != std::chrono::steady_clock::time_point{}) {
             const auto gapUs = std::chrono::duration_cast<std::chrono::microseconds>(
@@ -1145,9 +1211,12 @@ void SwitchInputBridge::workerLoop() {
         prevLoopStart = loopStart;
 
         padUpdate(&padHandheld);
+        const bool scanIdleWireless = ((wirelessScanDiv++ % 20) == 0);
         bool wirelessConn[4] = {false, false, false, false};
         for (int i = 0; i < 4; ++i) {
-            padUpdate(&padWireless[i]);
+            if (i == 0 || padWireless[i].style_set != 0 || scanIdleWireless) {
+                padUpdate(&padWireless[i]);
+            }
             wirelessConn[i] = (padWireless[i].style_set != 0);
         }
         const auto captureDone = std::chrono::steady_clock::now();
@@ -1268,6 +1337,8 @@ void SwitchInputBridge::workerLoop() {
                     }
                 }
 
+                syncGyroSensor(gyroHandleReady, activeGyro);
+
                 HidSixAxisSensorState states[16]{};
                 const size_t nStates =
                     gyroHandleReady ? hidGetSixAxisSensorStates(activeGyro, states, 16) : 0;
@@ -1291,6 +1362,7 @@ void SwitchInputBridge::workerLoop() {
                 }
 
                 if (newCount > 0) {
+                    missedGyroPolls = 0;
                     const float batchDtSec =
                         (lastGyroMs > 0)
                             ? std::clamp(static_cast<float>(nowMs - lastGyroMs) / 1000.0f, 0.002f, 0.1f)
@@ -1372,7 +1444,7 @@ void SwitchInputBridge::workerLoop() {
                                                   antiDeadzone, cur.rx, cur.ry);
                         }
 
-                        if ((nowMs - lastGyroLogMs) >= 2000) {
+                        if ((nowMs - lastGyroLogMs) >= 15000) {
                             lastGyroLogMs = nowMs;
                             float ux = 0.0f, uy = 0.0f, uz = 0.0f;
                             float bx = 0.0f, by = 0.0f, bz = 0.0f;
@@ -1406,17 +1478,25 @@ void SwitchInputBridge::workerLoop() {
                         lastRudderRight = false;
                     }
                 } else {
+                    ++missedGyroPolls;
                     if (lastGyroMs == 0) {
                         lastGyroMs = nowMs;
                     }
                     const GyroTarget curTarget = m_gyroTarget.load();
                     if (gyroActive && isStickGyroTarget(curTarget)) {
-                        // Gentle 7/8 decay across a brief missed poll so stick output doesn't stutter.
-                        lastGyroNormX *= 0.875f;
-                        lastGyroNormY *= 0.875f;
-                        if (std::hypot(lastGyroNormX, lastGyroNormY) < RightStickMixer::kHalfAxisStep) {
-                            lastGyroNormX = 0.0f;
-                            lastGyroNormY = 0.0f;
+                        // Only decay after >=2 consecutive missed polls to avoid 50Hz phase-jitter sawtooth.
+                        if (missedGyroPolls >= 2) {
+                            lastGyroNormX *= 0.875f;
+                            lastGyroNormY *= 0.875f;
+                            if (std::hypot(lastGyroNormX, lastGyroNormY) < RightStickMixer::kHalfAxisStep) {
+                                lastGyroNormX = 0.0f;
+                                lastGyroNormY = 0.0f;
+                            }
+                        }
+                        if (missedGyroPolls >= 6) {
+                            lastRudderLeft = false;
+                            lastRudderRight = false;
+                            gyroProc.resetAim();
                         }
                         if (isLeftStickGyroTarget(curTarget)) {
                             mixRightStickWithGyro(cur.lx, cur.ly, lastGyroNormX, lastGyroNormY,
@@ -1438,9 +1518,11 @@ void SwitchInputBridge::workerLoop() {
                     }
                 }
             } else {
+                syncGyroSensor(false, {});
                 gyroProc.resetAim();
                 lastGyroMs = 0;
                 lastGyroSampleNum = 0;
+                missedGyroPolls = 0;
                 lastGyroNormX = 0.0f;
                 lastGyroNormY = 0.0f;
                 lastRudderLeft = false;
@@ -1486,27 +1568,33 @@ void SwitchInputBridge::workerLoop() {
                 }
             }
 
-            {
+            if (m_overlayRectDirty.exchange(false, std::memory_order_acq_rel)) {
                 std::lock_guard rectLock(m_overlayRectMu);
+                cachedOverlayVisible = m_overlayButtonsVisible;
                 touchProc.setOverlayRects(m_overlayButtonsVisible, m_overlayLeftBtn, m_overlayRightBtn);
             }
-            touchProc.setMode(m_touchMouseMode.load(), nowMs, sendPkt, seqFn);
+            const TouchMouseMode touchMode = m_touchMouseMode.load();
+            touchProc.setMode(touchMode, nowMs, sendPkt, seqFn);
 
-            HidTouchScreenState touchState{};
-            TouchPoint pts[2]{};
-            size_t ptCount = 0;
-            if (hidGetTouchScreenStates(&touchState, 1) > 0 && touchState.count > 0) {
-                ptCount = std::min<size_t>(static_cast<size_t>(touchState.count), 2);
-                for (size_t i = 0; i < ptCount; ++i) {
-                    pts[i].x = touchState.touches[i].x;
-                    pts[i].y = touchState.touches[i].y;
+            if (touchMode != TouchMouseMode::Locked || cachedOverlayVisible) {
+                HidTouchScreenState touchState{};
+                TouchPoint pts[2]{};
+                size_t ptCount = 0;
+                if (hidGetTouchScreenStates(&touchState, 1) > 0 && touchState.count > 0) {
+                    ptCount = std::min<size_t>(static_cast<size_t>(touchState.count), 2);
+                    for (size_t i = 0; i < ptCount; ++i) {
+                        pts[i].x = touchState.touches[i].x;
+                        pts[i].y = touchState.touches[i].y;
+                    }
                 }
+                touchProc.process(pts, ptCount, nowMs, sendPkt, seqFn);
             }
-            touchProc.process(pts, ptCount, nowMs, sendPkt, seqFn);
         } else {
+            syncGyroSensor(false, {});
             gyroProc.resetAim();
             lastGyroMs = 0;
             lastGyroSampleNum = 0;
+            missedGyroPolls = 0;
             lastGyroNormX = 0.0f;
             lastGyroNormY = 0.0f;
             lastRudderLeft = false;
@@ -1519,16 +1607,21 @@ void SwitchInputBridge::workerLoop() {
             maxGapWindowUs = 0;
         }
 
-        // 250Hz (4ms) high-frequency HID polling decoupled from Borealis 60Hz VSync
-        nextTick += std::chrono::milliseconds(4);
+        // 200Hz (5ms) high-frequency HID polling aligned with Switch IMU native 200Hz cadence;
+        // relax to 30ms while pause overlay / virtual keyboard is open.
+        const bool pausedNow = m_paused.load();
+        const auto step = pausedNow ? std::chrono::milliseconds(30) : std::chrono::milliseconds(5);
+        nextTick += step;
         const auto nowSteady = std::chrono::steady_clock::now();
         if (nextTick + std::chrono::milliseconds(16) < nowSteady) {
-            nextTick = nowSteady + std::chrono::milliseconds(4);
+            nextTick = nowSteady + step;
         }
         std::unique_lock lock(m_cvMu);
-        m_cv.wait_until(lock, nextTick, [this]() { return !m_running.load(); });
+        m_cv.wait_until(lock, nextTick, [this, pausedNow]() {
+            return !m_running.load() || m_bgPowerSave.load() || (pausedNow && !m_paused.load());
+        });
     }
-    // Note: Do not stop SixAxis handles here because Borealis's SwitchInputManager owns/shares them.
+    syncGyroSensor(false, {});
 #else
     std::unique_lock lock(m_cvMu);
     m_cv.wait(lock, [this]() { return !m_running.load(); });
