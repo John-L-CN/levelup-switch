@@ -354,9 +354,16 @@ void AVFrameQueue::setLowLatencyMode(bool enabled) {
     lowLatencyLatestWins = enabled;
     consecutiveBacklogPops = 0;
     if (enabled) {
+        limit = (limit > 0) ? std::min<size_t>(limit, 4) : 4;
         targetBufferedFrames = 0;
         startupBuffering = false;
         playoutResyncNeeded = false;
+    } else {
+        limit = std::max<size_t>(limit, 6);
+        targetBufferedFrames = 1;
+        startupBuffering = false;
+        frameCredit = 0.0;
+        playoutResyncNeeded = true;
     }
 }
 
