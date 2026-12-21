@@ -88,6 +88,7 @@ class VideoPipeline {
   private:
     struct FrameItem {
         std::vector<uint8_t> annexb;
+        size_t dataLen = 0;
         bool isKey = false;
         uint32_t pts = 0;
         bool flushBeforeFeed = false;
@@ -101,6 +102,7 @@ class VideoPipeline {
 
     H264Depacketizer m_depack;
     RtpReorderBuffer m_reorder{RtpReorderBuffer::kDefaultLimit, RtpReorderBuffer::kDefaultWaitMs};
+    ReorderCallbacks m_reorderCb;
     mutable std::mutex m_rtpMu;
 
     SelfHealPolicy m_heal;

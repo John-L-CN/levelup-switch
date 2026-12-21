@@ -82,6 +82,12 @@ CroppedUvResult computeCroppedUvTransform(int codedWidth,
 namespace {
 
 constexpr size_t kMaxEncodedQueue = 64;
+constexpr size_t kAvInputPaddingBytes = 64;
+
+#if defined(__SWITCH__) && !defined(LEVELUP_HOST_TEST)
+static_assert(kAvInputPaddingBytes >= AV_INPUT_BUFFER_PADDING_SIZE,
+              "kAvInputPaddingBytes must cover AV_INPUT_BUFFER_PADDING_SIZE");
+#endif
 
 int64_t steadyMicrosNow() {
     return std::chrono::duration_cast<std::chrono::microseconds>(
@@ -127,7 +133,32 @@ void configureDecodeThreadScheduling() {
 
 } // namespace
 
-VideoPipeline::VideoPipeline() = default;
+VideoPipeline::VideoPipeline() {
+    m_reorderCb.deliver = [this](const uint8_t* pl,
+                                 size_t plen,
+                                 bool m,
+                                 uint32_t rts,
+                                 uint16_t rseq,
+                                 uint8_t) {
+        m_depack.push(pl, plen, m, rts, rseq, [this](DepackedFrame&& df) {
+            onDepacked(std::move(df));
+        });
+    };
+    m_reorderCb.onGap = [this](const std::string& reason, uint16_t) {
+        m_depack.markLoss();
+        requestRecoveryKeyFrame(reason);
+    };
+    m_reorderCb.onNackNeeded = [this](const std::vector<uint16_t>& missingSeqs) {
+        NackRequestCallback cb;
+        {
+            std::lock_guard lock(m_cbMu);
+            cb = m_reqNackCb;
+        }
+        if (cb) {
+            cb(missingSeqs);
+        }
+    };
+}
 
 VideoPipeline::~VideoPipeline() {
     stop();
@@ -305,33 +336,13 @@ void VideoPipeline::pushRtp(uint16_t seq,
         return;
     }
 
-    ReorderCallbacks rcb;
-    rcb.deliver = [this](const uint8_t* pl, size_t plen, bool m, uint32_t rts, uint16_t rseq, uint8_t) {
-        m_depack.push(pl, plen, m, rts, rseq, [this](DepackedFrame&& df) {
-            onDepacked(std::move(df));
-        });
-    };
-    rcb.onGap = [this](const std::string& reason, uint16_t) {
-        m_depack.markLoss();
-        requestRecoveryKeyFrame(reason);
-    };
-    rcb.onNackNeeded = [this](const std::vector<uint16_t>& missingSeqs) {
-        NackRequestCallback cb;
-        {
-            std::lock_guard lock(m_cbMu);
-            cb = m_reqNackCb;
-        }
-        if (cb) {
-            cb(missingSeqs);
-        }
-    };
-
+    const int64_t nowMs = unixMillisNow();
     std::lock_guard lock(m_rtpMu);
     if (m_reorder.packetsReceived() == 0) {
         logInfo("[Video] first pushRtp entering reorder seq=" + std::to_string(seq) +
                 " pt=" + std::to_string(pt) + " len=" + std::to_string(len));
     }
-    m_reorder.push(seq, pt, payload, len, marker, ts, unixMillisNow(), rcb);
+    m_reorder.push(seq, pt, payload, len, marker, ts, nowMs, m_reorderCb);
 }
 
 void VideoPipeline::onDepacked(DepackedFrame&& df) {
@@ -385,6 +396,9 @@ void VideoPipeline::onDepacked(DepackedFrame&& df) {
         flushBeforeFeed = m_heal.onQueuedVclFrame(df.keyframe, nowMs);
     }
 
+    const size_t dataLen = frameData.size();
+    frameData.resize(dataLen + kAvInputPaddingBytes, 0);
+
     bool droppedQueueFull = false;
     {
         std::lock_guard qLock(m_queueMu);
@@ -397,6 +411,7 @@ void VideoPipeline::onDepacked(DepackedFrame&& df) {
         } else {
             m_frameQueue.push_back(FrameItem{
                 std::move(frameData),
+                dataLen,
                 df.keyframe,
                 df.pts,
                 flushBeforeFeed,
@@ -535,7 +550,6 @@ void VideoPipeline::decodeLoop() {
     AVBufferRef* hwDeviceCtx = nullptr;
     AVCodecContext* codecCtx = nullptr;
     AVPacket* pkt = av_packet_alloc();
-    std::vector<uint8_t> paddedBuf;
     std::vector<uint8_t> curSps;
     int64_t ptsCounter = 0;
     uint64_t decodeEmaUs = 0;
@@ -638,7 +652,9 @@ void VideoPipeline::decodeLoop() {
         }
 
         std::vector<uint8_t> sps;
-        const bool hasSps = findFirstSpsNalu(item.annexb.data(), item.annexb.size(), sps);
+        const bool hasSps =
+            (item.isKey || !codecCtx) &&
+            findFirstSpsNalu(item.annexb.data(), item.dataLen, sps);
         if (codecCtx && hasSps && !curSps.empty() && sps != curSps) {
             logInfo("[NVDEC] SPS changed; reopening decoder");
             closeCodec();
@@ -668,13 +684,8 @@ void VideoPipeline::decodeLoop() {
             m_decoderResets.fetch_add(1);
         }
 
-        const size_t dataLen = item.annexb.size();
-        paddedBuf.resize(dataLen + AV_INPUT_BUFFER_PADDING_SIZE);
-        std::memcpy(paddedBuf.data(), item.annexb.data(), dataLen);
-        std::memset(paddedBuf.data() + dataLen, 0, AV_INPUT_BUFFER_PADDING_SIZE);
-
-        pkt->data = paddedBuf.data();
-        pkt->size = static_cast<int>(dataLen);
+        pkt->data = item.annexb.data();
+        pkt->size = static_cast<int>(item.dataLen);
         pkt->pts = ++ptsCounter;
 
         m_fedFrames.fetch_add(1);

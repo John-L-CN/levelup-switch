@@ -27,6 +27,33 @@
 #include "DKVideoRenderer.hpp"
 #endif
 
+namespace {
+
+std::atomic<bool> g_fastStreamingInput{false};
+std::atomic<bool> g_skipBackgroundClear{false};
+
+} // namespace
+
+extern "C" {
+
+bool levelupSwitchUseOnDemandSensors() {
+    return true;
+}
+
+bool levelupSwitchDisableSystemButtonThread() {
+    return true;
+}
+
+bool levelupSwitchFastStreamingInput() {
+    return g_fastStreamingInput.load(std::memory_order_relaxed);
+}
+
+bool levelupSwitchSkipBackgroundClear() {
+    return g_skipBackgroundClear.load(std::memory_order_relaxed);
+}
+
+} // extern "C"
+
 namespace levelup::ui {
 
 namespace {
@@ -267,6 +294,7 @@ LevelUpStreamView::LevelUpStreamView(GameEntry game,
             updateSessionInfoTick();
             updateLowBalanceNotice();
         }
+        updateBorealisPowerHooks();
         if (m_windowFocused || m_exiting || m_popRequested) {
             return;
         }
@@ -439,6 +467,8 @@ LevelUpStreamView::LevelUpStreamView(GameEntry game,
 }
 
 LevelUpStreamView::~LevelUpStreamView() {
+    g_fastStreamingInput.store(false, std::memory_order_relaxed);
+    g_skipBackgroundClear.store(false, std::memory_order_relaxed);
     m_alive->store(false);
     m_exiting = true;
     m_stopping->store(true);
@@ -498,19 +528,25 @@ void LevelUpStreamView::pollDockOperationMode() {
     if (m_exiting || m_popRequested) {
         return;
     }
+    const auto now = std::chrono::steady_clock::now();
+    if (m_lastDockPollTime != std::chrono::steady_clock::time_point{} &&
+        now - m_lastDockPollTime < std::chrono::milliseconds(500)) {
+        return;
+    }
+    m_lastDockPollTime = now;
     const bool docked = (appletGetOperationMode() == AppletOperationMode_Console);
     if (docked == m_lastDocked) {
         return;
     }
     m_lastDocked = docked;
-    // 方案 A：云端热切换只有 2(1080p 12M/s) 与 1(720p 6M/s)，为保证拔下底座后仍有 12M/s 清晰度，
-    // 无论插/拔底座均统一维持 1080p 12M/s (level=2)，掌机端由 DKVideoRenderer 自动超采样下缩放。
-    m_targetWidth = 1920;
-    m_targetHeight = 1080;
+    auto [tw, th] = resolveTargetResolution(docked, m_cfg.videoProfile);
+    m_targetWidth = tw;
+    m_targetHeight = th;
     const int lv = videoProfileVideoLevel(m_cfg.videoProfile);
     m_orchestrator.setVideoLevel(lv);
     logInfo("[StreamView] operation mode changed -> " +
-            std::string(docked ? "docked 1080p" : "handheld 1080p supersample") +
+            std::string(docked ? "docked " : "handheld ") +
+            std::to_string(tw) + "x" + std::to_string(th) +
             " (level=" + std::to_string(lv) + ")");
 #endif
 }
@@ -625,11 +661,43 @@ void LevelUpStreamView::onFocusLost() {
     setBorealisInputsBlocked(false);
 }
 
+void LevelUpStreamView::updateBorealisPowerHooks() {
+    const bool lowBalanceVisible =
+        m_lowBalanceBox && m_lowBalanceBox->getVisibility() == brls::Visibility::VISIBLE;
+    const bool fastInput =
+        !m_exiting && !m_popRequested && m_windowFocused &&
+        m_uiPhase == SessionPhase::Streaming &&
+        !m_overlayOpen && !m_errorDialogOpen && !m_renewalDialogOpen &&
+        !m_swkbdOpen && !m_virtualKeyboard.isOpen() && !lowBalanceVisible;
+    g_fastStreamingInput.store(fastInput, std::memory_order_relaxed);
+
+    const bool firstFrameDecoded = m_orchestrator.hasFirstFrameDecoded();
+    const int vw = m_lastVideoFrameW > 0 ? m_lastVideoFrameW : m_targetWidth;
+    int vh = m_lastVideoFrameH > 0 ? m_lastVideoFrameH : m_targetHeight;
+    if (vw == 1920 && vh == 1088) {
+        vh = 1080;
+    }
+    const int sw = m_videoSurfaceW > 0 ? m_videoSurfaceW : 1280;
+    const int sh = m_videoSurfaceH > 0 ? m_videoSurfaceH : 720;
+    const float visAspect =
+        (vw > 0 && vh > 0) ? (static_cast<float>(vh) / static_cast<float>(vw)) : 0.0f;
+    const float screenAspect =
+        (sw > 0 && sh > 0) ? (static_cast<float>(sh) / static_cast<float>(sw)) : 0.0f;
+    const bool fullScreenVideoCoversViewport =
+        visAspect > 0.0f && screenAspect > 0.0f &&
+        std::fabs(visAspect - screenAspect) < 0.005f;
+    const bool skipClear =
+        firstFrameDecoded && m_uiPhase == SessionPhase::Streaming &&
+        m_windowFocused && !m_exiting && !m_popRequested && fullScreenVideoCoversViewport;
+    g_skipBackgroundClear.store(skipClear, std::memory_order_relaxed);
+}
+
 void LevelUpStreamView::onWindowFocusChanged(bool focused) {
     if (m_windowFocused == focused) {
         return;
     }
     m_windowFocused = focused;
+    updateBorealisPowerHooks();
     logInfo(std::string("[StreamView] window focus ") + (focused ? "gained" : "lost"));
 
     if (!focused) {
@@ -749,14 +817,19 @@ void LevelUpStreamView::draw(NVGcontext* vg,
     const int surfaceWidth = m_videoSurfaceW;
     const int surfaceHeight = m_videoSurfaceH;
     AVFrameHolder::instance().get([this, vg, surfaceWidth, surfaceHeight](AVFrame* frame) {
+        if (frame && frame->width > 0 && frame->height > 0) {
+            m_lastVideoFrameW = frame->width;
+            m_lastVideoFrameH = frame->height;
+        }
         if (m_renderer) {
             m_renderer->draw(vg, surfaceWidth, surfaceHeight, frame, 0);
         }
     });
 #endif
+    updateBorealisPowerHooks();
 
-    const auto snap = m_orchestrator.stats();
-    if (m_uiPhase == SessionPhase::Streaming && snap.firstFrameDecoded) {
+    const bool firstFrameDecoded = m_orchestrator.hasFirstFrameDecoded();
+    if (m_uiPhase == SessionPhase::Streaming && firstFrameDecoded) {
         static auto s_lastDraw = std::chrono::steady_clock::time_point{};
         static auto s_lastWarn = std::chrono::steady_clock::time_point{};
         const auto now = std::chrono::steady_clock::now();
@@ -774,7 +847,7 @@ void LevelUpStreamView::draw(NVGcontext* vg,
     }
     const int font = brls::Application::getFont(brls::FONT_REGULAR);
 
-    if (!snap.firstFrameDecoded || m_uiPhase != SessionPhase::Streaming) {
+    if (!firstFrameDecoded || m_uiPhase != SessionPhase::Streaming) {
         nvgBeginPath(vg);
         nvgRect(vg, x, y, width, height);
         nvgFillColor(vg, nvgRGBA(20, 21, 26, 240));
@@ -810,7 +883,11 @@ void LevelUpStreamView::draw(NVGcontext* vg,
                     nullptr);
         }
     } else if (m_cfg.showStatsHud) {
-        updateHudCache(snap);
+        const auto hudNow = std::chrono::steady_clock::now();
+        if (m_lastHudUpdate == std::chrono::steady_clock::time_point{} ||
+            hudNow - m_lastHudUpdate >= std::chrono::milliseconds(500)) {
+            updateHudCache(m_orchestrator.stats());
+        }
         if (font != brls::FONT_INVALID && !m_hudLine.empty()) {
             nvgFontFaceId(vg, font);
             nvgFontSize(vg, 15.5f);
@@ -838,7 +915,7 @@ void LevelUpStreamView::draw(NVGcontext* vg,
         }
     }
 
-    if (snap.firstFrameDecoded && m_uiPhase == SessionPhase::Streaming) {
+    if (firstFrameDecoded && m_uiPhase == SessionPhase::Streaming) {
         updateTouchOverlayControls(x, y, width, height, m_cfg.showStatsHud);
         if (m_touchControlsVisible) {
             const auto now = std::chrono::steady_clock::now();
@@ -1939,6 +2016,7 @@ void LevelUpStreamView::showLowBalanceNotice(int64_t remainSeconds) {
     }
     const auto now = std::chrono::steady_clock::now();
     m_lowBalanceTotalSec = remainSeconds;
+    m_lowBalanceShownSec = remainSeconds;
     m_lowBalanceShownAt = now;
     const int64_t visibleSeconds = std::min<int64_t>(60, remainSeconds);
     m_lowBalanceHideAt = now + std::chrono::seconds(visibleSeconds);
@@ -1955,6 +2033,7 @@ void LevelUpStreamView::hideLowBalanceNotice() {
         m_lowBalanceBox->setVisibility(brls::Visibility::GONE);
     }
     m_lowBalanceTotalSec = 0;
+    m_lowBalanceShownSec = -1;
     m_lowBalanceShownAt = {};
     m_lowBalanceHideAt = {};
     m_lowBalanceBPressActive = false;
@@ -1972,7 +2051,8 @@ void LevelUpStreamView::updateLowBalanceNotice() {
     const int64_t elapsed =
         std::chrono::duration_cast<std::chrono::seconds>(now - m_lowBalanceShownAt).count();
     const int64_t remaining = std::max<int64_t>(0, m_lowBalanceTotalSec - elapsed);
-    if (m_lowBalanceRemainLabel) {
+    if (m_lowBalanceRemainLabel && remaining != m_lowBalanceShownSec) {
+        m_lowBalanceShownSec = remaining;
         m_lowBalanceRemainLabel->setText(formatHms(remaining));
     }
     if (!m_overlayOpen && !m_errorDialogOpen && !m_renewalDialogOpen && m_windowFocused) {
