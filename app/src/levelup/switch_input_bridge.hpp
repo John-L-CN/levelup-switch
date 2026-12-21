@@ -78,6 +78,8 @@ enum class GyroMode : uint8_t {
 enum class GyroTarget : uint8_t {
     RightStick = 0,
     RelativeMouse = 1,
+    LeftStick = 2,
+    FlightStick = 3, // Roll+Pitch -> LeftStick, Yaw left/right -> LB/RB
 };
 
 struct GyroSample {
@@ -96,6 +98,8 @@ struct GyroAimOutput {
     float stickNormY = 0.0f;
     int16_t mouseDx = 0;
     int16_t mouseDy = 0;
+    bool rudderLeft = false;  // FlightStick yaw left -> LB
+    bool rudderRight = false; // FlightStick yaw right -> RB
 };
 
 /// Official 2.0.3 / DS4Windows-style One-Euro adaptive gyro smoother with reversal reset.
@@ -148,7 +152,7 @@ void mixRightStickWithGyro(int16_t stickRx,
                            int16_t& outRx,
                            int16_t& outRy);
 
-/// Compute gyro aim delta for right stick or relative mouse from Switch six-axis sample.
+/// Compute gyro aim delta for stick, relative mouse, or flight mode from Switch six-axis sample.
 GyroAimOutput computeGyroAim(const GyroSample& sample,
                              GyroTarget target,
                              int sensitivityPercent,
@@ -156,7 +160,8 @@ GyroAimOutput computeGyroAim(const GyroSample& sample,
                              float dtSec,
                              float& mouseAccumX,
                              float& mouseAccumY,
-                             int antiDeadzonePercent = 40);
+                             int antiDeadzonePercent = 40,
+                             bool invertX = false);
 
 /// Stateful TotK-style World/Player Space gyro processor with gravity LPF,
 /// stationary bias tracking, and official 2.0.3 DS4Windows-style stick smoothing.
@@ -171,7 +176,8 @@ class GyroAimProcessor {
                                 int sensitivityPercent,
                                 bool invertY,
                                 float dtSec,
-                                int antiDeadzonePercent = 40);
+                                int antiDeadzonePercent = 40,
+                                bool invertX = false);
 
     void debugState(float& upX,
                     float& upY,
@@ -207,8 +213,11 @@ class GyroAimProcessor {
     float m_filtYawRight = 0.0f;
     float m_filtPitchUp = 0.0f;
 
-    // Official 2.0.3 One-Euro smoother (RightStick mode).
+    // Official 2.0.3 One-Euro smoother (stick modes).
     GyroSmoothing m_stickSmoothing;
+
+    // FlightStick rudder hysteresis state (-1 = LB, 0 = neutral, +1 = RB).
+    int8_t m_rudderDir = 0;
 
     // Latest filtered angular rates for diagnostics.
     float m_lastYawRight = 0.0f;
@@ -318,6 +327,7 @@ class SwitchInputBridge {
     void setGyroTarget(GyroTarget target);
     void setGyroSensitivityPercent(int percent);
     void setGyroAntiDeadzonePercent(int percent);
+    void setGyroInvertX(bool invert);
     void setGyroInvertY(bool invert);
     void setOverlayButtonRects(bool visible, TouchHitRect leftBtn, TouchHitRect rightBtn);
 
@@ -354,6 +364,7 @@ class SwitchInputBridge {
     std::atomic<GyroTarget> m_gyroTarget{GyroTarget::RightStick};
     std::atomic<int> m_gyroSensitivityPercent{100};
     std::atomic<int> m_gyroAntiDeadzonePercent{40};
+    std::atomic<bool> m_gyroInvertX{false};
     std::atomic<bool> m_gyroInvertY{false};
     std::atomic<uint32_t> m_seq{0};
     std::atomic<uint32_t> m_pollIntervalUs{0};

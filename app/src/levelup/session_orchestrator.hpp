@@ -41,6 +41,7 @@ struct SessionLaunchConfig {
     input::GyroTarget gyroTarget = input::GyroTarget::RightStick;
     int gyroSensitivityPercent = 100;
     int gyroAntiDeadzonePercent = 40;
+    bool gyroInvertX = false;
     bool gyroInvertY = false;
     bool dualPadAuto = true;
 };
@@ -117,6 +118,7 @@ class SessionOrchestrator {
     void setGyroTarget(input::GyroTarget target);
     void setGyroSensitivityPercent(int percent);
     void setGyroAntiDeadzonePercent(int percent);
+    void setGyroInvertX(bool invert);
     void setGyroInvertY(bool invert);
     void setDualPadAuto(bool enabled);
     void setOverlayButtonRects(bool visible, input::TouchHitRect leftBtn, input::TouchHitRect rightBtn);

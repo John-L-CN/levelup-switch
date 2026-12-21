@@ -3844,7 +3844,7 @@ void LevelUpLobbyActivity::openSettingsModal() {
 
     auto* gyroTargetCell = new AppleSelectorRow(
         "陀螺仪输出模式",
-        {"右摇杆（通用兼容）", "相对鼠标（FPS 精准）"},
+        {"右摇杆（通用兼容）", "相对鼠标（FPS 精准）", "左摇杆（飞行/驾驶）", "皇牌空战（翻转左摇杆+LB/RB）"},
         normalizeGyroTarget(m_cfg.gyroTarget),
         pal,
         [this](int idx) {
@@ -3880,6 +3880,16 @@ void LevelUpLobbyActivity::openSettingsModal() {
             m_store.saveConfig(m_cfg);
         });
     list->addView(gyroAntiDeadzoneCell);
+
+    auto* gyroInvertXCell = new AppleToggleRow(
+        "陀螺仪反转 X 轴",
+        m_cfg.gyroInvertX,
+        pal,
+        [this](bool on) {
+            m_cfg.gyroInvertX = on;
+            m_store.saveConfig(m_cfg);
+        });
+    list->addView(gyroInvertXCell);
 
     auto* gyroInvertCell = new AppleToggleRow(
         "陀螺仪反转 Y 轴",

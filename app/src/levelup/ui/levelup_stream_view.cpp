@@ -160,9 +160,16 @@ input::GyroMode toInputGyroMode(int cfgMode) {
 }
 
 input::GyroTarget toInputGyroTarget(int cfgTarget) {
-    return normalizeGyroTarget(cfgTarget) == AppConfig::kGyroTargetMouse
-               ? input::GyroTarget::RelativeMouse
-               : input::GyroTarget::RightStick;
+    switch (normalizeGyroTarget(cfgTarget)) {
+    case AppConfig::kGyroTargetMouse:
+        return input::GyroTarget::RelativeMouse;
+    case AppConfig::kGyroTargetLeftStick:
+        return input::GyroTarget::LeftStick;
+    case AppConfig::kGyroTargetFlight:
+        return input::GyroTarget::FlightStick;
+    default:
+        return input::GyroTarget::RightStick;
+    }
 }
 
 const char* gyroModeShortLabel(int cfgMode) {
@@ -177,7 +184,16 @@ const char* gyroModeShortLabel(int cfgMode) {
 }
 
 const char* gyroTargetShortLabel(int cfgTarget) {
-    return normalizeGyroTarget(cfgTarget) == AppConfig::kGyroTargetMouse ? "鼠标" : "右摇杆";
+    switch (normalizeGyroTarget(cfgTarget)) {
+    case AppConfig::kGyroTargetMouse:
+        return "鼠标";
+    case AppConfig::kGyroTargetLeftStick:
+        return "左摇杆";
+    case AppConfig::kGyroTargetFlight:
+        return "皇牌空战";
+    default:
+        return "右摇杆";
+    }
 }
 
 int nextGyroSensitivityPreset(int current) {
@@ -567,6 +583,7 @@ void LevelUpStreamView::startSession() {
     lcfg.gyroTarget = toInputGyroTarget(m_cfg.gyroTarget);
     lcfg.gyroSensitivityPercent = normalizeGyroSensitivity(m_cfg.gyroSensitivity);
     lcfg.gyroAntiDeadzonePercent = normalizeGyroAntiDeadzone(m_cfg.gyroAntiDeadzone);
+    lcfg.gyroInvertX = m_cfg.gyroInvertX;
     lcfg.gyroInvertY = m_cfg.gyroInvertY;
     lcfg.dualPadAuto = m_cfg.dualPadAuto;
 
@@ -1539,7 +1556,7 @@ void LevelUpStreamView::openPauseOverlay() {
 
     auto* gyroTargetRow = new AppleSelectorRow(
         "陀螺仪映射",
-        {"右摇杆", "相对鼠标"},
+        {"右摇杆", "相对鼠标", "左摇杆", "皇牌空战"},
         normalizeGyroTarget(m_cfg.gyroTarget),
         pal,
         [self, alive](int idx) {
@@ -1602,6 +1619,24 @@ void LevelUpStreamView::openPauseOverlay() {
         },
         62.0f);
     list->addView(gyroAntiDeadzoneRow);
+
+    auto* gyroInvertXRow = new AppleToggleRow(
+        "陀螺仪 X 轴反转",
+        m_cfg.gyroInvertX,
+        pal,
+        [self, alive](bool on) {
+            if (!alive->load()) {
+                return;
+            }
+            self->m_cfg.gyroInvertX = on;
+            self->m_orchestrator.setGyroInvertX(on);
+            self->m_store.saveConfig(self->m_cfg);
+            if (self->m_onConfigChanged) {
+                self->m_onConfigChanged(self->m_cfg);
+            }
+        },
+        46.0f);
+    list->addView(gyroInvertXRow);
 
     auto* gyroInvertRow = new AppleToggleRow(
         "陀螺仪 Y 轴反转",
