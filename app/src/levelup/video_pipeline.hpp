@@ -74,8 +74,9 @@ class VideoPipeline {
     void setFirstFrameCallback(FirstFrameCallback cb);
     void setBeforeCodecCloseCallback(BeforeCodecCloseCallback cb);
 
-    void start(int initialWidth = 1280, int initialHeight = 720, int targetFps = 60);
+    void start(int initialWidth = 1280, int initialHeight = 720, int targetFps = 60, bool lowLatencyMode = true);
     void stop();
+    void setLowLatencyMode(bool enabled);
 
     void pushRtp(uint16_t seq, uint8_t pt, const uint8_t* payload, size_t len, bool marker, uint32_t ts);
     void onTransportLoss(int64_t lossDelta);

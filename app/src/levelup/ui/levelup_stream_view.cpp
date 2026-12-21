@@ -31,6 +31,7 @@ namespace {
 
 std::atomic<bool> g_fastStreamingInput{false};
 std::atomic<bool> g_skipBackgroundClear{false};
+std::atomic<bool> g_lowLatencyVsync{false};
 
 } // namespace
 
@@ -50,6 +51,10 @@ bool levelupSwitchFastStreamingInput() {
 
 bool levelupSwitchSkipBackgroundClear() {
     return g_skipBackgroundClear.load(std::memory_order_relaxed);
+}
+
+bool levelupSwitchLowLatencyVsync() {
+    return g_lowLatencyVsync.load(std::memory_order_relaxed);
 }
 
 } // extern "C"
@@ -469,6 +474,7 @@ LevelUpStreamView::LevelUpStreamView(GameEntry game,
 LevelUpStreamView::~LevelUpStreamView() {
     g_fastStreamingInput.store(false, std::memory_order_relaxed);
     g_skipBackgroundClear.store(false, std::memory_order_relaxed);
+    g_lowLatencyVsync.store(false, std::memory_order_relaxed);
     m_alive->store(false);
     m_exiting = true;
     m_stopping->store(true);
@@ -609,6 +615,7 @@ void LevelUpStreamView::startSession() {
     lcfg.videoLevel = videoProfileVideoLevel(m_cfg.videoProfile);
     lcfg.billingTier = videoProfileBillingTier(m_cfg.videoProfile);
     lcfg.vqFirst = m_cfg.vqFirst;
+    lcfg.lowLatencyMode = m_cfg.lowLatencyMode;
     lcfg.rumbleEnabled = m_cfg.rumbleEnabled;
     lcfg.rumbleStrengthPercent = m_cfg.rumbleStrength;
     lcfg.invertStickY = m_cfg.invertStickY;
@@ -690,6 +697,14 @@ void LevelUpStreamView::updateBorealisPowerHooks() {
         firstFrameDecoded && m_uiPhase == SessionPhase::Streaming &&
         m_windowFocused && !m_exiting && !m_popRequested && fullScreenVideoCoversViewport;
     g_skipBackgroundClear.store(skipClear, std::memory_order_relaxed);
+
+    const bool lowLatencyVsync =
+        m_cfg.lowLatencyMode && firstFrameDecoded &&
+        m_uiPhase == SessionPhase::Streaming &&
+        m_windowFocused && !m_exiting && !m_popRequested &&
+        !m_overlayOpen && !m_errorDialogOpen && !m_renewalDialogOpen &&
+        !m_swkbdOpen && !m_virtualKeyboard.isOpen();
+    g_lowLatencyVsync.store(lowLatencyVsync, std::memory_order_relaxed);
 }
 
 void LevelUpStreamView::onWindowFocusChanged(bool focused) {
@@ -1486,6 +1501,25 @@ void LevelUpStreamView::openPauseOverlay() {
     });
     quickRow->addView(kbBtn);
     list->addView(quickRow);
+
+    auto* lowLatencyRow = new AppleToggleRow(
+        "低延迟渲染",
+        m_cfg.lowLatencyMode,
+        pal,
+        [self, alive](bool on) {
+            if (!alive->load()) {
+                return;
+            }
+            self->m_cfg.lowLatencyMode = on;
+            self->m_orchestrator.setLowLatencyMode(on);
+            self->updateBorealisPowerHooks();
+            self->m_store.saveConfig(self->m_cfg);
+            if (self->m_onConfigChanged) {
+                self->m_onConfigChanged(self->m_cfg);
+            }
+        },
+        46.0f);
+    list->addView(lowLatencyRow);
 
     auto* hudRow = new AppleToggleRow(
         "性能 HUD",

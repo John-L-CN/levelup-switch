@@ -11,6 +11,10 @@
 #include <unordered_set>
 #include <vector>
 
+#if defined(__SWITCH__) && !defined(LEVELUP_HOST_TEST)
+#include <switch.h>
+#endif
+
 #ifndef LEVELUP_NO_RTC
 #include <nlohmann/json.hpp>
 #include <rtc/rtc.hpp>
@@ -756,6 +760,7 @@ struct RtcSession::Impl : std::enable_shared_from_this<RtcSession::Impl> {
     std::atomic<bool> iceConnected{false};
     std::atomic<bool> loggedFirstVideoRtp{false};
     std::atomic<bool> loggedFirstAudioRtp{false};
+    std::atomic<bool> mediaRecvThreadTuned{false};
     std::atomic<int> remoteCandCount{0};
     std::atomic<int> localCandCount{0};
     std::atomic<int64_t> startMs{0};
@@ -1485,6 +1490,7 @@ bool RtcSession::start(int timeoutMs, std::string* errOut, const std::atomic<boo
     m_impl->iceConnected.store(false);
     m_impl->loggedFirstVideoRtp.store(false);
     m_impl->loggedFirstAudioRtp.store(false);
+    m_impl->mediaRecvThreadTuned.store(false);
     m_impl->remoteCandCount.store(0);
     m_impl->localCandCount.store(0);
     m_impl->firstVideoTrackMs.store(0);
@@ -1653,6 +1659,14 @@ bool RtcSession::start(int timeoutMs, std::string* errOut, const std::atomic<boo
                 [weakImpl](rtc::binary bin) {
                     auto impl2 = weakImpl.lock();
                     if (!impl2 || impl2->closing.load(std::memory_order_relaxed)) return;
+#if defined(__SWITCH__) && !defined(LEVELUP_HOST_TEST)
+                    if (!impl2->mediaRecvThreadTuned.load(std::memory_order_relaxed) &&
+                        !impl2->mediaRecvThreadTuned.exchange(true, std::memory_order_acq_rel)) {
+                        const Result prioRc = svcSetThreadPriority(CUR_THREAD_HANDLE, 0x22);
+                        logInfo("[RTC] media recv thread priority tuned: prio=0x22 rc=0x" +
+                                std::to_string(static_cast<unsigned>(prioRc)));
+                    }
+#endif
                     levelup::video::ParsedRtpPacket rtp;
                     if (!levelup::video::parseRtpPacket(
                             reinterpret_cast<const uint8_t*>(bin.data()), bin.size(), rtp)) {

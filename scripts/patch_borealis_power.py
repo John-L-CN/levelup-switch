@@ -26,6 +26,7 @@ import sys
 
 INPUT_SENTINEL = "LEVELUP_SWITCH_POWER_HOOK"
 VIDEO_SENTINEL = "LEVELUP_SWITCH_SKIP_CLEAR_HOOK"
+VSYNC_SENTINEL = "LEVELUP_SWITCH_VSYNC_PACING_HOOK"
 
 INPUT_NS_OLD = """using namespace std::chrono_literals;
 
@@ -190,6 +191,139 @@ VIDEO_BEGIN_NEW = """    // Run the main rendering command list
         ? this->renderCmdlistNoColorClear
         : this->renderCmdlist);"""
 
+VSYNC_HPP_OLD = """    _LibNXEvent defaultDisplayResolutionChangeEvent;
+    bool displayResolutionChangeEventReady = true;"""
+
+VSYNC_HPP_NEW = """    _LibNXEvent defaultDisplayResolutionChangeEvent;
+    bool displayResolutionChangeEventReady = true;
+    // """ + VSYNC_SENTINEL + """
+    ViDisplay vsyncDisplay{};
+    _LibNXEvent vsyncEvent{};
+    bool viDisplayOpen = false;
+    bool vsyncEventReady = false;
+    bool wasLowLatencyVsync = false;
+    void initVsyncEvent();
+    void closeVsyncEvent();"""
+
+VSYNC_CPP_HOOK_OLD = """// nanovg implementation
+#include <nanovg_dk.h>"""
+
+VSYNC_CPP_HOOK_NEW = """// nanovg implementation
+#include <nanovg_dk.h>
+
+// """ + VSYNC_SENTINEL + """: weak hook for Just-In-Time single-frame-in-flight VSync pacing.
+extern "C" {
+__attribute__((weak)) bool levelupSwitchLowLatencyVsync()
+{
+    return false;
+}
+}"""
+
+VSYNC_CPP_CTOR_OLD = """    setSwapInterval(VideoContext::swapInterval);
+}"""
+
+VSYNC_CPP_CTOR_NEW = """    setSwapInterval(VideoContext::swapInterval);
+    this->initVsyncEvent();
+}
+
+void SwitchVideoContext::initVsyncEvent()
+{
+    if (this->vsyncEventReady)
+        return;
+
+    Result rc = viInitialize(ViServiceType_Default);
+    if (R_FAILED(rc))
+    {
+        Logger::warning(fmt::runtime("switch: viInitialize failed ({:#x}); low-latency VSync pacing disabled"), rc);
+        return;
+    }
+
+    rc = viOpenDefaultDisplay(&this->vsyncDisplay);
+    if (R_FAILED(rc))
+    {
+        Logger::warning(fmt::runtime("switch: viOpenDefaultDisplay failed ({:#x}); low-latency VSync pacing disabled"), rc);
+        viExit();
+        return;
+    }
+    this->viDisplayOpen = true;
+
+    rc = viGetDisplayVsyncEvent(&this->vsyncDisplay, &this->vsyncEvent);
+    if (R_FAILED(rc))
+    {
+        Logger::warning(fmt::runtime("switch: viGetDisplayVsyncEvent failed ({:#x}); low-latency VSync pacing disabled"), rc);
+        viCloseDisplay(&this->vsyncDisplay);
+        viExit();
+        this->viDisplayOpen = false;
+        return;
+    }
+
+    this->vsyncEventReady = true;
+    Logger::info("switch: low-latency VSync event ready");
+}
+
+void SwitchVideoContext::closeVsyncEvent()
+{
+    if (this->vsyncEventReady)
+    {
+        eventClose(&this->vsyncEvent);
+        this->vsyncEventReady = false;
+    }
+    if (this->viDisplayOpen)
+    {
+        viCloseDisplay(&this->vsyncDisplay);
+        viExit();
+        this->viDisplayOpen = false;
+    }
+    this->wasLowLatencyVsync = false;
+}"""
+
+VSYNC_CPP_RESET_OLD = """void SwitchVideoContext::resetFramebuffer()
+{
+    brls::Logger::error("resetFramebuffer");
+    this->destroyFramebufferResources();
+    this->updateWindowSize();
+    this->createFramebufferResources();
+}"""
+
+VSYNC_CPP_RESET_NEW = """void SwitchVideoContext::resetFramebuffer()
+{
+    brls::Logger::error("resetFramebuffer");
+    this->destroyFramebufferResources();
+    this->closeVsyncEvent();
+    this->updateWindowSize();
+    this->createFramebufferResources();
+    this->initVsyncEvent();
+}"""
+
+VSYNC_CPP_BEGIN_OLD = """    this->imageSlot = this->queue.acquireImage(this->swapchain);"""
+
+VSYNC_CPP_BEGIN_NEW = """    const bool lowLatencyVsync = levelupSwitchLowLatencyVsync();
+    if (lowLatencyVsync && this->vsyncEventReady)
+    {
+        if (!this->wasLowLatencyVsync)
+        {
+            eventClear(&this->vsyncEvent);
+            this->wasLowLatencyVsync = true;
+        }
+        eventWait(&this->vsyncEvent, 25000000ULL);
+    }
+    else
+    {
+        this->wasLowLatencyVsync = false;
+    }
+
+    this->imageSlot = this->queue.acquireImage(this->swapchain);"""
+
+VSYNC_CPP_DTOR_OLD = """SwitchVideoContext::~SwitchVideoContext()
+{
+    // Destroy the framebuffer resources. This should be done first."""
+
+VSYNC_CPP_DTOR_NEW = """SwitchVideoContext::~SwitchVideoContext()
+{
+    this->closeVsyncEvent();
+
+    // Destroy the framebuffer resources. This should be done first."""
+
 
 def patch_switch_input(path: str) -> str:
     try:
@@ -234,21 +368,35 @@ def patch_switch_video_hpp(path: str) -> str:
     except OSError as exc:
         return f"switch_video.hpp skipped ({exc})"
 
-    if VIDEO_SENTINEL in raw:
-        return "switch_video.hpp already patched"
-
     crlf = "\r\n" in raw
     norm = raw.replace("\r\n", "\n")
+    notes: list[str] = []
+    changed = False
 
-    if VIDEO_HPP_OLD not in norm:
-        return "switch_video.hpp pattern not found, left untouched"
+    if VIDEO_SENTINEL in norm:
+        notes.append("skip-clear already patched")
+    elif VIDEO_HPP_OLD in norm:
+        norm = norm.replace(VIDEO_HPP_OLD, VIDEO_HPP_NEW, 1)
+        notes.append("skip-clear patched")
+        changed = True
+    else:
+        notes.append("skip-clear pattern not found")
 
-    norm = norm.replace(VIDEO_HPP_OLD, VIDEO_HPP_NEW, 1)
-    out = norm.replace("\n", "\r\n") if crlf else norm
-    with open(path, "w", encoding="utf-8", newline="") as handle:
-        handle.write(out)
+    if VSYNC_SENTINEL in norm:
+        notes.append("vsync already patched")
+    elif VSYNC_HPP_OLD in norm:
+        norm = norm.replace(VSYNC_HPP_OLD, VSYNC_HPP_NEW, 1)
+        notes.append("vsync patched")
+        changed = True
+    else:
+        notes.append("vsync pattern not found")
 
-    return "switch_video.hpp patched" + (" (crlf)" if crlf else "")
+    if changed:
+        out = norm.replace("\n", "\r\n") if crlf else norm
+        with open(path, "w", encoding="utf-8", newline="") as handle:
+            handle.write(out)
+
+    return "switch_video.hpp: " + ", ".join(notes) + (" (crlf)" if changed and crlf else "")
 
 
 def patch_switch_video_cpp(path: str) -> str:
@@ -258,29 +406,51 @@ def patch_switch_video_cpp(path: str) -> str:
     except OSError as exc:
         return f"switch_video.cpp skipped ({exc})"
 
-    if VIDEO_SENTINEL in raw:
-        return "switch_video.cpp already patched"
-
     crlf = "\r\n" in raw
     norm = raw.replace("\r\n", "\n")
+    notes: list[str] = []
+    changed = False
 
-    replacements = [
-        (VIDEO_CPP_NS_OLD, VIDEO_CPP_NS_NEW),
-        (VIDEO_RECORD_OLD, VIDEO_RECORD_NEW),
-        (VIDEO_BEGIN_OLD, VIDEO_BEGIN_NEW),
-    ]
-    for old, _ in replacements:
-        if old not in norm:
-            return "switch_video.cpp pattern not found, left untouched"
+    if VIDEO_SENTINEL in norm:
+        notes.append("skip-clear already patched")
+    else:
+        skip_replacements = [
+            (VIDEO_CPP_NS_OLD, VIDEO_CPP_NS_NEW),
+            (VIDEO_RECORD_OLD, VIDEO_RECORD_NEW),
+            (VIDEO_BEGIN_OLD, VIDEO_BEGIN_NEW),
+        ]
+        if all(old in norm for old, _ in skip_replacements):
+            for old, new in skip_replacements:
+                norm = norm.replace(old, new, 1)
+            notes.append("skip-clear patched")
+            changed = True
+        else:
+            notes.append("skip-clear pattern not found")
 
-    for old, new in replacements:
-        norm = norm.replace(old, new, 1)
+    if VSYNC_SENTINEL in norm:
+        notes.append("vsync already patched")
+    else:
+        vsync_replacements = [
+            (VSYNC_CPP_HOOK_OLD, VSYNC_CPP_HOOK_NEW),
+            (VSYNC_CPP_CTOR_OLD, VSYNC_CPP_CTOR_NEW),
+            (VSYNC_CPP_RESET_OLD, VSYNC_CPP_RESET_NEW),
+            (VSYNC_CPP_BEGIN_OLD, VSYNC_CPP_BEGIN_NEW),
+            (VSYNC_CPP_DTOR_OLD, VSYNC_CPP_DTOR_NEW),
+        ]
+        if all(old in norm for old, _ in vsync_replacements):
+            for old, new in vsync_replacements:
+                norm = norm.replace(old, new, 1)
+            notes.append("vsync patched")
+            changed = True
+        else:
+            notes.append("vsync pattern not found")
 
-    out = norm.replace("\n", "\r\n") if crlf else norm
-    with open(path, "w", encoding="utf-8", newline="") as handle:
-        handle.write(out)
+    if changed:
+        out = norm.replace("\n", "\r\n") if crlf else norm
+        with open(path, "w", encoding="utf-8", newline="") as handle:
+            handle.write(out)
 
-    return "switch_video.cpp patched" + (" (crlf)" if crlf else "")
+    return "switch_video.cpp: " + ", ".join(notes) + (" (crlf)" if changed and crlf else "")
 
 
 def main() -> int:

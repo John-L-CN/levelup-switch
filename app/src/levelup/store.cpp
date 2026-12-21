@@ -487,6 +487,7 @@ AppConfig Store::loadConfig() const {
                     cfg.abxyLayoutMode = AppConfig::kAbxySwitch;
                 }
                 cfg.showStatsHud = j.value("showStatsHud", false);
+                cfg.lowLatencyMode = j.value("lowLatencyMode", true);
                 cfg.audioVolume = std::clamp(j.value("audioVolume", 100), 0, 100);
                 int tmMode = AppConfig::kTouchMouseClick;
                 if (j.contains("touchMouseMode") && j["touchMouseMode"].is_number_integer()) {
@@ -539,6 +540,7 @@ bool Store::saveConfig(const AppConfig& cfg) const {
         {"abxyLayoutMode", normalizeAbxyLayoutMode(cfg.abxyLayoutMode)},
         {"swapAbXy", isGameXboxAbxy(cfg.abxyLayoutMode)},
         {"showStatsHud", cfg.showStatsHud},
+        {"lowLatencyMode", cfg.lowLatencyMode},
         {"audioVolume", std::clamp(cfg.audioVolume, 0, 100)},
         {"touchMouseMode", normalizeTouchMouseMode(cfg.touchMouseMode)},
         {"gyroMode", normalizeGyroMode(cfg.gyroMode)},

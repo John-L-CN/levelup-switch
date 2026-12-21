@@ -1,36 +1,36 @@
 {
   "schema_version": 1,
-  "version": "0.4.19",
-  "tag": "v0.4.19",
-  "filename": "LevelUp-NX-v0.4.19.nro",
-  "size": 21472441,
-  "sha256": "8b274c12b2c60e1f5a76176374deaee565087c180cd81de4714466507bddaa13",
-  "published_at": "2026-12-21T14:29:16Z",
-  "changelog": "- 新增陀螺仪模拟左摇杆：陀螺仪输出模式新增「左摇杆（飞行/驾驶）」，适配飞行、赛车等以左摇杆控制姿态与转向的游戏。\n- 新增「皇牌空战」飞行模式：左右翻转与俯仰控制左摇杆、左右水平摆动触发 LB/RB 方向舵，支持三轴同时操作，空战机动更顺手。\n- 新增陀螺仪 X 轴反转：大厅设置与串流菜单均支持独立反转陀螺仪 X 轴方向。",
+  "version": "0.4.20",
+  "tag": "v0.4.20",
+  "filename": "LevelUp-NX-v0.4.20.nro",
+  "size": 21484729,
+  "sha256": "1e9cce8ac580416117cd2014fe04bc2e1af5112c0676512f309a22f88da4d19f",
+  "published_at": "2026-12-21T18:01:43Z",
+  "changelog": "- 大幅降低串流延迟：默认开启「低延迟渲染」，显著减少画面排队与操作延迟、游戏更跟手；在网络不佳或抖动较大时可能会出现轻微卡顿或跳帧，可在大厅设置或游戏内暂停菜单随时关闭「低延迟渲染」切回平滑缓冲模式。\n- 全面优化续航与发热：优化串流与大厅空闲状态下的功耗表现，按需启用陀螺仪并减少后台无效唤醒，在不降低 60fps 流畅度的前提下更省电更冷静。",
   "mirrors": [
     {
       "name": "Cloudflare CDN (主节点 · 压缩)",
-      "url": "https://levelup.niujuyan.de5.net/releases/v0.4.19/LevelUp-NX-v0.4.19.nro.zst",
+      "url": "https://levelup.niujuyan.de5.net/releases/v0.4.20/LevelUp-NX-v0.4.20.nro.zst",
       "encoding": "zstd",
-      "download_size": 8870677
+      "download_size": 8876078
     },
     {
       "name": "GitHub 加速节点 1 (gh-proxy · 压缩)",
-      "url": "https://gh-proxy.com/https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.19/LevelUp-NX-v0.4.19.nro.zst",
+      "url": "https://gh-proxy.com/https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.20/LevelUp-NX-v0.4.20.nro.zst",
       "encoding": "zstd",
-      "download_size": 8870677
+      "download_size": 8876078
     },
     {
       "name": "GitHub 加速节点 2 (ghproxy.net · 压缩)",
-      "url": "https://ghproxy.net/https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.19/LevelUp-NX-v0.4.19.nro.zst",
+      "url": "https://ghproxy.net/https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.20/LevelUp-NX-v0.4.20.nro.zst",
       "encoding": "zstd",
-      "download_size": 8870677
+      "download_size": 8876078
     },
     {
       "name": "GitHub 官方直连 (压缩)",
-      "url": "https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.19/LevelUp-NX-v0.4.19.nro.zst",
+      "url": "https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.20/LevelUp-NX-v0.4.20.nro.zst",
       "encoding": "zstd",
-      "download_size": 8870677
+      "download_size": 8876078
     }
   ]
 }

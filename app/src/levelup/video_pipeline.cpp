@@ -184,7 +184,7 @@ void VideoPipeline::setBeforeCodecCloseCallback(BeforeCodecCloseCallback cb) {
     m_beforeCodecCloseCb = std::move(cb);
 }
 
-void VideoPipeline::start(int initialWidth, int initialHeight, int targetFps) {
+void VideoPipeline::start(int initialWidth, int initialHeight, int targetFps, bool lowLatencyMode) {
     stop();
 
     m_width.store(initialWidth);
@@ -220,16 +220,32 @@ void VideoPipeline::start(int initialWidth, int initialHeight, int targetFps) {
     m_width.store(initialWidth);
 
 #if defined(__SWITCH__) && !defined(LEVELUP_HOST_TEST) && defined(BOREALIS_USE_DEKO3D)
-    Settings::instance().set_frames_queue_size(2);
-    AVFrameHolder::instance().prepare(targetFps > 0 ? targetFps : 60, true, 6, false);
+    const int fps = targetFps > 0 ? targetFps : 60;
+    if (lowLatencyMode) {
+        Settings::instance().set_frames_queue_size(1);
+        AVFrameHolder::instance().prepare(fps, true, 4, true);
+    } else {
+        Settings::instance().set_frames_queue_size(2);
+        AVFrameHolder::instance().prepare(fps, true, 6, false);
+    }
 #else
     (void)targetFps;
+    (void)lowLatencyMode;
 #endif
 
     m_paused.store(false, std::memory_order_relaxed);
     m_running.store(true);
     m_decodeThread = std::thread([this]() { decodeLoop(); });
     m_watchdogThread = std::thread([this]() { watchdogLoop(); });
+}
+
+void VideoPipeline::setLowLatencyMode(bool enabled) {
+#if defined(__SWITCH__) && !defined(LEVELUP_HOST_TEST) && defined(BOREALIS_USE_DEKO3D)
+    AVFrameHolder::instance().setLowLatencyMode(enabled);
+    logInfo("[Video] low-latency render queue = " + std::string(enabled ? "on" : "off"));
+#else
+    (void)enabled;
+#endif
 }
 
 void VideoPipeline::stop() {

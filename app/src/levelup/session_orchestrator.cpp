@@ -987,7 +987,7 @@ void SessionOrchestrator::runLifecycle(SessionLaunchConfig cfg) {
         }
     });
 
-    m_video.start(cfg.width, cfg.height, cfg.maxFps);
+    m_video.start(cfg.width, cfg.height, cfg.maxFps, cfg.lowLatencyMode);
 
     m_audio.setVolume(cfg.audioVolumePercent);
     m_audio.start();
@@ -1360,6 +1360,10 @@ void SessionOrchestrator::setBackgroundPowerSave(bool enabled) {
     m_video.setPaused(enabled);
     m_audio.setPaused(enabled);
     m_input.setBackgroundPowerSave(enabled);
+}
+
+void SessionOrchestrator::setLowLatencyMode(bool enabled) {
+    m_video.setLowLatencyMode(enabled);
 }
 
 void SessionOrchestrator::setRumbleEnabled(bool enabled) {

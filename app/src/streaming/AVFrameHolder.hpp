@@ -121,6 +121,10 @@ class AVFrameHolder : public Singleton<AVFrameHolder> {
         m_frame_queue.setLowLatencyMode(lowLatencyLatestWins);
     }
 
+    void setLowLatencyMode(bool enabled) {
+        m_frame_queue.setLowLatencyMode(enabled);
+    }
+
     void cleanup() {
         m_frame_queue.cleanup();
     }

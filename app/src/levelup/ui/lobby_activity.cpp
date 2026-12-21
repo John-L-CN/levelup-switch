@@ -3798,6 +3798,16 @@ void LevelUpLobbyActivity::openSettingsModal() {
         });
     list->addView(uiSoundCell);
 
+    auto* lowLatencyCell = new AppleToggleRow(
+        "低延迟渲染（减少画面排队）",
+        m_cfg.lowLatencyMode,
+        pal,
+        [this](bool on) {
+            m_cfg.lowLatencyMode = on;
+            m_store.saveConfig(m_cfg);
+        });
+    list->addView(lowLatencyCell);
+
     auto* hudCell = new AppleToggleRow(
         "默认显示性能 HUD",
         m_cfg.showStatsHud,

@@ -31,6 +31,7 @@ struct SessionLaunchConfig {
     int videoLevel = 3;
     int billingTier = 0;
     bool vqFirst = true;
+    bool lowLatencyMode = true;
     bool rumbleEnabled = true;
     int rumbleStrengthPercent = 100;
     bool invertStickY = false;
@@ -108,6 +109,7 @@ class SessionOrchestrator {
     void requestKeyFrame();
     void setPausedForOverlay(bool paused);
     void setBackgroundPowerSave(bool enabled);
+    void setLowLatencyMode(bool enabled);
     void setRumbleEnabled(bool enabled);
     void setRumbleStrengthPercent(int percent);
     void setInvertStickY(bool invert);
