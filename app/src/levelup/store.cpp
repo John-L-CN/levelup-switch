@@ -333,7 +333,9 @@ int normalizeGyroMode(int mode) {
 }
 
 int normalizeGyroTarget(int target) {
-    if (target == AppConfig::kGyroTargetMouse) {
+    if (target == AppConfig::kGyroTargetMouse ||
+        target == AppConfig::kGyroTargetLeftStick ||
+        target == AppConfig::kGyroTargetFlight) {
         return target;
     }
     return AppConfig::kGyroTargetStick;
@@ -496,6 +498,7 @@ AppConfig Store::loadConfig() const {
                 cfg.gyroSensitivity = normalizeGyroSensitivity(j.value("gyroSensitivity", 100));
                 cfg.gyroAntiDeadzone = normalizeGyroAntiDeadzone(
                     j.value("gyroAntiDeadzone", AppConfig::kGyroAntiDeadzoneDefault));
+                cfg.gyroInvertX = j.value("gyroInvertX", false);
                 cfg.gyroInvertY = j.value("gyroInvertY", false);
                 cfg.dualPadAuto = j.value("dualPadAuto", true);
                 cfg.autoCheckUpdate = j.value("autoCheckUpdate", true);
@@ -542,6 +545,7 @@ bool Store::saveConfig(const AppConfig& cfg) const {
         {"gyroTarget", normalizeGyroTarget(cfg.gyroTarget)},
         {"gyroSensitivity", normalizeGyroSensitivity(cfg.gyroSensitivity)},
         {"gyroAntiDeadzone", normalizeGyroAntiDeadzone(cfg.gyroAntiDeadzone)},
+        {"gyroInvertX", cfg.gyroInvertX},
         {"gyroInvertY", cfg.gyroInvertY},
         {"dualPadAuto", cfg.dualPadAuto},
         {"autoCheckUpdate", cfg.autoCheckUpdate},

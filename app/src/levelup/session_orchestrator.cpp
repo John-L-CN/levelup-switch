@@ -1005,6 +1005,7 @@ void SessionOrchestrator::runLifecycle(SessionLaunchConfig cfg) {
     m_input.setGyroTarget(cfg.gyroTarget);
     m_input.setGyroSensitivityPercent(cfg.gyroSensitivityPercent);
     m_input.setGyroAntiDeadzonePercent(cfg.gyroAntiDeadzonePercent);
+    m_input.setGyroInvertX(cfg.gyroInvertX);
     m_input.setGyroInvertY(cfg.gyroInvertY);
     m_input.setRoutingChangedCallback([this](const input::DualPadRouting& routing) {
         m_rumble.setPadRouting(routing.p1HasHandheld, routing.p1WirelessSlot, routing.p2WirelessSlot);
@@ -1392,6 +1393,10 @@ void SessionOrchestrator::setGyroSensitivityPercent(int percent) {
 
 void SessionOrchestrator::setGyroAntiDeadzonePercent(int percent) {
     m_input.setGyroAntiDeadzonePercent(percent);
+}
+
+void SessionOrchestrator::setGyroInvertX(bool invert) {
+    m_input.setGyroInvertX(invert);
 }
 
 void SessionOrchestrator::setGyroInvertY(bool invert) {

@@ -535,6 +535,67 @@ int main() {
             // 0.40 + 0.60 * 0.10 = 0.46 -> ~15073
             assert(rx >= 15000 && rx <= 15150 && ry == 0);
         }
+
+        // 9i. LeftStick gyro target uses the same stick pipeline as RightStick
+        {
+            const GyroSample turnRight{0.0f, 0.0f, -0.10f, 0.0f, 0.0f, -1.0f};
+            float ax = 0.0f, ay = 0.0f;
+            const auto rs = computeGyroAim(turnRight, GyroTarget::RightStick, 100, false, 0.008f, ax, ay, 40);
+            const auto ls = computeGyroAim(turnRight, GyroTarget::LeftStick, 100, false, 0.008f, ax, ay, 40);
+            assert(ls.stickDx == rs.stickDx && ls.stickDy == rs.stickDy);
+            assert(ls.stickDx > 0 && ls.mouseDx == 0 && ls.mouseDy == 0);
+
+            GyroAimProcessor procR, procL;
+            const auto pr = procR.processSample(turnRight, true, GyroTarget::RightStick, 100, false, 0.008f, 40);
+            const auto pl = procL.processSample(turnRight, true, GyroTarget::LeftStick, 100, false, 0.008f, 40);
+            assert(pl.stickDx == pr.stickDx && pl.stickDy == pr.stickDy);
+            assert(std::fabs(pl.stickNormX - pr.stickNormX) < 1e-6f);
+            assert(std::fabs(pl.stickNormY - pr.stickNormY) < 1e-6f);
+
+            // invertX flips horizontal output for RightStick / LeftStick / RelativeMouse
+            const auto lsInvX = computeGyroAim(turnRight, GyroTarget::LeftStick, 100, false, 0.008f, ax, ay, 40, true);
+            assert(lsInvX.stickDx == -ls.stickDx && lsInvX.stickDx < 0);
+            float mx1 = 0.0f, my1 = 0.0f, mx2 = 0.0f, my2 = 0.0f;
+            const auto msNorm = computeGyroAim(turnRight, GyroTarget::RelativeMouse, 100, false, 0.016f, mx1, my1, 40, false);
+            const auto msInvX = computeGyroAim(turnRight, GyroTarget::RelativeMouse, 100, false, 0.016f, mx2, my2, 40, true);
+            assert(msNorm.mouseDx > 0 && msInvX.mouseDx == -msNorm.mouseDx);
+        }
+
+        // 9j. FlightStick (Ace Combat) mode: orthogonal Roll+Pitch -> LeftStick, Yaw -> LB/RB
+        {
+            constexpr float invSqrt2 = 0.70710678f;
+            float ax = 0.0f, ay = 0.0f;
+
+            // Handheld 45-deg posture: pure right roll (clockwise around view axis)
+            // Switch native w = (0, +wMag*invSqrt2, -wMag*invSqrt2) -> worldRollRight > 0, worldYawRight == 0
+            const GyroSample rollRightHH{0.0f, 0.12f * invSqrt2, -0.12f * invSqrt2, 0.0f, -invSqrt2, -invSqrt2};
+            const GyroSample rollLeftHH{0.0f, -0.12f * invSqrt2, 0.12f * invSqrt2, 0.0f, -invSqrt2, -invSqrt2};
+            const auto fr = computeGyroAim(rollRightHH, GyroTarget::FlightStick, 100, false, 0.008f, ax, ay, 40, false);
+            const auto fl = computeGyroAim(rollLeftHH, GyroTarget::FlightStick, 100, false, 0.008f, ax, ay, 40, false);
+            const auto frInvX = computeGyroAim(rollRightHH, GyroTarget::FlightStick, 100, false, 0.008f, ax, ay, 40, true);
+            assert(fr.stickDx > 10000 && fl.stickDx == -fr.stickDx);
+            assert(frInvX.stickDx == -fr.stickDx);
+            assert(!fr.rudderLeft && !fr.rudderRight && !fl.rudderLeft && !fl.rudderRight);
+
+            // Pure yaw left/right in 45-deg posture -> triggers LB/RB without rolling LeftStick X
+            const GyroSample yawRightHH{0.0f, -0.12f * invSqrt2, -0.12f * invSqrt2, 0.0f, -invSqrt2, -invSqrt2};
+            const GyroSample yawLeftHH{0.0f, 0.12f * invSqrt2, 0.12f * invSqrt2, 0.0f, -invSqrt2, -invSqrt2};
+            const auto yr = computeGyroAim(yawRightHH, GyroTarget::FlightStick, 100, false, 0.008f, ax, ay, 40, false);
+            const auto yl = computeGyroAim(yawLeftHH, GyroTarget::FlightStick, 100, false, 0.008f, ax, ay, 40, false);
+            assert(yr.rudderRight && !yr.rudderLeft && std::abs(yr.stickDx) == 0);
+            assert(yl.rudderLeft && !yl.rudderRight && std::abs(yl.stickDx) == 0);
+
+            // Hysteresis: stays engaged at 0.04 turns/s (> 0.03 release) and releases below 0.03
+            GyroAimProcessor fproc;
+            const GyroSample yawRightHold{0.0f, -0.04f * invSqrt2, -0.04f * invSqrt2, 0.0f, -invSqrt2, -invSqrt2};
+            const GyroSample yawZero{0.0f, 0.0f, 0.0f, 0.0f, -invSqrt2, -invSqrt2};
+            const auto f1 = fproc.processSample(yawRightHH, true, GyroTarget::FlightStick, 100, false, 0.008f, 40, false);
+            const auto f2 = fproc.processSample(yawRightHold, true, GyroTarget::FlightStick, 100, false, 0.008f, 40, false);
+            const auto f3 = fproc.processSample(yawZero, true, GyroTarget::FlightStick, 100, false, 0.008f, 40, false);
+            assert(f1.rudderRight && !f1.rudderLeft);
+            assert(f2.rudderRight && !f2.rudderLeft);
+            assert(!f3.rudderRight && !f3.rudderLeft);
+        }
     }
 
     // 10. Dual-gamepad packet activeControllerCount/vpadId & Switch multi-slot routing
