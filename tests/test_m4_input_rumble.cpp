@@ -699,6 +699,24 @@ int main() {
         rumble.stop();
     }
 
+    // 13. Zero-alloc fillGamepadPacket matches buildGamepadPacket byte-for-byte
+    {
+        GamepadState st;
+        st.buttons = kPadA | kPadX | kPadLB | kPadDPadRight;
+        st.leftTrigger = 173;
+        st.rightTrigger = 255;
+        st.lx = -32768;
+        st.ly = 12345;
+        st.rx = 32767;
+        st.ry = -1024;
+
+        uint8_t raw[kGamepadPacketBytes]{};
+        fillGamepadPacket(raw, 0x12345678U, 0x0102030405060708ULL, 2, st, 2);
+        const auto vec = buildGamepadPacket(0x12345678U, 0x0102030405060708ULL, 2, st, 2);
+        assert(vec.size() == kGamepadPacketBytes);
+        assert(std::memcmp(raw, vec.data(), kGamepadPacketBytes) == 0);
+    }
+
     std::cout << "test_m4_input_rumble: ALL PASSED\n";
     return 0;
 }

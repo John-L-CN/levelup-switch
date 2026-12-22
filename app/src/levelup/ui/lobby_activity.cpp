@@ -9,7 +9,7 @@
 #include "levelup/ui_feedback.hpp"
 #include "levelup/ytcx_client.hpp"
 
-#include <Settings.hpp>
+#include "levelup/runtime_paths.hpp"
 #include <borealis/core/touch/tap_gesture.hpp>
 #include "levelup/ui/image_utils.hpp"
 
@@ -4731,7 +4731,7 @@ void LevelUpLobbyActivity::openUpdateModal(const updater::UpdateManifest& manife
         laterBtn->setEnabled(true);
         brls::Application::giveFocus(laterBtn);
 
-        const std::string launchPath = Settings::instance().launch_path();
+        const std::string launchPath = levelup::launchPath();
         const std::string dataDir = m_store.rootDir();
 
         m_updateDownloadThread = std::thread([this,

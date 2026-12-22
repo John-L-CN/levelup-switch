@@ -26,7 +26,9 @@ import sys
 
 INPUT_SENTINEL = "LEVELUP_SWITCH_POWER_HOOK"
 VIDEO_SENTINEL = "LEVELUP_SWITCH_SKIP_CLEAR_HOOK"
+PURE_VIDEO_SENTINEL = "LEVELUP_SWITCH_PURE_VIDEO_HOOK"
 VSYNC_SENTINEL = "LEVELUP_SWITCH_VSYNC_PACING_HOOK"
+VSYNC_REUSE_SENTINEL = "LEVELUP_SWITCH_VSYNC_REUSE_HOOK"
 
 INPUT_NS_OLD = """using namespace std::chrono_literals;
 
@@ -191,6 +193,56 @@ VIDEO_BEGIN_NEW = """    // Run the main rendering command list
         ? this->renderCmdlistNoColorClear
         : this->renderCmdlist);"""
 
+PURE_VIDEO_HPP_OLD = """    DkCmdList renderCmdlistNoColorClear; // """ + VIDEO_SENTINEL
+
+PURE_VIDEO_HPP_NEW = """    DkCmdList renderCmdlistNoColorClear; // """ + VIDEO_SENTINEL + """
+    DkCmdList renderCmdlistPureVideo; // """ + PURE_VIDEO_SENTINEL
+
+PURE_VIDEO_CPP_NS_OLD = """__attribute__((weak)) bool levelupSwitchSkipBackgroundClear()
+{
+    return false;
+}
+}"""
+
+PURE_VIDEO_CPP_NS_NEW = """__attribute__((weak)) bool levelupSwitchSkipBackgroundClear()
+{
+    return false;
+}
+
+// """ + PURE_VIDEO_SENTINEL + """: weak hook to skip both clearColor and clearDepthStencil on pure fullscreen video frames.
+__attribute__((weak)) bool levelupSwitchPureVideoFrame()
+{
+    return false;
+}
+}"""
+
+PURE_VIDEO_RECORD_OLD = """    this->renderCmdlistNoColorClear = cmdbuf.finishList();
+}"""
+
+PURE_VIDEO_RECORD_NEW = """    this->renderCmdlistNoColorClear = cmdbuf.finishList();
+
+    // """ + PURE_VIDEO_SENTINEL + """: static cmdlist skipping both color and depth/stencil clear for pure fullscreen video
+    this->cmdbuf.setViewports(0, { { 0.0f, 0.0f, this->framebufferWidth, this->framebufferHeight, 0.0f, 1.0f } });
+    this->cmdbuf.setScissors(0, { { 0, 0, static_cast<uint32_t>(this->framebufferWidth), static_cast<uint32_t>(this->framebufferHeight) } });
+    this->cmdbuf.bindRasterizerState(rasterizerState);
+    this->cmdbuf.bindColorState(colorState);
+    this->cmdbuf.bindColorWriteState(colorWriteState);
+
+    this->renderCmdlistPureVideo = cmdbuf.finishList();
+}"""
+
+PURE_VIDEO_BEGIN_OLD = """    // Run the main rendering command list
+    queue.submitCommands(levelupSwitchSkipBackgroundClear()
+        ? this->renderCmdlistNoColorClear
+        : this->renderCmdlist);"""
+
+PURE_VIDEO_BEGIN_NEW = """    // Run the main rendering command list (""" + PURE_VIDEO_SENTINEL + """)
+    queue.submitCommands(levelupSwitchPureVideoFrame()
+        ? this->renderCmdlistPureVideo
+        : (levelupSwitchSkipBackgroundClear()
+            ? this->renderCmdlistNoColorClear
+            : this->renderCmdlist));"""
+
 VSYNC_HPP_OLD = """    _LibNXEvent defaultDisplayResolutionChangeEvent;
     bool displayResolutionChangeEventReady = true;"""
 
@@ -199,11 +251,21 @@ VSYNC_HPP_NEW = """    _LibNXEvent defaultDisplayResolutionChangeEvent;
     // """ + VSYNC_SENTINEL + """
     ViDisplay vsyncDisplay{};
     _LibNXEvent vsyncEvent{};
+    bool viInitialized = false;
     bool viDisplayOpen = false;
     bool vsyncEventReady = false;
-    bool wasLowLatencyVsync = false;
+    bool wasLowLatencyVsync = false; // """ + VSYNC_REUSE_SENTINEL + """
     void initVsyncEvent();
     void closeVsyncEvent();"""
+
+VSYNC_REUSE_HPP_OLD = """    bool viDisplayOpen = false;
+    bool vsyncEventReady = false;
+    bool wasLowLatencyVsync = false;"""
+
+VSYNC_REUSE_HPP_NEW = """    bool viInitialized = false;
+    bool viDisplayOpen = false;
+    bool vsyncEventReady = false;
+    bool wasLowLatencyVsync = false; // """ + VSYNC_REUSE_SENTINEL
 
 VSYNC_CPP_HOOK_OLD = """// nanovg implementation
 #include <nanovg_dk.h>"""
@@ -227,6 +289,80 @@ VSYNC_CPP_CTOR_NEW = """    setSwapInterval(VideoContext::swapInterval);
 }
 
 void SwitchVideoContext::initVsyncEvent()
+{
+    // """ + VSYNC_REUSE_SENTINEL + """
+    if (this->vsyncEventReady)
+        return;
+
+    Result rc = viInitialize(ViServiceType_Default);
+    if (R_FAILED(rc))
+    {
+        Logger::warning(fmt::runtime("switch: viInitialize failed ({:#x}); low-latency VSync pacing disabled"), rc);
+        return;
+    }
+    this->viInitialized = true;
+
+    rc = viOpenDefaultDisplay(&this->vsyncDisplay);
+    if (R_SUCCEEDED(rc))
+    {
+        this->viDisplayOpen = true;
+    }
+    else if (R_MODULE(rc) == 0x72 && R_DESCRIPTION(rc) == 9)
+    {
+        // nwindowGetDefault() already opened the "Default" display (display_id=0) on this
+        // vi session before main(); reuse it without taking ownership (do not viCloseDisplay).
+        this->vsyncDisplay = {};
+        this->vsyncDisplay.display_id = 0;
+        this->vsyncDisplay.initialized = true;
+        this->viDisplayOpen = false;
+    }
+    else
+    {
+        Logger::warning(fmt::runtime("switch: viOpenDefaultDisplay failed ({:#x}); low-latency VSync pacing disabled"), rc);
+        viExit();
+        this->viInitialized = false;
+        return;
+    }
+
+    rc = viGetDisplayVsyncEvent(&this->vsyncDisplay, &this->vsyncEvent);
+    if (R_FAILED(rc))
+    {
+        Logger::warning(fmt::runtime("switch: viGetDisplayVsyncEvent failed ({:#x}); low-latency VSync pacing disabled"), rc);
+        if (this->viDisplayOpen)
+        {
+            viCloseDisplay(&this->vsyncDisplay);
+            this->viDisplayOpen = false;
+        }
+        viExit();
+        this->viInitialized = false;
+        return;
+    }
+
+    this->vsyncEventReady = true;
+    Logger::info("switch: low-latency VSync event ready (ownedDisplay={})", this->viDisplayOpen ? 1 : 0);
+}
+
+void SwitchVideoContext::closeVsyncEvent()
+{
+    if (this->vsyncEventReady)
+    {
+        eventClose(&this->vsyncEvent);
+        this->vsyncEventReady = false;
+    }
+    if (this->viDisplayOpen)
+    {
+        viCloseDisplay(&this->vsyncDisplay);
+        this->viDisplayOpen = false;
+    }
+    if (this->viInitialized)
+    {
+        viExit();
+        this->viInitialized = false;
+    }
+    this->wasLowLatencyVsync = false;
+}"""
+
+VSYNC_REUSE_CPP_OLD = """void SwitchVideoContext::initVsyncEvent()
 {
     if (this->vsyncEventReady)
         return;
@@ -273,6 +409,80 @@ void SwitchVideoContext::closeVsyncEvent()
         viCloseDisplay(&this->vsyncDisplay);
         viExit();
         this->viDisplayOpen = false;
+    }
+    this->wasLowLatencyVsync = false;
+}"""
+
+VSYNC_REUSE_CPP_NEW = """void SwitchVideoContext::initVsyncEvent()
+{
+    // """ + VSYNC_REUSE_SENTINEL + """
+    if (this->vsyncEventReady)
+        return;
+
+    Result rc = viInitialize(ViServiceType_Default);
+    if (R_FAILED(rc))
+    {
+        Logger::warning(fmt::runtime("switch: viInitialize failed ({:#x}); low-latency VSync pacing disabled"), rc);
+        return;
+    }
+    this->viInitialized = true;
+
+    rc = viOpenDefaultDisplay(&this->vsyncDisplay);
+    if (R_SUCCEEDED(rc))
+    {
+        this->viDisplayOpen = true;
+    }
+    else if (R_MODULE(rc) == 0x72 && R_DESCRIPTION(rc) == 9)
+    {
+        // nwindowGetDefault() already opened the "Default" display (display_id=0) on this
+        // vi session before main(); reuse it without taking ownership (do not viCloseDisplay).
+        this->vsyncDisplay = {};
+        this->vsyncDisplay.display_id = 0;
+        this->vsyncDisplay.initialized = true;
+        this->viDisplayOpen = false;
+    }
+    else
+    {
+        Logger::warning(fmt::runtime("switch: viOpenDefaultDisplay failed ({:#x}); low-latency VSync pacing disabled"), rc);
+        viExit();
+        this->viInitialized = false;
+        return;
+    }
+
+    rc = viGetDisplayVsyncEvent(&this->vsyncDisplay, &this->vsyncEvent);
+    if (R_FAILED(rc))
+    {
+        Logger::warning(fmt::runtime("switch: viGetDisplayVsyncEvent failed ({:#x}); low-latency VSync pacing disabled"), rc);
+        if (this->viDisplayOpen)
+        {
+            viCloseDisplay(&this->vsyncDisplay);
+            this->viDisplayOpen = false;
+        }
+        viExit();
+        this->viInitialized = false;
+        return;
+    }
+
+    this->vsyncEventReady = true;
+    Logger::info("switch: low-latency VSync event ready (ownedDisplay={})", this->viDisplayOpen ? 1 : 0);
+}
+
+void SwitchVideoContext::closeVsyncEvent()
+{
+    if (this->vsyncEventReady)
+    {
+        eventClose(&this->vsyncEvent);
+        this->vsyncEventReady = false;
+    }
+    if (this->viDisplayOpen)
+    {
+        viCloseDisplay(&this->vsyncDisplay);
+        this->viDisplayOpen = false;
+    }
+    if (this->viInitialized)
+    {
+        viExit();
+        this->viInitialized = false;
     }
     this->wasLowLatencyVsync = false;
 }"""
@@ -382,8 +592,24 @@ def patch_switch_video_hpp(path: str) -> str:
     else:
         notes.append("skip-clear pattern not found")
 
+    if PURE_VIDEO_SENTINEL in norm:
+        notes.append("pure-video already patched")
+    elif PURE_VIDEO_HPP_OLD in norm:
+        norm = norm.replace(PURE_VIDEO_HPP_OLD, PURE_VIDEO_HPP_NEW, 1)
+        notes.append("pure-video patched")
+        changed = True
+    else:
+        notes.append("pure-video pattern not found")
+
     if VSYNC_SENTINEL in norm:
-        notes.append("vsync already patched")
+        if VSYNC_REUSE_SENTINEL in norm:
+            notes.append("vsync already patched")
+        elif VSYNC_REUSE_HPP_OLD in norm:
+            norm = norm.replace(VSYNC_REUSE_HPP_OLD, VSYNC_REUSE_HPP_NEW, 1)
+            notes.append("vsync-reuse upgraded")
+            changed = True
+        else:
+            notes.append("vsync already patched")
     elif VSYNC_HPP_OLD in norm:
         norm = norm.replace(VSYNC_HPP_OLD, VSYNC_HPP_NEW, 1)
         notes.append("vsync patched")
@@ -427,8 +653,31 @@ def patch_switch_video_cpp(path: str) -> str:
         else:
             notes.append("skip-clear pattern not found")
 
+    if PURE_VIDEO_SENTINEL in norm:
+        notes.append("pure-video already patched")
+    else:
+        pure_replacements = [
+            (PURE_VIDEO_CPP_NS_OLD, PURE_VIDEO_CPP_NS_NEW),
+            (PURE_VIDEO_RECORD_OLD, PURE_VIDEO_RECORD_NEW),
+            (PURE_VIDEO_BEGIN_OLD, PURE_VIDEO_BEGIN_NEW),
+        ]
+        if all(old in norm for old, _ in pure_replacements):
+            for old, new in pure_replacements:
+                norm = norm.replace(old, new, 1)
+            notes.append("pure-video patched")
+            changed = True
+        else:
+            notes.append("pure-video pattern not found")
+
     if VSYNC_SENTINEL in norm:
-        notes.append("vsync already patched")
+        if VSYNC_REUSE_SENTINEL in norm:
+            notes.append("vsync already patched")
+        elif VSYNC_REUSE_CPP_OLD in norm:
+            norm = norm.replace(VSYNC_REUSE_CPP_OLD, VSYNC_REUSE_CPP_NEW, 1)
+            notes.append("vsync-reuse upgraded")
+            changed = True
+        else:
+            notes.append("vsync already patched")
     else:
         vsync_replacements = [
             (VSYNC_CPP_HOOK_OLD, VSYNC_CPP_HOOK_NEW),

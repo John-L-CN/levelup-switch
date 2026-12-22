@@ -3,7 +3,9 @@
 #include "Singleton.hpp"
 #include <chrono>
 #include <functional>
+#ifndef LEVELUP_ENABLE_WEBRTC
 #include "Settings.hpp"
+#endif
 #include <mutex>
 #include <queue>
 
@@ -115,11 +117,23 @@ class AVFrameHolder : public Singleton<AVFrameHolder> {
         m_frame_queue.recycleWriteFrame(frame);
     }
 
+#ifdef LEVELUP_ENABLE_WEBRTC
+    void prepare(int streamFps,
+                 bool transferOwnership = false,
+                 size_t capacityLimit = 0,
+                 bool lowLatencyLatestWins = false,
+                 size_t queueSize = 1)
+    {
+        m_frame_queue.configure(queueSize, streamFps, transferOwnership, capacityLimit);
+        m_frame_queue.setLowLatencyMode(lowLatencyLatestWins);
+    }
+#else
     void prepare(int streamFps, bool transferOwnership = false, size_t capacityLimit = 0, bool lowLatencyLatestWins = false)
     {
         m_frame_queue.configure(Settings::instance().frames_queue_size(), streamFps, transferOwnership, capacityLimit);
         m_frame_queue.setLowLatencyMode(lowLatencyLatestWins);
     }
+#endif
 
     void setLowLatencyMode(bool enabled) {
         m_frame_queue.setLowLatencyMode(enabled);

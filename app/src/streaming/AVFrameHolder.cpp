@@ -145,14 +145,14 @@ AVFrame* AVFrameQueue::pop(bool* consumed) {
         // - No startup buffering: present immediately when queue has 1 frame.
         // - If queue has 2 frames due to a single +/-3ms jitter/VSync phase miss, play front
         //   smoothly instead of causing a "freeze 1 frame + jump 2 frames" stutter.
-        // - Only drop stale frames when queue >= 3 or backlog (>= 2) persists for 3+ VSyncs.
+        // - Only drop stale frames when queue >= 3 or backlog (>= 2) persists for 6+ VSyncs.
         bool dropToLatest = false;
         if (queue.size() >= 3) {
             dropToLatest = true;
             consecutiveBacklogPops = 0;
         } else if (queue.size() == 2) {
             consecutiveBacklogPops++;
-            if (consecutiveBacklogPops >= 3) {
+            if (consecutiveBacklogPops >= 6) {
                 dropToLatest = true;
                 consecutiveBacklogPops = 0;
             }

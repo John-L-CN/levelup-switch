@@ -1,9 +1,10 @@
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <functional>
-#include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -49,6 +50,8 @@ class H264Depacketizer {
 
     void reset();
     void markLoss();
+    void resetUnlocked();
+    void markLossUnlocked();
 
     void push(const uint8_t* payload,
               size_t len,
@@ -56,6 +59,17 @@ class H264Depacketizer {
               uint32_t ts,
               uint16_t seq,
               const FrameCallback& onFrame);
+
+    /// Lock-free entry point for callers that already serialize access (e.g. VideoPipeline::m_rtpMu).
+    void pushUnlocked(const uint8_t* payload,
+                      size_t len,
+                      bool marker,
+                      uint32_t ts,
+                      uint16_t seq,
+                      const FrameCallback& onFrame);
+
+    /// Donate a pre-allocated buffer for assembling the next frame to avoid per-frame reallocs.
+    void donateBufferUnlocked(std::vector<uint8_t>&& buf);
 
     std::vector<uint8_t> sps() const;
     std::vector<uint8_t> pps() const;
@@ -119,20 +133,47 @@ class RtpReorderBuffer {
               int64_t nowMs,
               const ReorderCallbacks& cb);
 
-    size_t pendingSize() const { return m_pending.size(); }
+    size_t pendingSize() const { return m_pendingCount; }
     uint64_t packetsReceived() const { return m_packetsReceived; }
     uint64_t outOfOrderCount() const { return m_outOfOrder; }
     uint64_t gapCount() const { return m_gaps; }
 
   private:
-    struct Item {
-        std::vector<uint8_t> payload;
+    static constexpr size_t kRingSize = 256;
+    static constexpr size_t kRingMask = kRingSize - 1;
+    static constexpr size_t kInlinePayloadBytes = 1600;
+
+    struct Slot {
+        std::array<uint8_t, kInlinePayloadBytes> inlinePayload{};
+        std::vector<uint8_t> overflowPayload;
+        uint16_t len = 0;
+        bool useOverflow = false;
+        bool occupied = false;
         bool marker = false;
         uint32_t ts = 0;
         uint16_t seq = 0;
         uint8_t pt = 0;
         int64_t arrivedMs = 0;
+
+        const uint8_t* data() const {
+            return useOverflow ? overflowPayload.data() : inlinePayload.data();
+        }
+        size_t size() const {
+            return useOverflow ? overflowPayload.size() : static_cast<size_t>(len);
+        }
+        void clear() {
+            occupied = false;
+            len = 0;
+            if (useOverflow) {
+                overflowPayload.clear();
+                useOverflow = false;
+            }
+        }
     };
+
+    void clearPending();
+    void deliverContiguous(const ReorderCallbacks& cb);
+    void flushOldestGap(const ReorderCallbacks& cb);
 
     size_t m_limit;
     int64_t m_waitMs;
@@ -140,7 +181,9 @@ class RtpReorderBuffer {
     uint16_t m_expect = 0;
     uint16_t m_lastSeq = 0;
     int64_t m_lastNackMs = 0;
-    std::map<uint16_t, Item> m_pending;
+    std::unique_ptr<std::array<Slot, kRingSize>> m_ring;
+    size_t m_pendingCount = 0;
+    std::vector<uint16_t> m_nackScratch;
 
     uint64_t m_packetsReceived = 0;
     uint64_t m_outOfOrder = 0;
