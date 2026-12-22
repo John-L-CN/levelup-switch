@@ -1655,8 +1655,13 @@ bool RtcSession::start(int timeoutMs, std::string* errOut, const std::atomic<boo
                 logWarn("[RTC] video track error mid=" + mid + ": " + err);
             });
 
+            VideoRtpCallback videoCb;
+            {
+                std::lock_guard lock(impl->cbMu);
+                videoCb = impl->onVideoRtp;
+            }
             track->onMessage(
-                [weakImpl](rtc::binary bin) {
+                [weakImpl, videoCb = std::move(videoCb)](rtc::binary bin) mutable {
                     auto impl2 = weakImpl.lock();
                     if (!impl2 || impl2->closing.load(std::memory_order_relaxed)) return;
 #if defined(__SWITCH__) && !defined(LEVELUP_HOST_TEST)
@@ -1673,21 +1678,20 @@ bool RtcSession::start(int timeoutMs, std::string* errOut, const std::atomic<boo
                         return;
                     }
                     impl2->lastVideoRtpMs.store(unixMillisNow(), std::memory_order_relaxed);
-                    VideoRtpCallback cb;
-                    {
+                    if (!videoCb) {
                         std::lock_guard lock(impl2->cbMu);
-                        cb = impl2->onVideoRtp;
+                        videoCb = impl2->onVideoRtp;
                     }
                     if (!impl2->loggedFirstVideoRtp.load(std::memory_order_relaxed) &&
                         !impl2->loggedFirstVideoRtp.exchange(true)) {
                         logInfo("[RTC] first video RTP seq=" + std::to_string(rtp.seq) +
                                 " pt=" + std::to_string(rtp.payloadType) +
                                 " len=" + std::to_string(rtp.payloadLen) +
-                                " cb=" + std::to_string(cb ? 1 : 0));
+                                " cb=" + std::to_string(videoCb ? 1 : 0));
                     }
-                    if (cb) {
-                        cb(rtp.seq, rtp.payloadType, rtp.payload, rtp.payloadLen,
-                           rtp.marker, rtp.timestamp);
+                    if (videoCb) {
+                        videoCb(rtp.seq, rtp.payloadType, rtp.payload, rtp.payloadLen,
+                                rtp.marker, rtp.timestamp);
                     }
                 },
                 nullptr);
@@ -1709,8 +1713,13 @@ bool RtcSession::start(int timeoutMs, std::string* errOut, const std::atomic<boo
                 if (!impl2 || impl2->closing.load()) return;
                 logWarn("[RTC] audio track error mid=" + mid + ": " + err);
             });
+            AudioOpusCallback audioCb;
+            {
+                std::lock_guard lock(impl->cbMu);
+                audioCb = impl->onAudioOpus;
+            }
             track->onMessage(
-                [weakImpl](rtc::binary bin) {
+                [weakImpl, audioCb = std::move(audioCb)](rtc::binary bin) mutable {
                     auto impl2 = weakImpl.lock();
                     if (!impl2 || impl2->closing.load(std::memory_order_relaxed)) return;
                     levelup::video::ParsedRtpPacket rtp;
@@ -1727,13 +1736,12 @@ bool RtcSession::start(int timeoutMs, std::string* errOut, const std::atomic<boo
                                 " pt=" + std::to_string(rtp.payloadType) +
                                 " len=" + std::to_string(rtp.payloadLen));
                     }
-                    AudioOpusCallback cb;
-                    {
+                    if (!audioCb) {
                         std::lock_guard lock(impl2->cbMu);
-                        cb = impl2->onAudioOpus;
+                        audioCb = impl2->onAudioOpus;
                     }
-                    if (cb) {
-                        cb(rtp.payloadType, rtp.payload, rtp.payloadLen, rtp.seq, rtp.timestamp);
+                    if (audioCb) {
+                        audioCb(rtp.payloadType, rtp.payload, rtp.payloadLen, rtp.seq, rtp.timestamp);
                     }
                 },
                 nullptr);

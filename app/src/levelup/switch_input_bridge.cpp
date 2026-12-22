@@ -871,6 +871,11 @@ void SwitchInputBridge::setSendCallback(SendPacketFn fn) {
     m_sendFn = std::move(fn);
 }
 
+void SwitchInputBridge::setSendBytesCallback(SendBytesFn fn) {
+    std::lock_guard lock(m_cbMu);
+    m_sendBytesFn = std::move(fn);
+}
+
 void SwitchInputBridge::setOverlayComboCallback(OverlayComboFn fn) {
     std::lock_guard lock(m_cbMu);
     m_overlayCb = std::move(fn);
@@ -1125,17 +1130,59 @@ void SwitchInputBridge::workerLoop() {
     int64_t comboStartMs = 0;
     bool comboFired = false;
     int wirelessScanDiv = 0;
+    int touchScanDiv = 0;
+    bool anyTouchDown = false;
     bool cachedOverlayVisible = false;
+    int64_t lastActivityMs = unixMillisNow();
 
     TouchMouseProcessor touchProc;
 
-    auto sendPkt = [&](const std::vector<uint8_t>& pkt) -> bool {
-        SendPacketFn fn;
-        {
-            std::lock_guard lock(m_cbMu);
-            fn = m_sendFn;
+    SendPacketFn cachedSendPkt;
+    SendBytesFn cachedSendBytes;
+    {
+        std::lock_guard lock(m_cbMu);
+        cachedSendPkt = m_sendFn;
+        cachedSendBytes = m_sendBytesFn;
+    }
+
+    auto sendBytes = [&](const uint8_t* data, size_t len) -> bool {
+        if (cachedSendBytes) {
+            return cachedSendBytes(data, len);
         }
-        return fn ? fn(pkt) : false;
+        if (!cachedSendPkt) {
+            std::lock_guard lock(m_cbMu);
+            cachedSendBytes = m_sendBytesFn;
+            cachedSendPkt = m_sendFn;
+            if (cachedSendBytes) {
+                return cachedSendBytes(data, len);
+            }
+        }
+        if (cachedSendPkt) {
+            std::vector<uint8_t> tmp(data, data + len);
+            return cachedSendPkt(tmp);
+        }
+        return false;
+    };
+
+    auto sendPkt = [&](const std::vector<uint8_t>& pkt) -> bool {
+        if (cachedSendBytes) {
+            return cachedSendBytes(pkt.data(), pkt.size());
+        }
+        if (!cachedSendPkt) {
+            std::lock_guard lock(m_cbMu);
+            cachedSendPkt = m_sendFn;
+        }
+        return cachedSendPkt ? cachedSendPkt(pkt) : false;
+    };
+
+    auto sendGamepad = [&](uint32_t seq,
+                           uint64_t tsMs,
+                           uint16_t vpadId,
+                           const GamepadState& st,
+                           uint16_t activeCount) -> bool {
+        uint8_t pkt[kGamepadPacketBytes];
+        fillGamepadPacket(pkt, seq, tsMs, vpadId, st, activeCount);
+        return sendBytes(pkt, kGamepadPacketBytes);
     };
     auto seqFn = [this]() -> uint32_t { return nextSeq(); };
 
@@ -1534,11 +1581,14 @@ void SwitchInputBridge::workerLoop() {
             const bool p2Active = routing.p2Connected() && vpad2 > 0;
             const uint16_t activeCount = p2Active ? 2U : 1U;
 
-            if (gamepadChangedSignificantly(cur, lastState) || (nowMs - lastSendMs) >= 100) {
+            const bool p1Changed = gamepadChangedSignificantly(cur, lastState);
+            if (p1Changed || gyroMode != GyroMode::Off) {
+                lastActivityMs = nowMs;
+            }
+            if (p1Changed || (nowMs - lastSendMs) >= 100) {
                 lastState = cur;
                 lastSendMs = nowMs;
-                if (sendPkt(buildGamepadPacket(
-                        nextSeq(), static_cast<uint64_t>(nowMs), vpad1, cur, activeCount))) {
+                if (sendGamepad(nextSeq(), static_cast<uint64_t>(nowMs), vpad1, cur, activeCount)) {
                     const auto sendUs = std::chrono::duration_cast<std::chrono::microseconds>(
                         std::chrono::steady_clock::now() - captureDone).count();
                     const uint64_t clampedSend = static_cast<uint64_t>(std::clamp<int64_t>(sendUs, 1, 999999));
@@ -1551,20 +1601,23 @@ void SwitchInputBridge::workerLoop() {
             if (p2Active) {
                 const GamepadState cur2 = mapSwitchHidToGamepad(
                     btns2, stL2.x, stL2.y, stR2.x, stR2.y, m_invertStickY.load(), m_swapAbXy.load());
-                if (!wasP2Sending || gamepadChangedSignificantly(cur2, lastState2) || (nowMs - lastSendMs2) >= 100) {
+                const bool p2Changed = !wasP2Sending || gamepadChangedSignificantly(cur2, lastState2);
+                if (p2Changed) {
+                    lastActivityMs = nowMs;
+                }
+                if (p2Changed || (nowMs - lastSendMs2) >= 100) {
                     lastState2 = cur2;
                     lastSendMs2 = nowMs;
                     wasP2Sending = true;
-                    sendPkt(buildGamepadPacket(
-                        nextSeq(), static_cast<uint64_t>(nowMs), vpad2, cur2, activeCount));
+                    sendGamepad(nextSeq(), static_cast<uint64_t>(nowMs), vpad2, cur2, activeCount);
                 }
             } else if (wasP2Sending) {
                 wasP2Sending = false;
                 lastState2 = GamepadState{};
                 lastSendMs2 = nowMs;
+                lastActivityMs = nowMs;
                 if (vpad2 > 0) {
-                    sendPkt(buildGamepadPacket(
-                        nextSeq(), static_cast<uint64_t>(nowMs), vpad2, GamepadState{}, 1));
+                    sendGamepad(nextSeq(), static_cast<uint64_t>(nowMs), vpad2, GamepadState{}, 1);
                 }
             }
 
@@ -1577,17 +1630,25 @@ void SwitchInputBridge::workerLoop() {
             touchProc.setMode(touchMode, nowMs, sendPkt, seqFn);
 
             if (touchMode != TouchMouseMode::Locked || cachedOverlayVisible) {
-                HidTouchScreenState touchState{};
-                TouchPoint pts[2]{};
-                size_t ptCount = 0;
-                if (hidGetTouchScreenStates(&touchState, 1) > 0 && touchState.count > 0) {
-                    ptCount = std::min<size_t>(static_cast<size_t>(touchState.count), 2);
-                    for (size_t i = 0; i < ptCount; ++i) {
-                        pts[i].x = touchState.touches[i].x;
-                        pts[i].y = touchState.touches[i].y;
+                if (anyTouchDown || ((touchScanDiv++ % 3) == 0)) {
+                    HidTouchScreenState touchState{};
+                    TouchPoint pts[2]{};
+                    size_t ptCount = 0;
+                    if (hidGetTouchScreenStates(&touchState, 1) > 0 && touchState.count > 0) {
+                        ptCount = std::min<size_t>(static_cast<size_t>(touchState.count), 2);
+                        for (size_t i = 0; i < ptCount; ++i) {
+                            pts[i].x = touchState.touches[i].x;
+                            pts[i].y = touchState.touches[i].y;
+                        }
                     }
+                    anyTouchDown = (ptCount > 0);
+                    if (anyTouchDown) {
+                        lastActivityMs = nowMs;
+                    }
+                    touchProc.process(pts, ptCount, nowMs, sendPkt, seqFn);
                 }
-                touchProc.process(pts, ptCount, nowMs, sendPkt, seqFn);
+            } else {
+                anyTouchDown = false;
             }
         } else {
             syncGyroSensor(false, {});
@@ -1599,6 +1660,7 @@ void SwitchInputBridge::workerLoop() {
             lastGyroNormY = 0.0f;
             lastRudderLeft = false;
             lastRudderRight = false;
+            anyTouchDown = false;
             touchProc.reset(nowMs, sendPkt, seqFn);
         }
 
@@ -1608,9 +1670,18 @@ void SwitchInputBridge::workerLoop() {
         }
 
         // 200Hz (5ms) high-frequency HID polling aligned with Switch IMU native 200Hz cadence;
-        // relax to 30ms while pause overlay / virtual keyboard is open.
+        // relax to 16ms (~62Hz) when gyro is Off and idle for >= 3000ms (instant wake on any input),
+        // or 30ms while pause overlay / virtual keyboard is open.
         const bool pausedNow = m_paused.load();
-        const auto step = pausedNow ? std::chrono::milliseconds(30) : std::chrono::milliseconds(5);
+        const bool idlePowerSave =
+            !pausedNow &&
+            m_gyroMode.load(std::memory_order_relaxed) == GyroMode::Off &&
+            !anyTouchDown &&
+            (nowMs - lastActivityMs) >= 3000;
+        const auto step = pausedNow
+                              ? std::chrono::milliseconds(30)
+                              : (idlePowerSave ? std::chrono::milliseconds(16)
+                                               : std::chrono::milliseconds(5));
         nextTick += step;
         const auto nowSteady = std::chrono::steady_clock::now();
         if (nextTick + std::chrono::milliseconds(16) < nowSteady) {

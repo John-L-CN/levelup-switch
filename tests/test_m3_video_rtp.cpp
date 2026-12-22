@@ -300,6 +300,31 @@ int main() {
         pipe.stop();
     }
 
+    // 7. Ring-buffer RtpReorderBuffer wraparound + near-full window + overflow flush
+    {
+        RtpReorderBuffer rb(64, 50);
+        std::vector<uint16_t> delivered;
+        int gaps = 0;
+        ReorderCallbacks cb;
+        cb.deliver = [&](const uint8_t*, size_t, bool, uint32_t, uint16_t seq, uint8_t) {
+            delivered.push_back(seq);
+        };
+        cb.onGap = [&](const std::string&, uint16_t) { gaps++; };
+
+        const uint8_t dummy[4] = {0x65, 1, 2, 3};
+        // Wrap around 65534 -> 65535 -> 0 -> 1 out-of-order
+        rb.push(65534, 96, dummy, sizeof(dummy), false, 100, 10, cb);
+        rb.push(1, 96, dummy, sizeof(dummy), false, 100, 12, cb);
+        rb.push(0, 96, dummy, sizeof(dummy), false, 100, 14, cb);
+        assert(delivered.size() == 1 && delivered[0] == 65534);
+        assert(rb.pendingSize() == 2);
+        rb.push(65535, 96, dummy, sizeof(dummy), true, 100, 16, cb);
+        assert(rb.pendingSize() == 0);
+        assert(delivered.size() == 4);
+        assert(delivered[1] == 65535 && delivered[2] == 0 && delivered[3] == 1);
+        assert(gaps == 0);
+    }
+
     std::cout << "test_m3_video_rtp: ALL PASSED\n";
     return 0;
 }

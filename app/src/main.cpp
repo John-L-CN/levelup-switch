@@ -32,6 +32,7 @@ unsigned int sceLibcHeapSize             = 24 * 1024 * 1024;
 #include <borealis.hpp>
 #include <string>
 
+#ifndef LEVELUP_ENABLE_WEBRTC
 #include "add_host_tab.hpp"
 #include "host_tab.hpp"
 #include "link_cell.hpp"
@@ -43,6 +44,7 @@ unsigned int sceLibcHeapSize             = 24 * 1024 * 1024;
 #include "DiscoverManager.hpp"
 #include "MoonlightSession.hpp"
 #include "SwitchMoonlightSessionDecoderAndRenderProvider.hpp"
+#endif
 
 #ifdef LEVELUP_ENABLE_WEBRTC
 #include <curl/curl.h>
@@ -51,6 +53,7 @@ unsigned int sceLibcHeapSize             = 24 * 1024 * 1024;
 #include "levelup/exit_guard.hpp"
 #include "levelup/rtc_session.hpp"
 #include "levelup/rumble_switch.hpp"
+#include "levelup/runtime_paths.hpp"
 #include "levelup/ui_feedback.hpp"
 #include "levelup/updater.hpp"
 #include "levelup/ui/lobby_activity.hpp"
@@ -69,7 +72,9 @@ unsigned int sceLibcHeapSize             = 24 * 1024 * 1024;
 #elif defined(__SDL2__)
 #include <SDL_main.h>
 #endif
+#ifndef LEVELUP_ENABLE_WEBRTC
 #include <main_args.hpp>
+#endif
 
 using namespace brls::literals; // for _i18n
 
@@ -239,14 +244,18 @@ int main(int argc, char* argv[]) {
     brls::Logger::info("[BOOT] 4. webrtc probe ok");
 #endif
 
+#ifndef LEVELUP_ENABLE_WEBRTC
     registerDeepLinkHandler();
+#endif
 
 #if defined(PLATFORM_VISIONOS)
     brls::Application::setMaximumUIScale(1.0f);
 #endif
 
+#ifndef LEVELUP_ENABLE_WEBRTC
     MoonlightSession::set_provider(
             new SwitchMoonlightSessionDecoderAndRenderProvider());
+#endif
 
 #ifdef LEVELUP_ENABLE_WEBRTC
     levelup::ui::installLevelUpBorealisThemes();
@@ -265,16 +274,20 @@ int main(int argc, char* argv[]) {
     brls::Application::createWindow("title"_i18n);
 #endif
 
+#ifdef LEVELUP_ENABLE_WEBRTC
+    levelup::setLaunchPath(argc > 0 && argv[0] ? argv[0] : "");
+#ifdef __SWITCH__
+    syncLevelUpLauncherOnStartup(levelup::launchPath());
+    levelup::updater::cleanupPreviousVersionOnStartup(levelup::launchPath(), APP_VERSION);
+    brls::Logger::info("[BOOT] version={} launchPath={}",
+                       APP_VERSION,
+                       levelup::launchPath());
+#endif
+#else
     auto home = Application::getPlatform()->getHomeDirectory("Moonlight-Switch");
     Settings::instance().set_working_dir(home);
     Settings::instance().set_launch_path(argc > 0 ? argv[0] : "");
     brls::Logger::info("Working dir, {}", home);
-#if defined(__SWITCH__) && defined(LEVELUP_ENABLE_WEBRTC)
-    syncLevelUpLauncherOnStartup(Settings::instance().launch_path());
-    levelup::updater::cleanupPreviousVersionOnStartup(Settings::instance().launch_path(), APP_VERSION);
-    brls::Logger::info("[BOOT] version={} launchPath={}",
-                       APP_VERSION,
-                       Settings::instance().launch_path());
 #endif
 
     // Have the application register an action on every activity that will quit
@@ -282,6 +295,7 @@ int main(int argc, char* argv[]) {
     brls::Application::setGlobalQuit(false);
     brls::Application::setFPSStatus(false);
 
+#ifndef LEVELUP_ENABLE_WEBRTC
     // Register custom views (including tabs, which are views)
     brls::Application::registerXMLView("BooleanSliderCell", BooleanSliderCell::create);
     brls::Application::registerXMLView("LinkCell", LinkCell::create);
@@ -290,6 +304,7 @@ int main(int argc, char* argv[]) {
     brls::Application::registerXMLView("HostTab", HostTab::create);
     brls::Application::registerXMLView("AddHostTab", AddHostTab::create);
     brls::Application::registerXMLView("SettingsTab", SettingsTab::create);
+#endif
 
     // Add custom values to the theme
     brls::Theme::getLightTheme().addColor("captioned_image/caption",

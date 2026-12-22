@@ -97,6 +97,8 @@ class VideoPipeline {
     };
 
     void onDepacked(DepackedFrame&& frame);
+    std::vector<uint8_t> acquireFrameBuffer(size_t minCap = 128 * 1024);
+    void recycleFrameBuffer(std::vector<uint8_t>&& buf);
     void triggerKeyFrameRequest();
     void decodeLoop();
     void watchdogLoop();
@@ -114,6 +116,7 @@ class VideoPipeline {
     std::mutex m_queueMu;
     std::condition_variable m_queueCv;
     std::deque<FrameItem> m_frameQueue;
+    std::vector<std::vector<uint8_t>> m_frameBufferPool;
 
     std::mutex m_cbMu;
     KeyFrameRequestCallback m_reqKeyCb;

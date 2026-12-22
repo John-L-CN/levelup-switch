@@ -298,6 +298,7 @@ struct InputPerfSnapshot {
 class SwitchInputBridge {
   public:
     using SendPacketFn = std::function<bool(const std::vector<uint8_t>& pkt)>;
+    using SendBytesFn = std::function<bool(const uint8_t* data, size_t len)>;
     using OverlayComboFn = std::function<void()>;
     using Player2PresenceFn = std::function<void(bool connected)>;
     using RoutingChangedFn = std::function<void(const DualPadRouting& routing)>;
@@ -309,6 +310,7 @@ class SwitchInputBridge {
     SwitchInputBridge& operator=(const SwitchInputBridge&) = delete;
 
     void setSendCallback(SendPacketFn fn);
+    void setSendBytesCallback(SendBytesFn fn);
     void setOverlayComboCallback(OverlayComboFn fn);
     void setPlayer2PresenceCallback(Player2PresenceFn fn);
     void setRoutingChangedCallback(RoutingChangedFn fn);
@@ -348,6 +350,7 @@ class SwitchInputBridge {
 
     mutable std::mutex m_cbMu;
     SendPacketFn m_sendFn;
+    SendBytesFn m_sendBytesFn;
     OverlayComboFn m_overlayCb;
     Player2PresenceFn m_p2PresenceCb;
     RoutingChangedFn m_routingCb;

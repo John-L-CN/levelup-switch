@@ -402,6 +402,7 @@ void SessionOrchestrator::stop() {
     m_video.setNackRequester(nullptr);
     m_video.setFirstFrameCallback(nullptr);
     m_input.setSendCallback(nullptr);
+    m_input.setSendBytesCallback(nullptr);
 
     m_active.store(false);
     SessionPhase curPhase;
@@ -1022,6 +1023,9 @@ void SessionOrchestrator::runLifecycle(SessionLaunchConfig cfg) {
     });
     m_input.setSendCallback([&rtcPtr = *rtcSess](const std::vector<uint8_t>& pkt) {
         return rtcPtr.sendControlPacket(pkt);
+    });
+    m_input.setSendBytesCallback([&rtcPtr = *rtcSess](const uint8_t* data, size_t len) {
+        return rtcPtr.sendControlPacket(data, len);
     });
     m_input.setOverlayComboCallback([this]() {
         OverlayComboCallback cb;

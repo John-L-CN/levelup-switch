@@ -140,12 +140,12 @@ VideoPipeline::VideoPipeline() {
                                  uint32_t rts,
                                  uint16_t rseq,
                                  uint8_t) {
-        m_depack.push(pl, plen, m, rts, rseq, [this](DepackedFrame&& df) {
+        m_depack.pushUnlocked(pl, plen, m, rts, rseq, [this](DepackedFrame&& df) {
             onDepacked(std::move(df));
         });
     };
     m_reorderCb.onGap = [this](const std::string& reason, uint16_t) {
-        m_depack.markLoss();
+        m_depack.markLossUnlocked();
         requestRecoveryKeyFrame(reason);
     };
     m_reorderCb.onNackNeeded = [this](const std::vector<uint16_t>& missingSeqs) {
@@ -222,11 +222,9 @@ void VideoPipeline::start(int initialWidth, int initialHeight, int targetFps, bo
 #if defined(__SWITCH__) && !defined(LEVELUP_HOST_TEST) && defined(BOREALIS_USE_DEKO3D)
     const int fps = targetFps > 0 ? targetFps : 60;
     if (lowLatencyMode) {
-        Settings::instance().set_frames_queue_size(1);
-        AVFrameHolder::instance().prepare(fps, true, 4, true);
+        AVFrameHolder::instance().prepare(fps, true, 4, true, 1);
     } else {
-        Settings::instance().set_frames_queue_size(2);
-        AVFrameHolder::instance().prepare(fps, true, 6, false);
+        AVFrameHolder::instance().prepare(fps, true, 6, false, 2);
     }
 #else
     (void)targetFps;
@@ -262,6 +260,7 @@ void VideoPipeline::stop() {
     {
         std::lock_guard lock(m_queueMu);
         m_frameQueue.clear();
+        m_frameBufferPool.clear();
     }
 #if defined(__SWITCH__) && !defined(LEVELUP_HOST_TEST) && defined(BOREALIS_USE_DEKO3D)
     AVFrameHolder::instance().cleanup();
@@ -361,29 +360,70 @@ void VideoPipeline::pushRtp(uint16_t seq,
     m_reorder.push(seq, pt, payload, len, marker, ts, nowMs, m_reorderCb);
 }
 
+std::vector<uint8_t> VideoPipeline::acquireFrameBuffer(size_t minCap) {
+    std::vector<uint8_t> buf;
+    {
+        std::lock_guard lock(m_queueMu);
+        if (!m_frameBufferPool.empty()) {
+            buf = std::move(m_frameBufferPool.back());
+            m_frameBufferPool.pop_back();
+        }
+    }
+    buf.clear();
+    if (buf.capacity() < minCap) {
+        buf.reserve(minCap);
+    }
+    return buf;
+}
+
+void VideoPipeline::recycleFrameBuffer(std::vector<uint8_t>&& buf) {
+    constexpr size_t kMaxPoolBuffers = 8;
+    constexpr size_t kMaxRetainedBytes = 1024 * 1024;
+    if (buf.capacity() == 0 || buf.capacity() > kMaxRetainedBytes) {
+        return;
+    }
+    buf.clear();
+    std::lock_guard lock(m_queueMu);
+    if (m_frameBufferPool.size() < kMaxPoolBuffers) {
+        m_frameBufferPool.push_back(std::move(buf));
+    }
+}
+
 void VideoPipeline::onDepacked(DepackedFrame&& df) {
     m_framesDepacked.fetch_add(1);
+    // Donate a pooled pre-allocated buffer back to the depacketizer for the next frame.
+    m_depack.donateBufferUnlocked(acquireFrameBuffer(128 * 1024));
+
     if (df.dropped) {
         m_lostFrames.fetch_add(1);
         m_paramPrefix.clear();
+        recycleFrameBuffer(std::move(df.annexb));
         requestRecoveryKeyFrame("RTP/FU-A frame dropped");
         return;
     }
 
     if (!hasVclNalu(df.annexb.data(), df.annexb.size())) {
         // Standalone SPS/PPS/SEI access unit: prepend to the next VCL frame rather than feeding alone
+        recycleFrameBuffer(std::move(m_paramPrefix));
         m_paramPrefix = std::move(df.annexb);
         return;
     }
 
-    std::vector<uint8_t> frameData = std::move(df.annexb);
+    std::vector<uint8_t> frameData;
+    size_t dataLen = 0;
     if (!m_paramPrefix.empty()) {
-        std::vector<uint8_t> merged;
-        merged.reserve(m_paramPrefix.size() + frameData.size());
-        merged.insert(merged.end(), m_paramPrefix.begin(), m_paramPrefix.end());
-        merged.insert(merged.end(), frameData.begin(), frameData.end());
-        m_paramPrefix.clear();
-        frameData = std::move(merged);
+        dataLen = m_paramPrefix.size() + df.annexb.size();
+        frameData = acquireFrameBuffer(dataLen + kAvInputPaddingBytes);
+        frameData.resize(dataLen + kAvInputPaddingBytes);
+        std::memcpy(frameData.data(), m_paramPrefix.data(), m_paramPrefix.size());
+        std::memcpy(frameData.data() + m_paramPrefix.size(), df.annexb.data(), df.annexb.size());
+        std::memset(frameData.data() + dataLen, 0, kAvInputPaddingBytes);
+        recycleFrameBuffer(std::move(m_paramPrefix));
+        recycleFrameBuffer(std::move(df.annexb));
+    } else {
+        frameData = std::move(df.annexb);
+        dataLen = frameData.size();
+        frameData.resize(dataLen + kAvInputPaddingBytes, 0);
     }
 
     const int64_t nowMs = unixMillisNow();
@@ -395,6 +435,7 @@ void VideoPipeline::onDepacked(DepackedFrame&& df) {
 
     if (needKeyNow && !df.keyframe) {
         m_skippedFrames.fetch_add(1);
+        recycleFrameBuffer(std::move(frameData));
         SelfHealPolicy::WatchdogAction act = SelfHealPolicy::WatchdogAction::None;
         {
             std::lock_guard lock(m_healMu);
@@ -412,15 +453,20 @@ void VideoPipeline::onDepacked(DepackedFrame&& df) {
         flushBeforeFeed = m_heal.onQueuedVclFrame(df.keyframe, nowMs);
     }
 
-    const size_t dataLen = frameData.size();
-    frameData.resize(dataLen + kAvInputPaddingBytes, 0);
-
     bool droppedQueueFull = false;
     {
         std::lock_guard qLock(m_queueMu);
         if (flushBeforeFeed) {
             // Recovery IDR: discard stale pre-recovery queued frames so DPB is never poisoned after Flush
-            m_frameQueue.clear();
+            while (!m_frameQueue.empty()) {
+                auto stale = std::move(m_frameQueue.front().annexb);
+                m_frameQueue.pop_front();
+                if (stale.capacity() > 0 && stale.capacity() <= 1024 * 1024 &&
+                    m_frameBufferPool.size() < 8) {
+                    stale.clear();
+                    m_frameBufferPool.push_back(std::move(stale));
+                }
+            }
         }
         if (m_frameQueue.size() >= kMaxEncodedQueue) {
             droppedQueueFull = true;
@@ -437,6 +483,7 @@ void VideoPipeline::onDepacked(DepackedFrame&& df) {
     }
 
     if (droppedQueueFull) {
+        recycleFrameBuffer(std::move(frameData));
         m_queueFullDrops.fetch_add(1);
         requestRecoveryKeyFrame("decode queue full");
         return;
@@ -559,6 +606,7 @@ void VideoPipeline::decodeLoop() {
             }
             if (cb) cb();
         }
+        recycleFrameBuffer(std::move(item.annexb));
     }
 #else
     configureDecodeThreadScheduling();
@@ -664,6 +712,7 @@ void VideoPipeline::decodeLoop() {
         }
         if (needKeyNow && !item.isKey) {
             m_skippedFrames.fetch_add(1);
+            recycleFrameBuffer(std::move(item.annexb));
             continue;
         }
 
@@ -688,6 +737,7 @@ void VideoPipeline::decodeLoop() {
                 curSps = sps;
             }
             if (!openCodec(initW, initH)) {
+                recycleFrameBuffer(std::move(item.annexb));
                 requestRecoveryKeyFrame("NVDEC init failed");
                 continue;
             }
@@ -752,6 +802,7 @@ void VideoPipeline::decodeLoop() {
         }
 
         const int totalOut = std::max(0, drained) + std::max(0, drained2);
+        recycleFrameBuffer(std::move(item.annexb));
         if (decodeErr) {
             m_decodeErrors.fetch_add(1);
         } else if (totalOut == 0) {

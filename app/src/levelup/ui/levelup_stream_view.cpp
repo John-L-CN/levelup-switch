@@ -31,6 +31,7 @@ namespace {
 
 std::atomic<bool> g_fastStreamingInput{false};
 std::atomic<bool> g_skipBackgroundClear{false};
+std::atomic<bool> g_pureVideoFrame{false};
 std::atomic<bool> g_lowLatencyVsync{false};
 
 } // namespace
@@ -51,6 +52,10 @@ bool levelupSwitchFastStreamingInput() {
 
 bool levelupSwitchSkipBackgroundClear() {
     return g_skipBackgroundClear.load(std::memory_order_relaxed);
+}
+
+bool levelupSwitchPureVideoFrame() {
+    return g_pureVideoFrame.load(std::memory_order_relaxed);
 }
 
 bool levelupSwitchLowLatencyVsync() {
@@ -474,6 +479,7 @@ LevelUpStreamView::LevelUpStreamView(GameEntry game,
 LevelUpStreamView::~LevelUpStreamView() {
     g_fastStreamingInput.store(false, std::memory_order_relaxed);
     g_skipBackgroundClear.store(false, std::memory_order_relaxed);
+    g_pureVideoFrame.store(false, std::memory_order_relaxed);
     g_lowLatencyVsync.store(false, std::memory_order_relaxed);
     m_alive->store(false);
     m_exiting = true;
@@ -697,6 +703,21 @@ void LevelUpStreamView::updateBorealisPowerHooks() {
         firstFrameDecoded && m_uiPhase == SessionPhase::Streaming &&
         m_windowFocused && !m_exiting && !m_popRequested && fullScreenVideoCoversViewport;
     g_skipBackgroundClear.store(skipClear, std::memory_order_relaxed);
+
+    const bool modeToastVisible =
+        !m_modeToastText.empty() &&
+        m_modeToastTime != std::chrono::steady_clock::time_point{} &&
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - m_modeToastTime).count() < 1900;
+    const bool pureVideoFrame =
+        skipClear &&
+        !m_cfg.showStatsHud &&
+        !m_touchControlsVisible &&
+        !m_virtualKeyboard.isOpen() &&
+        !m_overlayOpen && !m_errorDialogOpen && !m_renewalDialogOpen &&
+        !m_swkbdOpen && !lowBalanceVisible &&
+        !modeToastVisible;
+    g_pureVideoFrame.store(pureVideoFrame, std::memory_order_relaxed);
 
     const bool lowLatencyVsync =
         m_cfg.lowLatencyMode && firstFrameDecoded &&

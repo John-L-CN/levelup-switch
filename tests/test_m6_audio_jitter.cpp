@@ -166,6 +166,24 @@ int main() {
         assert(jb.nextActionDelayMs(200) == 0);
     }
 
+    // 8. Fixed-pool JitterBuffer reuses caller buffer without reallocation
+    {
+        JitterBuffer jb;
+        std::vector<uint8_t> out;
+        out.reserve(JitterBuffer::kMaxSlotBytes);
+        const uint8_t* const origPtr = out.data();
+        const size_t origCap = out.capacity();
+        for (uint16_t s = 1000; s < 1050; ++s) {
+            uint8_t payload[64];
+            std::memset(payload, static_cast<int>(s & 0xFF), sizeof(payload));
+            assert(jb.push(s, payload, sizeof(payload), static_cast<int64_t>(s) * 10));
+            assert(jb.take(static_cast<int64_t>(s) * 10, out) == JitterBuffer::Take::Packet);
+            assert(out.size() == sizeof(payload));
+            assert(out[0] == static_cast<uint8_t>(s & 0xFF));
+            assert(out.data() == origPtr && out.capacity() == origCap);
+        }
+    }
+
     std::cout << "test_m6_audio_jitter: ALL PASSED\n";
     return 0;
 }
