@@ -1,36 +1,36 @@
 {
   "schema_version": 1,
-  "version": "0.4.21",
-  "tag": "v0.4.21",
-  "filename": "LevelUp-NX-v0.4.21.nro",
-  "size": 8709621,
-  "sha256": "c7589bf7889ba70d17809a1d2a19bd6f0e47b6c5450308a49038bd6eb801b71f",
-  "published_at": "2026-12-22T12:57:21Z",
-  "changelog": "- 安装包大幅瘦身：移除用不到的功能与资源，客户端体积从约 21.5 MB 降到约 8.3 MB，下载和更新更快、占用存储更少。\n- 更流畅更省电：精简串流与界面运行时的重复开销，降低处理器占用与无效唤醒，串流稳定性和续航表现进一步提升。\n- 修复画面节奏问题：改善部分场景下画面输出节奏异常的问题。",
+  "version": "0.4.22",
+  "tag": "v0.4.22",
+  "filename": "LevelUp-NX-v0.4.22.nro",
+  "size": 21472441,
+  "sha256": "e6982fc71111422397f1ac63760b668d1b1851962c9609cc6414d6de0e54bef0",
+  "published_at": "2026-12-24T05:30:51Z",
+  "changelog": "- 代码回滚至 v0.4.19：恢复 v0.4.19 的串流与界面实现，修复 v0.4.20、v0.4.21 引入的云游戏闪退及部分画质档位有声音无画面问题。\n- 本版本的功能与操作方式与 v0.4.19 一致。",
   "mirrors": [
     {
       "name": "Cloudflare CDN (主节点 · 压缩)",
-      "url": "https://levelup.niujuyan.de5.net/releases/v0.4.21/LevelUp-NX-v0.4.21.nro.zst",
+      "url": "https://levelup.niujuyan.de5.net/releases/v0.4.22/LevelUp-NX-v0.4.22.nro.zst",
       "encoding": "zstd",
-      "download_size": 3208441
+      "download_size": 8872412
     },
     {
       "name": "GitHub 加速节点 1 (gh-proxy · 压缩)",
-      "url": "https://gh-proxy.com/https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.21/LevelUp-NX-v0.4.21.nro.zst",
+      "url": "https://gh-proxy.com/https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.22/LevelUp-NX-v0.4.22.nro.zst",
       "encoding": "zstd",
-      "download_size": 3208441
+      "download_size": 8872412
     },
     {
       "name": "GitHub 加速节点 2 (ghproxy.net · 压缩)",
-      "url": "https://ghproxy.net/https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.21/LevelUp-NX-v0.4.21.nro.zst",
+      "url": "https://ghproxy.net/https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.22/LevelUp-NX-v0.4.22.nro.zst",
       "encoding": "zstd",
-      "download_size": 3208441
+      "download_size": 8872412
     },
     {
       "name": "GitHub 官方直连 (压缩)",
-      "url": "https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.21/LevelUp-NX-v0.4.21.nro.zst",
+      "url": "https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.22/LevelUp-NX-v0.4.22.nro.zst",
       "encoding": "zstd",
-      "download_size": 3208441
+      "download_size": 8872412
     }
   ]
 }

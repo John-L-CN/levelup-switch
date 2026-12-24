@@ -1,10 +1,8 @@
 #pragma once
 
-#include <algorithm>
-#include <array>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
+#include <deque>
 #include <vector>
 
 namespace levelup::audio {
@@ -15,12 +13,9 @@ namespace levelup::audio {
 /// Opus PLC 补帧），以及积压超过高水位时回落到低水位以保证端到端延迟。
 ///
 /// 序号按首次收到的包展开成 32 位（`m_nextSeq + (int16_t)(seq - nextSeq)`），
-/// 因此 65536 回绕不影响排序。内部使用 32 槽固定槽位池实现零堆分配。
+/// 因此 65536 回绕不影响排序。
 class JitterBuffer {
   public:
-    static constexpr size_t kPoolCapacity = 32;
-    static constexpr size_t kMaxSlotBytes = 1500;
-
     enum class Take {
         None,    ///< 暂时没有可播的帧（等包 / 等乱序追平）
         Packet,  ///< payload 已填充，可直接解码
@@ -30,10 +25,7 @@ class JitterBuffer {
     JitterBuffer() = default;
 
     void reset() {
-        for (size_t i = 0; i < m_count; ++i) {
-            m_pool[m_order[i]].used = false;
-        }
-        m_count = 0;
+        m_queue.clear();
         m_seqInit = false;
         m_nextSeq = 0;
         m_dropped = 0;
@@ -57,54 +49,35 @@ class JitterBuffer {
         }
         const uint32_t extSeq = m_nextSeq + static_cast<uint32_t>(static_cast<int32_t>(delta));
 
-        for (size_t i = 0; i < m_count; ++i) {
-            if (m_pool[m_order[i]].extSeq == extSeq) {
+        for (const auto& p : m_queue) {
+            if (p.extSeq == extSeq) {
                 m_dropped++; // 重复包
                 return false;
             }
         }
 
-        // 若池已满，先腾出最旧一帧
-        if (m_count >= kPoolCapacity) {
-            const uint32_t dropped = m_pool[m_order[0]].extSeq;
-            popFrontLocked();
-            m_nextSeq = dropped + 1;
-            m_trimmed++;
-        }
+        Packet pkt;
+        pkt.extSeq = extSeq;
+        pkt.arrivalMs = arrivalMs;
+        pkt.data.assign(data, data + len);
 
-        const uint8_t slotIdx = allocSlotLocked();
-        Slot& slot = m_pool[slotIdx];
-        slot.used = true;
-        slot.extSeq = extSeq;
-        slot.arrivalMs = arrivalMs;
-        const size_t copyLen = (data && len > 0) ? std::min(len, kMaxSlotBytes) : 0;
-        if (copyLen > 0) {
-            std::memcpy(slot.data.data(), data, copyLen);
+        auto it = m_queue.begin();
+        while (it != m_queue.end() && static_cast<int32_t>(it->extSeq - extSeq) < 0) {
+            ++it;
         }
-        slot.len = static_cast<uint16_t>(copyLen);
+        m_queue.insert(it, std::move(pkt));
 
-        size_t pos = 0;
-        while (pos < m_count && static_cast<int32_t>(m_pool[m_order[pos]].extSeq - extSeq) < 0) {
-            ++pos;
-        }
-        for (size_t i = m_count; i > pos; --i) {
-            m_order[i] = m_order[i - 1];
-        }
-        m_order[pos] = slotIdx;
-        m_count++;
-
-        const size_t effHardCap = std::min(m_hardCap, kPoolCapacity);
-        while (m_count > effHardCap) {
+        while (m_queue.size() > m_hardCap) {
             // 丢掉最旧的一帧，并把下一个期望序号推进到它之后
-            const uint32_t dropped = m_pool[m_order[0]].extSeq;
-            popFrontLocked();
+            const uint32_t dropped = m_queue.front().extSeq;
+            m_queue.pop_front();
             m_nextSeq = dropped + 1;
             m_trimmed++;
         }
-        if (m_count > m_highWater) {
-            while (m_count > m_lowWater) {
-                const uint32_t dropped = m_pool[m_order[0]].extSeq;
-                popFrontLocked();
+        if (m_queue.size() > m_highWater) {
+            while (m_queue.size() > m_lowWater) {
+                const uint32_t dropped = m_queue.front().extSeq;
+                m_queue.pop_front();
                 m_nextSeq = dropped + 1;
                 m_trimmed++;
             }
@@ -115,36 +88,33 @@ class JitterBuffer {
     /// 取下一帧。
     Take take(int64_t nowMs, std::vector<uint8_t>& payloadOut) {
         payloadOut.clear();
-        if (!m_seqInit || m_count == 0) {
+        if (!m_seqInit || m_queue.empty()) {
             return Take::None;
         }
 
         // 丢掉过期/重复序号
-        while (m_count > 0 && static_cast<int32_t>(m_pool[m_order[0]].extSeq - m_nextSeq) < 0) {
-            popFrontLocked();
+        while (!m_queue.empty() && static_cast<int32_t>(m_queue.front().extSeq - m_nextSeq) < 0) {
+            m_queue.pop_front();
             m_dropped++;
         }
-        if (m_count == 0) {
+        if (m_queue.empty()) {
             return Take::None;
         }
 
-        const Slot& front = m_pool[m_order[0]];
-        const int32_t lead = static_cast<int32_t>(front.extSeq - m_nextSeq);
+        const int32_t lead = static_cast<int32_t>(m_queue.front().extSeq - m_nextSeq);
         if (lead == 0) {
-            if (front.len > 0) {
-                payloadOut.assign(front.data.data(), front.data.data() + front.len);
-            }
-            popFrontLocked();
+            payloadOut = std::move(m_queue.front().data);
+            m_queue.pop_front();
             m_nextSeq++;
             return Take::Packet;
         }
 
         if (lead > m_maxGap) {
             // 缺口太大（对端重启 / 长抖动）：直接对齐，不合成几百毫秒假音
-            m_nextSeq = front.extSeq;
+            m_nextSeq = m_queue.front().extSeq;
             return Take::None;
         }
-        if ((nowMs - front.arrivalMs) >= m_gapWaitMs) {
+        if ((nowMs - m_queue.front().arrivalMs) >= m_gapWaitMs) {
             m_nextSeq++;
             m_concealed++;
             return Take::Conceal;
@@ -152,30 +122,7 @@ class JitterBuffer {
         return Take::None;
     }
 
-    /// 查询距离下一次可执行 take()（消费/对齐/触发 PLC）还需等待多少毫秒。
-    /// 返回 -1 表示队空（仅需等待新包到达）；返回 0 表示立即可执行。
-    int64_t nextActionDelayMs(int64_t nowMs) const {
-        if (!m_seqInit || m_count == 0) {
-            return -1;
-        }
-        size_t idx = 0;
-        while (idx < m_count &&
-               static_cast<int32_t>(m_pool[m_order[idx]].extSeq - m_nextSeq) < 0) {
-            ++idx;
-        }
-        if (idx >= m_count) {
-            return -1;
-        }
-        const Slot& entry = m_pool[m_order[idx]];
-        const int32_t lead = static_cast<int32_t>(entry.extSeq - m_nextSeq);
-        if (lead <= 0 || lead > m_maxGap) {
-            return 0;
-        }
-        const int64_t rem = m_gapWaitMs - (nowMs - entry.arrivalMs);
-        return rem <= 0 ? 0 : rem;
-    }
-
-    size_t size() const { return m_count; }
+    size_t size() const { return m_queue.size(); }
     bool initialized() const { return m_seqInit; }
     uint32_t nextSeq() const { return m_nextSeq; }
     uint64_t dropped() const { return m_dropped; }
@@ -191,37 +138,13 @@ class JitterBuffer {
     void setMaxGapPackets(int32_t n) { m_maxGap = n; }
 
   private:
-    struct Slot {
-        std::array<uint8_t, kMaxSlotBytes> data{};
-        uint16_t len = 0;
+    struct Packet {
         uint32_t extSeq = 0;
         int64_t arrivalMs = 0;
-        bool used = false;
+        std::vector<uint8_t> data;
     };
 
-    uint8_t allocSlotLocked() {
-        for (size_t i = 0; i < kPoolCapacity; ++i) {
-            if (!m_pool[i].used) {
-                return static_cast<uint8_t>(i);
-            }
-        }
-        return 0;
-    }
-
-    void popFrontLocked() {
-        if (m_count == 0) {
-            return;
-        }
-        m_pool[m_order[0]].used = false;
-        for (size_t i = 1; i < m_count; ++i) {
-            m_order[i - 1] = m_order[i];
-        }
-        m_count--;
-    }
-
-    std::array<Slot, kPoolCapacity> m_pool{};
-    std::array<uint8_t, kPoolCapacity> m_order{};
-    size_t m_count = 0;
+    std::deque<Packet> m_queue;
     bool m_seqInit = false;
     uint32_t m_nextSeq = 0;
 

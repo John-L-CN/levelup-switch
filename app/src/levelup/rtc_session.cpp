@@ -11,10 +11,6 @@
 #include <unordered_set>
 #include <vector>
 
-#if defined(__SWITCH__) && !defined(LEVELUP_HOST_TEST)
-#include <switch.h>
-#endif
-
 #ifndef LEVELUP_NO_RTC
 #include <nlohmann/json.hpp>
 #include <rtc/rtc.hpp>
@@ -399,10 +395,9 @@ class LevelUpRtcpHandler final : public rtc::RtcpReceivingSession {
         : m_enableRemb(enableRemb), m_rembBitrateBps(rembBitrateBps) {}
 
     void incoming(rtc::message_vector& messages, const rtc::message_callback& send) override {
-        if (send && !m_hasSendCb.load(std::memory_order_relaxed)) {
+        {
             std::lock_guard lock(m_sendMu);
             m_sendCb = send;
-            m_hasSendCb.store(true, std::memory_order_release);
         }
 
         // Split binary RTP and control RTCP so upstream RtcpReceivingSession keeps RTX unwrapping
@@ -674,7 +669,6 @@ class LevelUpRtcpHandler final : public rtc::RtcpReceivingSession {
 
     mutable std::mutex m_sendMu;
     rtc::message_callback m_sendCb;
-    std::atomic<bool> m_hasSendCb{false};
 
     mutable std::mutex m_seqMu;
     bool m_seqInit = false;
@@ -760,7 +754,6 @@ struct RtcSession::Impl : std::enable_shared_from_this<RtcSession::Impl> {
     std::atomic<bool> iceConnected{false};
     std::atomic<bool> loggedFirstVideoRtp{false};
     std::atomic<bool> loggedFirstAudioRtp{false};
-    std::atomic<bool> mediaRecvThreadTuned{false};
     std::atomic<int> remoteCandCount{0};
     std::atomic<int> localCandCount{0};
     std::atomic<int64_t> startMs{0};
@@ -1248,11 +1241,11 @@ struct RtcSession::Impl : std::enable_shared_from_this<RtcSession::Impl> {
     }
 
     void bgLoop() {
+        int64_t tick = 0;
         uint64_t prevLost = 0;
         uint64_t prevAliveBytes = 0;
         int64_t prevAliveTs = 0;
         int64_t prevHbMs = 0;
-        int64_t prevRrMs = 0;
         int64_t prevBootPliMs = 0;
         int64_t prevAliveMs = 0;
         int cursorKickIndex = 0;
@@ -1262,13 +1255,10 @@ struct RtcSession::Impl : std::enable_shared_from_this<RtcSession::Impl> {
 
         while (!bgStop.load() && !closing.load()) {
             const int64_t nowMs = unixMillisNow();
-            const bool steadyState =
-                gotFirstFrame.load() && cursorKickIndex >= 5 && wsConnected.load() && iceConnected.load();
-            const int64_t aliveIntervalMs = steadyState ? 30000 : 5000;
 
             // Liveness heartbeat: distinguishes "app hung" from "app crashed" when the
             // tail of levelup.log is all we get back from the console.
-            if (prevAliveMs == 0 || (nowMs - prevAliveMs) >= aliveIntervalMs) {
+            if (prevAliveMs == 0 || (nowMs - prevAliveMs) >= 5000) {
                 prevAliveMs = nowMs;
                 const int64_t uptime = std::max<int64_t>(0, nowMs - startMs.load());
                 bool ctlOpen = false;
@@ -1362,9 +1352,8 @@ struct RtcSession::Impl : std::enable_shared_from_this<RtcSession::Impl> {
                 }
             }
 
-            // Every 1s: send accurate RR+REMB and poll RTP packet loss delta -> Layer 1 callback
-            if (prevRrMs == 0 || (nowMs - prevRrMs) >= 1000) {
-                prevRrMs = nowMs;
+            // Every 1s (5x200ms ticks): send accurate RR+REMB and poll RTP packet loss delta -> Layer 1 callback
+            if ((tick % 5) == 0) {
                 if (auto rh = getRtcpHandler()) {
                     rh->sendRrAndRemb();
                     const uint64_t lost = rh->totalLostEstimate();
@@ -1418,12 +1407,9 @@ struct RtcSession::Impl : std::enable_shared_from_this<RtcSession::Impl> {
                 }
             }
 
-            const int waitMs =
-                (gotFirstFrame.load() && cursorKickIndex >= 5 && wsConnected.load() && iceConnected.load())
-                    ? 1000
-                    : 200;
+            tick++;
             std::unique_lock lock(bgMu);
-            bgCv.wait_for(lock, std::chrono::milliseconds(waitMs),
+            bgCv.wait_for(lock, std::chrono::milliseconds(200),
                           [this]() { return bgStop.load() || closing.load(); });
         }
     }
@@ -1490,7 +1476,6 @@ bool RtcSession::start(int timeoutMs, std::string* errOut, const std::atomic<boo
     m_impl->iceConnected.store(false);
     m_impl->loggedFirstVideoRtp.store(false);
     m_impl->loggedFirstAudioRtp.store(false);
-    m_impl->mediaRecvThreadTuned.store(false);
     m_impl->remoteCandCount.store(0);
     m_impl->localCandCount.store(0);
     m_impl->firstVideoTrackMs.store(0);
@@ -1655,43 +1640,30 @@ bool RtcSession::start(int timeoutMs, std::string* errOut, const std::atomic<boo
                 logWarn("[RTC] video track error mid=" + mid + ": " + err);
             });
 
-            VideoRtpCallback videoCb;
-            {
-                std::lock_guard lock(impl->cbMu);
-                videoCb = impl->onVideoRtp;
-            }
             track->onMessage(
-                [weakImpl, videoCb = std::move(videoCb)](rtc::binary bin) mutable {
+                [weakImpl](rtc::binary bin) {
                     auto impl2 = weakImpl.lock();
-                    if (!impl2 || impl2->closing.load(std::memory_order_relaxed)) return;
-#if defined(__SWITCH__) && !defined(LEVELUP_HOST_TEST)
-                    if (!impl2->mediaRecvThreadTuned.load(std::memory_order_relaxed) &&
-                        !impl2->mediaRecvThreadTuned.exchange(true, std::memory_order_acq_rel)) {
-                        const Result prioRc = svcSetThreadPriority(CUR_THREAD_HANDLE, 0x22);
-                        logInfo("[RTC] media recv thread priority tuned: prio=0x22 rc=0x" +
-                                std::to_string(static_cast<unsigned>(prioRc)));
-                    }
-#endif
+                    if (!impl2 || impl2->closing.load()) return;
                     levelup::video::ParsedRtpPacket rtp;
                     if (!levelup::video::parseRtpPacket(
                             reinterpret_cast<const uint8_t*>(bin.data()), bin.size(), rtp)) {
                         return;
                     }
-                    impl2->lastVideoRtpMs.store(unixMillisNow(), std::memory_order_relaxed);
-                    if (!videoCb) {
+                    VideoRtpCallback cb;
+                    {
                         std::lock_guard lock(impl2->cbMu);
-                        videoCb = impl2->onVideoRtp;
+                        cb = impl2->onVideoRtp;
                     }
-                    if (!impl2->loggedFirstVideoRtp.load(std::memory_order_relaxed) &&
-                        !impl2->loggedFirstVideoRtp.exchange(true)) {
+                    impl2->lastVideoRtpMs.store(unixMillisNow());
+                    if (!impl2->loggedFirstVideoRtp.exchange(true)) {
                         logInfo("[RTC] first video RTP seq=" + std::to_string(rtp.seq) +
                                 " pt=" + std::to_string(rtp.payloadType) +
                                 " len=" + std::to_string(rtp.payloadLen) +
-                                " cb=" + std::to_string(videoCb ? 1 : 0));
+                                " cb=" + std::to_string(cb ? 1 : 0));
                     }
-                    if (videoCb) {
-                        videoCb(rtp.seq, rtp.payloadType, rtp.payload, rtp.payloadLen,
-                                rtp.marker, rtp.timestamp);
+                    if (cb) {
+                        cb(rtp.seq, rtp.payloadType, rtp.payload, rtp.payloadLen,
+                           rtp.marker, rtp.timestamp);
                     }
                 },
                 nullptr);
@@ -1713,35 +1685,27 @@ bool RtcSession::start(int timeoutMs, std::string* errOut, const std::atomic<boo
                 if (!impl2 || impl2->closing.load()) return;
                 logWarn("[RTC] audio track error mid=" + mid + ": " + err);
             });
-            AudioOpusCallback audioCb;
-            {
-                std::lock_guard lock(impl->cbMu);
-                audioCb = impl->onAudioOpus;
-            }
             track->onMessage(
-                [weakImpl, audioCb = std::move(audioCb)](rtc::binary bin) mutable {
+                [weakImpl](rtc::binary bin) {
                     auto impl2 = weakImpl.lock();
-                    if (!impl2 || impl2->closing.load(std::memory_order_relaxed)) return;
+                    if (!impl2 || impl2->closing.load()) return;
                     levelup::video::ParsedRtpPacket rtp;
                     if (!levelup::video::parseRtpPacket(
                             reinterpret_cast<const uint8_t*>(bin.data()), bin.size(), rtp)) {
                         return;
                     }
-                    if (rtp.payloadLen == 0) {
-                        return;
-                    }
-                    if (!impl2->loggedFirstAudioRtp.load(std::memory_order_relaxed) &&
-                        !impl2->loggedFirstAudioRtp.exchange(true)) {
+                    if (!impl2->loggedFirstAudioRtp.exchange(true)) {
                         logInfo("[RTC] first audio RTP seq=" + std::to_string(rtp.seq) +
                                 " pt=" + std::to_string(rtp.payloadType) +
                                 " len=" + std::to_string(rtp.payloadLen));
                     }
-                    if (!audioCb) {
+                    AudioOpusCallback cb;
+                    {
                         std::lock_guard lock(impl2->cbMu);
-                        audioCb = impl2->onAudioOpus;
+                        cb = impl2->onAudioOpus;
                     }
-                    if (audioCb) {
-                        audioCb(rtp.payloadType, rtp.payload, rtp.payloadLen, rtp.seq, rtp.timestamp);
+                    if (cb && rtp.payloadLen > 0) {
+                        cb(rtp.payloadType, rtp.payload, rtp.payloadLen, rtp.seq, rtp.timestamp);
                     }
                 },
                 nullptr);

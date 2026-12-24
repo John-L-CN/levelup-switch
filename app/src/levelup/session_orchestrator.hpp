@@ -31,7 +31,6 @@ struct SessionLaunchConfig {
     int videoLevel = 3;
     int billingTier = 0;
     bool vqFirst = true;
-    bool lowLatencyMode = true;
     bool rumbleEnabled = true;
     int rumbleStrengthPercent = 100;
     bool invertStickY = false;
@@ -109,7 +108,6 @@ class SessionOrchestrator {
     void requestKeyFrame();
     void setPausedForOverlay(bool paused);
     void setBackgroundPowerSave(bool enabled);
-    void setLowLatencyMode(bool enabled);
     void setRumbleEnabled(bool enabled);
     void setRumbleStrengthPercent(int percent);
     void setInvertStickY(bool invert);
@@ -129,7 +127,6 @@ class SessionOrchestrator {
     bool setVideoLevel(int level);
 
     SessionStatsSnapshot stats() const;
-    bool hasFirstFrameDecoded() const { return m_firstFrame.load(std::memory_order_relaxed); }
     /// 当前 startGame 返回的 tid（`v1/app/game/consumeData` 查询本次消耗需要）。
     std::string sessionTid() const;
     bool isRunning() const { return m_active.load(); }

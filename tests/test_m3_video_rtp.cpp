@@ -108,51 +108,6 @@ int main() {
         assert(gaps == 1);
     }
 
-    // 2b. Zero-copy in-order fast path (with 16-bit wraparound) -> out-of-order fill -> gap timeout
-    {
-        RtpReorderBuffer rb(64, 50);
-        std::vector<uint16_t> delivered;
-        const uint8_t* lastPtr = nullptr;
-        int gaps = 0;
-        ReorderCallbacks cb;
-        cb.deliver = [&](const uint8_t* pl, size_t len, bool, uint32_t, uint16_t seq, uint8_t) {
-            assert(len == 3);
-            lastPtr = pl;
-            delivered.push_back(seq);
-        };
-        cb.onGap = [&](const std::string&, uint16_t) { gaps++; };
-
-        const uint8_t buf[3] = {0x41, 0x9A, 0x01};
-        const uint16_t wrapSeqs[4] = {65534, 65535, 0, 1};
-        for (int i = 0; i < 4; ++i) {
-            rb.push(wrapSeqs[i], 96, buf, sizeof(buf), true, 1000 + i * 90, 100 + i, cb);
-            assert(lastPtr == buf); // zero-copy fast path passes original pointer directly
-        }
-        assert(delivered.size() == 4);
-        assert(rb.outOfOrderCount() == 0);
-        assert(gaps == 0);
-
-        // Out-of-order fill: receive seq 3 first, then seq 2
-        rb.push(3, 96, buf, sizeof(buf), true, 1360, 110, cb);
-        assert(delivered.size() == 4);
-        rb.push(2, 96, buf, sizeof(buf), false, 1270, 112, cb);
-        assert(delivered.size() == 6);
-        assert(delivered[4] == 2 && delivered[5] == 3);
-        assert(gaps == 0);
-
-        // Next in-order seq 4 hits zero-copy fast path again now that pending is empty
-        rb.push(4, 96, buf, sizeof(buf), true, 1450, 115, cb);
-        assert(lastPtr == buf);
-        assert(delivered.size() == 7 && delivered[6] == 4);
-
-        // Skip seq 5 and wait >= 50ms -> gap timeout flushes seq 6 & 7
-        rb.push(6, 96, buf, sizeof(buf), true, 1630, 120, cb);
-        assert(gaps == 0);
-        rb.push(7, 96, buf, sizeof(buf), true, 1720, 180, cb);
-        assert(gaps == 1);
-        assert(delivered.size() == 9 && delivered[7] == 6 && delivered[8] == 7);
-    }
-
     // 3. H264Depacketizer: YTCX marker=1 mid-FU-A, FU-A split, incomplete FU-A loss, SPS/PPS prepend on recovery IDR
     {
         H264Depacketizer depack;
@@ -298,31 +253,6 @@ int main() {
         assert(st.decodedFrames == 1);
         assert(st.decodeTimeUs >= 1);
         pipe.stop();
-    }
-
-    // 7. Ring-buffer RtpReorderBuffer wraparound + near-full window + overflow flush
-    {
-        RtpReorderBuffer rb(64, 50);
-        std::vector<uint16_t> delivered;
-        int gaps = 0;
-        ReorderCallbacks cb;
-        cb.deliver = [&](const uint8_t*, size_t, bool, uint32_t, uint16_t seq, uint8_t) {
-            delivered.push_back(seq);
-        };
-        cb.onGap = [&](const std::string&, uint16_t) { gaps++; };
-
-        const uint8_t dummy[4] = {0x65, 1, 2, 3};
-        // Wrap around 65534 -> 65535 -> 0 -> 1 out-of-order
-        rb.push(65534, 96, dummy, sizeof(dummy), false, 100, 10, cb);
-        rb.push(1, 96, dummy, sizeof(dummy), false, 100, 12, cb);
-        rb.push(0, 96, dummy, sizeof(dummy), false, 100, 14, cb);
-        assert(delivered.size() == 1 && delivered[0] == 65534);
-        assert(rb.pendingSize() == 2);
-        rb.push(65535, 96, dummy, sizeof(dummy), true, 100, 16, cb);
-        assert(rb.pendingSize() == 0);
-        assert(delivered.size() == 4);
-        assert(delivered[1] == 65535 && delivered[2] == 0 && delivered[3] == 1);
-        assert(gaps == 0);
     }
 
     std::cout << "test_m3_video_rtp: ALL PASSED\n";

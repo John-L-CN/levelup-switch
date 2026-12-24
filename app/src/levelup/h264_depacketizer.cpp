@@ -324,10 +324,6 @@ bool parseH264SpsDimensions(const uint8_t* sps, size_t len, int& widthOut, int& 
 
 void H264Depacketizer::reset() {
     std::lock_guard lock(m_mu);
-    resetUnlocked();
-}
-
-void H264Depacketizer::resetUnlocked() {
     m_frame.clear();
     m_started = false;
     m_fuOpen = false;
@@ -341,19 +337,8 @@ void H264Depacketizer::resetUnlocked() {
 
 void H264Depacketizer::markLoss() {
     std::lock_guard lock(m_mu);
-    markLossUnlocked();
-}
-
-void H264Depacketizer::markLossUnlocked() {
     m_frameDropped = true;
     m_lostPending = true;
-}
-
-void H264Depacketizer::donateBufferUnlocked(std::vector<uint8_t>&& buf) {
-    if (m_frame.empty() && buf.capacity() > m_frame.capacity()) {
-        buf.clear();
-        m_frame = std::move(buf);
-    }
 }
 
 void H264Depacketizer::push(const uint8_t* payload,
@@ -363,18 +348,6 @@ void H264Depacketizer::push(const uint8_t* payload,
                             uint16_t seq,
                             const FrameCallback& onFrame) {
     std::lock_guard lock(m_mu);
-    pushUnlocked(payload, len, marker, ts, seq, onFrame);
-}
-
-void H264Depacketizer::pushUnlocked(const uint8_t* payload,
-                                    size_t len,
-                                    bool marker,
-                                    uint32_t ts,
-                                    uint16_t seq,
-                                    const FrameCallback& onFrame) {
-    if (m_frame.capacity() == 0) {
-        m_frame.reserve(128 * 1024);
-    }
 
     if (!m_started) {
         m_started = true;
@@ -610,92 +583,18 @@ int H264Depacketizer::droppedCount() const {
 // ---------------- RtpReorderBuffer ----------------
 
 RtpReorderBuffer::RtpReorderBuffer(size_t limit, int64_t waitMs)
-    : m_limit(limit == 0 ? kDefaultLimit : std::min<size_t>(limit, kRingSize)),
-      m_waitMs(waitMs <= 0 ? kDefaultWaitMs : waitMs),
-      m_ring(std::make_unique<std::array<Slot, kRingSize>>()) {
-    m_nackScratch.reserve(64);
-}
-
-void RtpReorderBuffer::clearPending() {
-    if (m_pendingCount == 0) {
-        return;
-    }
-    for (auto& slot : *m_ring) {
-        slot.clear();
-    }
-    m_pendingCount = 0;
-}
+    : m_limit(limit == 0 ? kDefaultLimit : limit),
+      m_waitMs(waitMs <= 0 ? kDefaultWaitMs : waitMs) {}
 
 void RtpReorderBuffer::reset() {
     m_started = false;
     m_expect = 0;
     m_lastSeq = 0;
     m_lastNackMs = 0;
-    clearPending();
+    m_pending.clear();
     m_packetsReceived = 0;
     m_outOfOrder = 0;
     m_gaps = 0;
-}
-
-void RtpReorderBuffer::deliverContiguous(const ReorderCallbacks& cb) {
-    auto& ring = *m_ring;
-    while (m_pendingCount > 0) {
-        Slot& slot = ring[m_expect & kRingMask];
-        if (!slot.occupied || slot.seq != m_expect) {
-            break;
-        }
-        // Snapshot metadata & deliver directly from slot before clearing (re-entrancy safe:
-        // VideoPipeline serializes push() under m_rtpMu and deliver never recurses into push()).
-        const uint8_t* data = slot.data();
-        const size_t size = slot.size();
-        const bool marker = slot.marker;
-        const uint32_t ts = slot.ts;
-        const uint16_t seq = slot.seq;
-        const uint8_t pt = slot.pt;
-        slot.occupied = false;
-        m_pendingCount--;
-        m_expect = static_cast<uint16_t>(m_expect + 1U);
-        if (cb.deliver) {
-            cb.deliver(data, size, marker, ts, seq, pt);
-        }
-        if (slot.useOverflow) {
-            slot.overflowPayload.clear();
-            slot.useOverflow = false;
-        }
-        slot.len = 0;
-    }
-}
-
-void RtpReorderBuffer::flushOldestGap(const ReorderCallbacks& cb) {
-    uint16_t minDiff = 0;
-    bool found = false;
-    for (auto& slot : *m_ring) {
-        if (!slot.occupied) {
-            continue;
-        }
-        const uint16_t d = static_cast<uint16_t>(slot.seq - m_expect);
-        if (d >= 32768U) {
-            slot.clear();
-            m_pendingCount--;
-            continue;
-        }
-        if (d > 0 && (!found || d < minDiff)) {
-            minDiff = d;
-            found = true;
-        }
-    }
-
-    if (!found) {
-        return;
-    }
-
-    m_gaps++;
-    m_expect = static_cast<uint16_t>(m_expect + minDiff);
-    if (cb.onGap) {
-        cb.onGap("RTP seq gap (" + std::to_string(minDiff) + " pkts)", minDiff);
-    }
-
-    deliverContiguous(cb);
 }
 
 void RtpReorderBuffer::push(uint16_t seq,
@@ -719,7 +618,7 @@ void RtpReorderBuffer::push(uint16_t seq,
     }
     m_lastSeq = seq;
 
-    int16_t diff = static_cast<int16_t>(seq - m_expect);
+    const int16_t diff = static_cast<int16_t>(seq - m_expect);
     if (diff < 0) {
         // Stale / already-skipped packet: drop immediately to prevent 65535 wraparound pollution.
         m_outOfOrder++;
@@ -728,91 +627,52 @@ void RtpReorderBuffer::push(uint16_t seq,
 
     if (diff > 2000) {
         // Huge jump: reset sequence baseline and request recovery IDR.
-        clearPending();
+        m_pending.clear();
         m_expect = seq;
         m_lastSeq = static_cast<uint16_t>(seq - 1U);
         m_gaps++;
         if (cb.onGap) {
             cb.onGap("RTP seq jump (" + std::to_string(diff) + ")", static_cast<uint16_t>(diff));
         }
-        diff = 0;
     }
 
-    // Zero-copy fast path for in-order packets when no reorder backlog exists.
-    if (diff == 0 && m_pendingCount == 0) {
-        m_expect = static_cast<uint16_t>(m_expect + 1U);
-        if (cb.deliver) {
-            cb.deliver(payload, len, marker, ts, seq, pt);
-        }
+    if (m_pending.find(seq) != m_pending.end()) {
         return;
     }
 
-    // Ensure ring slot does not collide with an older buffered seq (diff >= kRingSize).
-    while (static_cast<uint16_t>(seq - m_expect) >= kRingSize && m_pendingCount > 0) {
-        flushOldestGap(cb);
-    }
-    if (static_cast<uint16_t>(seq - m_expect) >= kRingSize) {
-        // Pending became empty after flushing, yet seq is still far ahead of m_expect.
-        const uint16_t jump = static_cast<uint16_t>(seq - m_expect);
-        m_gaps++;
-        m_expect = seq;
-        if (cb.onGap) {
-            cb.onGap("RTP seq gap (" + std::to_string(jump) + " pkts)", jump);
-        }
-        m_expect = static_cast<uint16_t>(m_expect + 1U);
-        if (cb.deliver) {
-            cb.deliver(payload, len, marker, ts, seq, pt);
-        }
-        return;
-    }
-
-    auto& ring = *m_ring;
-    Slot& slot = ring[seq & kRingMask];
-    if (slot.occupied) {
-        if (slot.seq == seq) {
-            return; // duplicate
-        }
-        // Should not happen after diff < kRingSize check, but guard defensively.
-        slot.clear();
-        m_pendingCount--;
-    }
-
+    Item item;
     if (payload && len > 0) {
-        if (len <= kInlinePayloadBytes) {
-            std::memcpy(slot.inlinePayload.data(), payload, len);
-            slot.len = static_cast<uint16_t>(len);
-            slot.useOverflow = false;
-        } else {
-            slot.overflowPayload.assign(payload, payload + len);
-            slot.len = 0;
-            slot.useOverflow = true;
-        }
-    } else {
-        slot.len = 0;
-        slot.useOverflow = false;
+        item.payload.assign(payload, payload + len);
     }
-    slot.marker = marker;
-    slot.ts = ts;
-    slot.seq = seq;
-    slot.pt = pt;
-    slot.arrivedMs = nowMs;
-    slot.occupied = true;
-    m_pendingCount++;
+    item.marker = marker;
+    item.ts = ts;
+    item.seq = seq;
+    item.pt = pt;
+    item.arrivedMs = nowMs;
+    m_pending.emplace(seq, std::move(item));
 
     // Deliver all contiguous ready packets from m_expect.
-    deliverContiguous(cb);
+    while (true) {
+        auto it = m_pending.find(m_expect);
+        if (it == m_pending.end()) break;
+        Item ready = std::move(it->second);
+        m_pending.erase(it);
+        m_expect = static_cast<uint16_t>(m_expect + 1U);
+        if (cb.deliver) {
+            cb.deliver(ready.payload.data(), ready.payload.size(), ready.marker, ready.ts, ready.seq, ready.pt);
+        }
+    }
 
-    if (m_pendingCount == 0) {
+    if (m_pending.empty()) {
         return;
     }
 
     // Trigger RTCP NACK for currently missing sequence numbers between m_expect and highest pending seq
     if (cb.onNackNeeded && (m_lastNackMs == 0 || nowMs - m_lastNackMs >= 5)) {
-        m_nackScratch.clear();
+        std::vector<uint16_t> missing;
         uint16_t maxDist = 0;
-        for (const auto& s : ring) {
-            if (!s.occupied) continue;
-            const uint16_t d = static_cast<uint16_t>(s.seq - m_expect);
+        for (const auto& [pseq, _] : m_pending) {
+            const uint16_t d = static_cast<uint16_t>(pseq - m_expect);
             if (d < 32768U && d > maxDist) {
                 maxDist = d;
             }
@@ -820,25 +680,23 @@ void RtpReorderBuffer::push(uint16_t seq,
         const uint16_t scanMax = std::min<uint16_t>(maxDist, 64);
         for (uint16_t d = 0; d < scanMax; ++d) {
             const uint16_t candidate = static_cast<uint16_t>(m_expect + d);
-            const Slot& cs = ring[candidate & kRingMask];
-            if (!cs.occupied || cs.seq != candidate) {
-                m_nackScratch.push_back(candidate);
+            if (m_pending.find(candidate) == m_pending.end()) {
+                missing.push_back(candidate);
             }
         }
-        if (!m_nackScratch.empty()) {
+        if (!missing.empty()) {
             m_lastNackMs = nowMs;
-            cb.onNackNeeded(m_nackScratch);
+            cb.onNackNeeded(missing);
         }
     }
 
     // Check overflow (> m_limit) or earliest hole wait > m_waitMs.
-    bool flushGap = m_pendingCount > m_limit;
+    bool flushGap = m_pending.size() > m_limit;
     if (!flushGap) {
         int64_t oldestMs = -1;
-        for (const auto& s : ring) {
-            if (!s.occupied) continue;
-            if (oldestMs < 0 || s.arrivedMs < oldestMs) {
-                oldestMs = s.arrivedMs;
+        for (const auto& [_, it] : m_pending) {
+            if (oldestMs < 0 || it.arrivedMs < oldestMs) {
+                oldestMs = it.arrivedMs;
             }
         }
         if (oldestMs >= 0 && (nowMs - oldestMs) >= m_waitMs) {
@@ -850,7 +708,41 @@ void RtpReorderBuffer::push(uint16_t seq,
         return;
     }
 
-    flushOldestGap(cb);
+    uint16_t minDiff = 0;
+    bool found = false;
+    for (auto it = m_pending.begin(); it != m_pending.end();) {
+        const uint16_t d = static_cast<uint16_t>(it->first - m_expect);
+        if (d >= 32768U) {
+            it = m_pending.erase(it);
+            continue;
+        }
+        if (d > 0 && (!found || d < minDiff)) {
+            minDiff = d;
+            found = true;
+        }
+        ++it;
+    }
+
+    if (!found) {
+        return;
+    }
+
+    m_gaps++;
+    m_expect = static_cast<uint16_t>(m_expect + minDiff);
+    if (cb.onGap) {
+        cb.onGap("RTP seq gap (" + std::to_string(minDiff) + " pkts)", minDiff);
+    }
+
+    while (true) {
+        auto it = m_pending.find(m_expect);
+        if (it == m_pending.end()) break;
+        Item ready = std::move(it->second);
+        m_pending.erase(it);
+        m_expect = static_cast<uint16_t>(m_expect + 1U);
+        if (cb.deliver) {
+            cb.deliver(ready.payload.data(), ready.payload.size(), ready.marker, ready.ts, ready.seq, ready.pt);
+        }
+    }
 }
 
 // ---------------- SelfHealPolicy ----------------
