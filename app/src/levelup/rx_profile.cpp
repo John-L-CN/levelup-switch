@@ -12,7 +12,7 @@
 namespace levelup::rx {
 Distribution udp, srtp, callback, decode, queue;
 Distribution lockWait, depack, trackCb, nackSend, rrSend;
-Distribution pollWait, roundBusy, batchPackets, roundPackets, pktInterval, agentRecv;
+Distribution pollWait, roundBusy, batchPackets, roundPackets, pktInterval, agentRecv, recvMedia;
 Peak udpGap, videoGap, pending, recoveryMs;
 Peak maxLockWait, maxAgentRecv, maxTrackCb, maxPollWait, maxRoundBusy;
 NackWindow nacks;
@@ -72,6 +72,14 @@ static std::string clocks() {
 static std::string summary(Distribution& d) {
     const auto w = d.drain();
     return std::to_string(w.count) + "/" + std::to_string(w.p95) + "/" + std::to_string(w.p99);
+}
+
+// Same n/p95/p99 order followed by the window average in microseconds.
+static std::string summaryAvg(Distribution& d) {
+    const auto w = d.drain();
+    const uint64_t avg = w.count ? (w.totalUs + w.count / 2) / w.count : 0;
+    return std::to_string(w.count) + "/" + std::to_string(w.p95) + "/" + std::to_string(w.p99) + "/" +
+           std::to_string(avg);
 }
 
 static std::string rxThreadInfo() {
@@ -144,12 +152,12 @@ void report() {
             " remb=" + std::to_string(rembCount.exchange(0, std::memory_order_relaxed)) +
             " rxThread=" + rxThreadInfo());
 
-    logInfo("[RX3] pollWaitUs=" + summary(pollWait) + " roundBusyUs=" + summary(roundBusy) +
-            " pktsPerBatch=" + summary(batchPackets) + " pktsPerRound=" + summary(roundPackets) +
-            " pktGapUs=" + summary(pktInterval) + " agentRecvUs=" + summary(agentRecv) +
-            " trackCbUs=" + summary(trackCb) + " lockWaitUs=" + summary(lockWait) +
-            " depackUs=" + summary(depack) + " nackSendUs=" + summary(nackSend) +
-            " rrSendUs=" + summary(rrSend) +
+    logInfo("[RX3] recvUs=" + summaryAvg(recvMedia) + " pollWaitUs=" + summaryAvg(pollWait) +
+            " roundBusyUs=" + summaryAvg(roundBusy) + " pktsPerBatch=" + summaryAvg(batchPackets) +
+            " pktsPerRound=" + summaryAvg(roundPackets) + " pktGapUs=" + summaryAvg(pktInterval) +
+            " agentRecvUs=" + summaryAvg(agentRecv) + " trackCbUs=" + summaryAvg(trackCb) +
+            " lockWaitUs=" + summaryAvg(lockWait) + " depackUs=" + summaryAvg(depack) +
+            " nackSendUs=" + summaryAvg(nackSend) + " rrSendUs=" + summaryAvg(rrSend) +
             " maxUs[lock/agent/track/poll/rb]=" + std::to_string(maxLockWait.drain()) + "/" +
             std::to_string(maxAgentRecv.drain()) + "/" + std::to_string(maxTrackCb.drain()) + "/" +
             std::to_string(maxPollWait.drain()) + "/" + std::to_string(maxRoundBusy.drain()));
@@ -271,6 +279,7 @@ void switch_rx_probe(int kind, uint64_t a, uint64_t b, uint64_t c, uint64_t d) {
         if (res > 0) {
             mediaPkts.fetch_add(1, std::memory_order_relaxed);
             mediaBytes.fetch_add(static_cast<uint64_t>(res), std::memory_order_relaxed);
+            recvMedia.add(recvUs);
             agentRecv.add(agentUs);
             maxAgentRecv.add(agentUs);
             if (lastPacketNs != 0 && a >= lastPacketNs) {

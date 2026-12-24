@@ -14,18 +14,22 @@ namespace levelup::rx {
 struct Distribution {
     struct Window {
         uint64_t count = 0;
+        uint64_t totalUs = 0;
         uint32_t p95 = 0, p99 = 0;
     };
     std::array<std::atomic<uint32_t>, 32> bins{};
+    std::atomic<uint64_t> totalUs{0};
 
     void add(uint32_t us) {
         const unsigned i = std::bit_width(us > 0 ? us - 1 : 0u);
         bins[std::min(i, 31u)].fetch_add(1, std::memory_order_relaxed);
+        totalUs.fetch_add(us, std::memory_order_relaxed);
     }
 
     Window drain() {
         Window result;
         std::array<uint32_t, 32> samples{};
+        result.totalUs = totalUs.exchange(0, std::memory_order_relaxed);
         for (unsigned i = 0; i < bins.size(); ++i) {
             samples[i] = bins[i].exchange(0, std::memory_order_relaxed);
             result.count += samples[i];
@@ -261,7 +265,7 @@ extern NackWindow nacks;
 extern Peak recoveryMs;
 extern Distribution udp, srtp, callback, decode, queue;
 extern Distribution lockWait, depack, trackCb, nackSend, rrSend;
-extern Distribution pollWait, roundBusy, batchPackets, roundPackets, pktInterval, agentRecv;
+extern Distribution pollWait, roundBusy, batchPackets, roundPackets, pktInterval, agentRecv, recvMedia;
 extern Peak udpGap, videoGap, pending;
 extern Peak maxLockWait, maxAgentRecv, maxTrackCb, maxPollWait, maxRoundBusy;
 extern ArrivalClock udpClock, videoClock;
