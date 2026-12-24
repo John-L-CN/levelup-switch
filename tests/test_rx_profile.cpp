@@ -22,6 +22,7 @@ int main() {
     dist.add(1000000);
     const auto w = dist.drain();
     assert(w.count == 100 && w.p95 == 8 && w.p99 == 16);
+    assert(w.totalUs == 95u * 8u + 4u * 9u + 1000000u);
     assert(dist.drain().p99 == 0);
     dist.add(0);
     assert(dist.drain().p99 == 1);
