@@ -13,6 +13,9 @@ namespace levelup::rx {
 Distribution udp, srtp, callback, decode, queue;
 Distribution lockWait, depack, trackCb, nackSend, rrSend;
 Distribution pollWait, roundBusy, batchPackets, roundPackets, pktInterval, agentRecv, recvMedia;
+static Distribution mmsgIpcUs, mmsgEmptyIpcUs, mmsgPkts;
+static std::atomic<uint64_t> mmsgOtherErr{0};
+static std::atomic<int> mmsgLastErrno{0}, mmsgModeConfigured{-1};
 Peak udpGap, videoGap, pending, recoveryMs;
 Peak maxLockWait, maxAgentRecv, maxTrackCb, maxPollWait, maxRoundBusy;
 NackWindow nacks;
@@ -162,6 +165,14 @@ void report() {
             std::to_string(maxAgentRecv.drain()) + "/" + std::to_string(maxTrackCb.drain()) + "/" +
             std::to_string(maxPollWait.drain()) + "/" + std::to_string(maxRoundBusy.drain()));
 
+    const int mmsgMode = mmsgModeConfigured.load(std::memory_order_relaxed);
+    logInfo("[RX4] mmsgMode=" + (mmsgMode < 0 ? std::string("unknown") : std::to_string(mmsgMode)) +
+            " mmsgIpcUs=" + summaryAvg(mmsgIpcUs) +
+            " mmsgPktsPerIpc=" + summaryAvg(mmsgPkts) +
+            " emptyIpcUs=" + summaryAvg(mmsgEmptyIpcUs) +
+            " otherErr=" + std::to_string(mmsgOtherErr.exchange(0, std::memory_order_relaxed)) +
+            " lastErrno=" + std::to_string(mmsgLastErrno.exchange(0, std::memory_order_relaxed)));
+
     maybeLogFirstLoss();
 }
 
@@ -225,6 +236,8 @@ int __wrap_setsockopt(int fd, int level, int opt, const void* data, socklen_t le
 //   3 BATCH_BEGIN:a=nowNs b=udpFd
 //   4 PACKET:     a=nowNs b=recvNs c=agentNs d=result(int64, >0 length)
 //   5 BATCH_END:  a=nowNs b=packets c=hitCap d=lastResult(int64)
+//   6 MMSG_IPC:   a=nowNs b=ipcNs c=receivedCount(0 if empty/err) d=convertedErrno(if n<0)
+//   7 MMSG_MODE:  a=nowNs b=mmsgEnabled(0/1) c=wireBytes
 void switch_rx_probe(int kind, uint64_t a, uint64_t b, uint64_t c, uint64_t d) {
     using namespace levelup::rx;
     captureRxThread();
@@ -303,6 +316,25 @@ void switch_rx_probe(int kind, uint64_t a, uint64_t b, uint64_t c, uint64_t d) {
         batchPackets.add(packets);
         lossRing.noteBatch(a, packets, c != 0);
         (void)d;
+        break;
+    }
+    case 6: { // MMSG_IPC
+        lossRing.touch(a);
+        const uint64_t us64 = b / 1000ULL;
+        const uint32_t us = us64 > UINT32_MAX ? UINT32_MAX : static_cast<uint32_t>(us64);
+        if (c > 0) {
+            mmsgIpcUs.add(us);
+            mmsgPkts.add(c > UINT32_MAX ? UINT32_MAX : static_cast<uint32_t>(c));
+        } else if (d == static_cast<uint64_t>(EAGAIN) || d == static_cast<uint64_t>(EWOULDBLOCK)) {
+            mmsgEmptyIpcUs.add(us);
+        } else {
+            mmsgOtherErr.fetch_add(1, std::memory_order_relaxed);
+            mmsgLastErrno.store(static_cast<int>(d), std::memory_order_relaxed);
+        }
+        break;
+    }
+    case 7: { // MMSG_MODE
+        mmsgModeConfigured.store(b ? 1 : 0, std::memory_order_relaxed);
         break;
     }
     default:
