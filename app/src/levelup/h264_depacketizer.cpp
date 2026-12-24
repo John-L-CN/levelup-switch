@@ -761,7 +761,8 @@ void SelfHealPolicy::reset() {
 bool SelfHealPolicy::enterNeedKey(int64_t nowMs) {
     const bool entered = !m_needKey;
     m_needKey = true;
-    m_lastKeyReqMs = nowMs;
+    // A second damaged frame is not a new request. Keep the original retry deadline.
+    if (entered) m_lastKeyReqMs = nowMs;
     return entered;
 }
 

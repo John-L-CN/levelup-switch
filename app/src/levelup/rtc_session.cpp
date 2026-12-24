@@ -4,6 +4,9 @@
 #include "levelup/exit_guard.hpp"
 #include "levelup/h264_depacketizer.hpp"
 #include "levelup/log.hpp"
+#ifdef LEVELUP_RX_PROFILE
+#include "levelup/rx_profile.hpp"
+#endif
 
 #include <algorithm>
 #include <cctype>
@@ -593,6 +596,9 @@ class LevelUpRtcpHandler final : public rtc::RtcpReceivingSession {
         try {
             send(std::move(msg));
             m_nackSent.fetch_add(sorted.size());
+#ifdef LEVELUP_RX_PROFILE
+            for (auto seq : sorted) rx::nacks.mark(seq);
+#endif
         } catch (const std::exception&) {
         }
     }
@@ -1289,6 +1295,9 @@ struct RtcSession::Impl : std::enable_shared_from_this<RtcSession::Impl> {
                 }
                 prevAliveBytes = bytesRecv;
                 prevAliveTs = nowMs;
+#ifdef LEVELUP_RX_PROFILE
+                rx::report();
+#endif
                 logInfo("[RTC] alive t=" + std::to_string(uptime) +
                         "ms ice=" + std::string(iceConnected.load() ? "1" : "0") +
                         " ctl=" + std::string(ctlOpen ? "1" : "0") +
