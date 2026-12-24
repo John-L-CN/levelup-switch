@@ -1917,7 +1917,6 @@ def patch_libjuice_rx_probe(juice_dir: Path) -> None:
         "\t\tint ret = 0;\n"
         "\t\tint left = 1000; // limit for fairness between sockets\n"
         "#if defined(__SWITCH__)\n"
-        "\t\t// SWITCH-RX-PROBE-LOOP\n"
         "\t\tuint64_t switch_rx_batch_ns = switch_rx_now_ns();\n"
         "\t\tuint64_t switch_rx_packets = 0;\n"
         "\t\tSWITCH_RX_EV(3 /* BATCH_BEGIN */, switch_rx_batch_ns, (uint64_t)conn_impl->udp_sock, 0, 0);\n"
@@ -1970,7 +1969,7 @@ def patch_libjuice_rx_probe(juice_dir: Path) -> None:
         conn_poll,
         udp_anchor,
         udp_patched,
-        "SWITCH-RX-PROBE-LOOP",
+        "SWITCH_RX_EV(3 /* BATCH_BEGIN */, switch_rx_batch_ns",
         "libjuice conn_poll.c per-batch/per-packet probe",
     )
 
@@ -2003,187 +2002,63 @@ def patch_libjuice_rx_probe(juice_dir: Path) -> None:
     )
 
 
-def patch_libjuice_rx_batch(juice_dir: Path) -> None:
-    """Replace the single-datagram recvfrom loop with recvmmsg on Switch.
+def patch_libjuice_rx_sched(juice_dir: Path) -> None:
+    """Give the libjuice poll thread a predictable, higher-than-default lane.
 
-    The 9003 Switch run showed the receive thread spending most of its wall
-    time inside per-datagram recvfrom IPC calls (a 1000-packet fairness batch
-    taking 350-500 ms while agent_conn_recv stayed at tens of microseconds).
-    libnx implements recvmmsg() over bsdRecvMMsg for HOS >= 7.0.0, returning up
-    to 32 datagrams per IPC round trip. Keep the same 1000-packet fairness
-    limit, error handling, source-address unmapping and probe events. The
-    non-Switch loop is unchanged.
+    The 9003/9004 Switch logs showed the poll thread running at priority 59
+    (default pthread) and being preempted for hundreds of microseconds to
+    milliseconds per recvfrom call, starving the receive path at 1020 MHz.
+    Keep it above other default-priority threads (audio/orchestrator/worker
+    pthreads) but strictly below the UI (0x20), HID input (0x1F) and NVDEC
+    decode (0x24) threads, and pin it to the input core (ordinal 1) so it
+    cannot be starved by the UI or NVDEC cores.
     """
     conn_poll = juice_dir / "src/conn_poll.c"
-    text = read_text(conn_poll)
-    if "SWITCH-RX-BATCH" in text:
-        print("[skip] libjuice conn_poll.c receive batch: already patched")
-        return
-
-    # Keep the 34 KB of batch buffers in the heap-allocated conn_impl_t
-    # instead of the poll thread's stack.
-    if "SWITCH-RX-BATCH-BUFFERS" not in text:
-        addr_fields_anchor = "\tint send_ds;\n\ttimestamp_t next_timestamp;\n} conn_impl_t;"
-        addr_fields_new = (
-            "\tint send_ds;\n\ttimestamp_t next_timestamp;\n"
-            "#if defined(__SWITCH__)\n"
-            "\t// SWITCH-RX-BATCH-BUFFERS\n"
-            "\tchar rx_batch_buf[SWITCH_RX_BATCH_MAX][SWITCH_RX_BATCH_BUFSIZE];\n"
-            "\tstruct sockaddr_storage rx_batch_addr[SWITCH_RX_BATCH_MAX];\n"
-            "\tstruct iovec rx_batch_iov[SWITCH_RX_BATCH_MAX];\n"
-            "\tstruct mmsghdr rx_batch_msg[SWITCH_RX_BATCH_MAX];\n"
-            "#endif\n"
-            "} conn_impl_t;"
-        )
-        replace_once(
-            conn_poll,
-            addr_fields_anchor,
-            addr_fields_new,
-            "SWITCH-RX-BATCH-BUFFERS",
-            "libjuice conn_impl_t receive batch buffers",
-        )
-        replace_once(
-            conn_poll,
-            "typedef struct conn_impl {",
-            "#if defined(__SWITCH__)\n"
-            "// SWITCH-RX-BATCH-LIMITS\n"
-            "#define SWITCH_RX_BATCH_MAX 8\n"
-            "#define SWITCH_RX_BATCH_BUFSIZE 4096\n"
-            "#endif\n\n"
-            "typedef struct conn_impl {",
-            "SWITCH-RX-BATCH-LIMITS",
-            "libjuice conn_impl_t receive batch limits",
-        )
-        text = read_text(conn_poll)
-
-    start_anchor = (
-        "\t\tchar buffer[BUFFER_SIZE];\n"
-        "\t\taddr_record_t src;\n"
-        "\t\tint ret = 0;\n"
-        "\t\tint left = 1000; // limit for fairness between sockets\n"
-    )
-    start = text.find(start_anchor)
-    if start < 0:
-        raise RuntimeError("[FAIL] libjuice conn_poll.c recv loop anchor not found")
-    tail_anchor = "\t\tif (conn_impl->state == CONN_STATE_FINISHED)\n\t\t\treturn;"
-    end = text.find(tail_anchor, start)
-    if end < 0:
-        raise RuntimeError("[FAIL] libjuice conn_poll.c recv loop end anchor not found")
-
-    new_block = (
+    replace_once(
+        conn_poll,
+        "static thread_return_t THREAD_CALL conn_thread_entry(void *arg) {\n"
+        "\tthread_set_name_self(\"juice poll\");\n"
+        "\tconn_registry_t *registry = (conn_registry_t *)arg;\n"
+        "\tconn_poll_run(registry);\n"
+        "\treturn (thread_return_t)0;\n"
+        "}\n",
+        "static thread_return_t THREAD_CALL conn_thread_entry(void *arg) {\n"
+        "\tthread_set_name_self(\"juice poll\");\n"
         "#if defined(__SWITCH__)\n"
-        "\t\t// SWITCH-RX-PROBE-LOOP\n"
-        "\t\t// SWITCH-RX-BATCH: read up to 8 datagrams per bsd IPC round trip.\n"
-        "\t\tint ret = 0;\n"
-        "\t\t{\n"
-        "\t\t\tint switch_rx_total = 0;\n"
-        "\t\t\tint switch_rx_ret = -SEAGAIN;\n"
-        "\t\t\tint switch_rx_empty = 0;\n"
-        "\t\t\tuint64_t switch_rx_batch_ns = switch_rx_now_ns();\n"
-        "\t\t\tSWITCH_RX_EV(3 /* BATCH_BEGIN */, switch_rx_batch_ns,\n"
-        "\t\t\t\t\t\t (uint64_t)conn_impl->udp_sock, 0, 0);\n"
-        "\t\t\twhile (switch_rx_total < 1000 && conn_impl->state != CONN_STATE_FINISHED) {\n"
-        "\t\t\t\tconst int want = (1000 - switch_rx_total) < SWITCH_RX_BATCH_MAX\n"
-        "\t\t\t\t                     ? (1000 - switch_rx_total)\n"
-        "\t\t\t\t                     : SWITCH_RX_BATCH_MAX;\n"
-        "\t\t\t\tfor (int i = 0; i < want; ++i) {\n"
-        "\t\t\t\t\tmemset(&conn_impl->rx_batch_msg[i], 0, sizeof(conn_impl->rx_batch_msg[i]));\n"
-        "\t\t\t\t\tconn_impl->rx_batch_iov[i].iov_base = conn_impl->rx_batch_buf[i];\n"
-        "\t\t\t\t\tconn_impl->rx_batch_iov[i].iov_len = SWITCH_RX_BATCH_BUFSIZE;\n"
-        "\t\t\t\t\tconn_impl->rx_batch_msg[i].msg_hdr.msg_name = &conn_impl->rx_batch_addr[i];\n"
-        "\t\t\t\t\tconn_impl->rx_batch_msg[i].msg_hdr.msg_namelen = sizeof(conn_impl->rx_batch_addr[i]);\n"
-        "\t\t\t\t\tconn_impl->rx_batch_msg[i].msg_hdr.msg_iov = &conn_impl->rx_batch_iov[i];\n"
-        "\t\t\t\t\tconn_impl->rx_batch_msg[i].msg_hdr.msg_iovlen = 1;\n"
-        "\t\t\t\t}\n"
-        "\t\t\t\tconst uint64_t switch_rx_t0 = switch_rx_now_ns();\n"
-        "\t\t\t\tconst int got = recvmmsg(conn_impl->udp_sock, conn_impl->rx_batch_msg,\n"
-        "\t\t\t\t\t\t\t\t\t\t (unsigned int)want, MSG_DONTWAIT, NULL);\n"
-        "\t\t\t\tconst int switch_rx_err = sockerrno;\n"
-        "\t\t\t\tconst uint64_t switch_rx_t1 = switch_rx_now_ns();\n"
-        "\t\t\t\tif (got <= 0) {\n"
-        "\t\t\t\t\tif (got < 0) {\n"
-        "\t\t\t\t\t\tif (switch_rx_err == SECONNRESET || switch_rx_err == SENETRESET ||\n"
-        "\t\t\t\t\t\t    switch_rx_err == SECONNREFUSED) {\n"
-        "\t\t\t\t\t\t\tif (++switch_rx_empty < 64)\n"
-        "\t\t\t\t\t\t\t\tcontinue;\n"
-        "\t\t\t\t\t\t}\n"
-        "\t\t\t\t\t\tswitch_rx_ret = -switch_rx_err;\n"
-        "\t\t\t\t\t} else {\n"
-        "\t\t\t\t\t\tswitch_rx_ret = -SEAGAIN;\n"
-        "\t\t\t\t\t}\n"
+        "\t// SWITCH-RX-SCHED: above default pthreads (59), below UI (0x20), HID (0x1F),\n"
+        "\t// and NVDEC decode (0x24); pinned to the input core (ordinal 1).\n"
+        "\t{\n"
+        "\t\ts32 preferred = -1;\n"
+        "\t\tu64 affinity = 0;\n"
+        "\t\tif (R_SUCCEEDED(svcGetThreadCoreMask(&preferred, &affinity, CUR_THREAD_HANDLE))) {\n"
+        "\t\t\ts32 target = -1;\n"
+        "\t\t\ts32 last = -1;\n"
+        "\t\t\tint ordinal = 1;\n"
+        "\t\t\tfor (s32 core = 0; core < 64; ++core) {\n"
+        "\t\t\t\tif ((affinity & (1ULL << core)) == 0)\n"
+        "\t\t\t\t\tcontinue;\n"
+        "\t\t\t\tlast = core;\n"
+        "\t\t\t\tif (ordinal == 0) {\n"
+        "\t\t\t\t\ttarget = core;\n"
         "\t\t\t\t\tbreak;\n"
         "\t\t\t\t}\n"
-        "\t\t\t\tswitch_rx_empty = 0;\n"
-        "\t\t\t\tconst uint64_t switch_rx_recv_share =\n"
-        "\t\t\t\t    (switch_rx_t1 - switch_rx_t0) / (uint64_t)got;\n"
-        "\t\t\t\tint switch_rx_processed = 0;\n"
-        "\t\t\t\tfor (int i = 0; i < got; ++i) {\n"
-        "\t\t\t\t\tconst int len = (int)conn_impl->rx_batch_msg[i].msg_len;\n"
-        "\t\t\t\t\tif (len <= 0)\n"
-        "\t\t\t\t\t\tcontinue;\n"
-        "\t\t\t\t\taddr_record_t src;\n"
-        "\t\t\t\t\tmemset(&src, 0, sizeof(src));\n"
-        "\t\t\t\t\tsocklen_t alen = conn_impl->rx_batch_msg[i].msg_hdr.msg_namelen;\n"
-        "\t\t\t\t\tif (alen > (socklen_t)sizeof(src.addr))\n"
-        "\t\t\t\t\t\talen = (socklen_t)sizeof(src.addr);\n"
-        "\t\t\t\t\tmemcpy(&src.addr, &conn_impl->rx_batch_addr[i], (size_t)alen);\n"
-        "\t\t\t\t\tsrc.len = alen;\n"
-        "\t\t\t\t\tsrc.socktype = SOCK_DGRAM;\n"
-        "\t\t\t\t\taddr_unmap_inet6_v4mapped((struct sockaddr *)&src.addr, &src.len);\n"
-        "\t\t\t\t\tconst uint64_t switch_rx_a0 = switch_rx_now_ns();\n"
-        "\t\t\t\t\tconst int rc =\n"
-        "\t\t\t\t\t    agent_conn_recv(agent, conn_impl->rx_batch_buf[i], (size_t)len, &src);\n"
-        "\t\t\t\t\tconst uint64_t switch_rx_a1 = switch_rx_now_ns();\n"
-        "\t\t\t\t\tSWITCH_RX_EV(4 /* PACKET */, switch_rx_a1, switch_rx_recv_share,\n"
-        "\t\t\t\t\t\t\t\t\t switch_rx_a1 - switch_rx_a0, (uint64_t)(int64_t)len);\n"
-        "\t\t\t\t\tswitch_rx_processed++;\n"
-        "\t\t\t\t\tswitch_rx_total++;\n"
-        "\t\t\t\t\tif (rc != 0) {\n"
-        "\t\t\t\t\t\tJLOG_WARN(\"Agent receive failed\");\n"
-        "\t\t\t\t\t\tconn_impl->state = CONN_STATE_FINISHED;\n"
-        "\t\t\t\t\t\tswitch_rx_ret = len;\n"
-        "\t\t\t\t\t\tbreak;\n"
-        "\t\t\t\t\t}\n"
-        "\t\t\t\t}\n"
-        "\t\t\t\tif (conn_impl->state == CONN_STATE_FINISHED)\n"
-        "\t\t\t\t\tbreak;\n"
-        "\t\t\t\tif (switch_rx_processed == 0) {\n"
-        "\t\t\t\t\tswitch_rx_ret = -SEAGAIN;\n"
-        "\t\t\t\t\tbreak;\n"
-        "\t\t\t\t}\n"
-        "\t\t\t\tif (got < want) {\n"
-        "\t\t\t\t\tswitch_rx_ret = -SEAGAIN;\n"
-        "\t\t\t\t\tbreak;\n"
-        "\t\t\t\t}\n"
-        "\t\t\t\tswitch_rx_ret = 1;\n"
+        "\t\t\t\tordinal--;\n"
         "\t\t\t}\n"
-        "\t\t\tif (switch_rx_total >= 1000)\n"
-        "\t\t\t\tswitch_rx_ret = 1;\n"
-        "\t\t\tret = switch_rx_ret;\n"
-        "\t\t\tSWITCH_RX_EV(5 /* BATCH_END */, switch_rx_now_ns(), (uint64_t)switch_rx_total,\n"
-        "\t\t\t\t\t\t (switch_rx_total >= 1000 && ret > 0) ? 1 : 0,\n"
-        "\t\t\t\t\t\t (uint64_t)(int64_t)ret);\n"
+        "\t\t\tif (target < 0)\n"
+        "\t\t\t\ttarget = last;\n"
+        "\t\t\tif (target >= 0 && R_FAILED(svcSetThreadCoreMask(CUR_THREAD_HANDLE, target, (u64)1 << target)))\n"
+        "\t\t\t\tsvcSetThreadCoreMask(CUR_THREAD_HANDLE, target, affinity);\n"
         "\t\t}\n"
-        "#else\n"
-        "\t\tchar buffer[BUFFER_SIZE];\n"
-        "\t\taddr_record_t src;\n"
-        "\t\tint ret = 0;\n"
-        "\t\tint left = 1000; // limit for fairness between sockets\n"
-        "\t\twhile (left--) {\n"
-        "\t\t\tif ((ret = conn_poll_recv_udp(conn_impl->udp_sock, buffer, BUFFER_SIZE,\n"
-        "\t\t\t\t\t\t\t&src)) <= 0) {\n"
-        "\t\t\t\tbreak;\n"
-        "\t\t\t}\n"
-        "\t\t\tif (agent_conn_recv(agent, buffer, (size_t)ret, &src) != 0) {\n"
-        "\t\t\t\tJLOG_WARN(\"Agent receive failed\");\n"
-        "\t\t\t\tconn_impl->state = CONN_STATE_FINISHED;\n"
-        "\t\t\t\tbreak;\n"
-        "\t\t\t}\n"
-        "\t\t}\n"
+        "\t\tsvcSetThreadPriority(CUR_THREAD_HANDLE, 0x26);\n"
+        "\t}\n"
         "#endif\n"
+        "\tconn_registry_t *registry = (conn_registry_t *)arg;\n"
+        "\tconn_poll_run(registry);\n"
+        "\treturn (thread_return_t)0;\n"
+        "}\n",
+        "SWITCH-RX-SCHED",
+        "libjuice conn_poll.c poll thread scheduling",
     )
-    write_text(conn_poll, text[:start] + new_block + text[end:])
-    print("[ok]   libjuice conn_poll.c recvmmsg receive batching")
 
 
 def patch_libsrtp(srtp_dir: Path) -> None:
@@ -2447,7 +2322,7 @@ def main() -> int:
     patch_libdatachannel(args.libdatachannel_dir)
     patch_libjuice(args.libdatachannel_dir / "deps/libjuice")
     patch_libjuice_rx_probe(args.libdatachannel_dir / "deps/libjuice")
-    patch_libjuice_rx_batch(args.libdatachannel_dir / "deps/libjuice")
+    patch_libjuice_rx_sched(args.libdatachannel_dir / "deps/libjuice")
     patch_libsrtp(args.libdatachannel_dir / "deps/libsrtp")
     patch_usrsctp(args.libdatachannel_dir / "deps/usrsctp")
     print("All Switch 1 WebRTC dependency patches applied cleanly.")
