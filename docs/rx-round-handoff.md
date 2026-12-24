@@ -8,13 +8,15 @@
 
 ## 0. 当前状态速览（每轮必须更新此块）
 
-- **最新交接时间**：2026-12-24（9007 轮）。
-- **当前首选真机测试包**：`LevelUp-NX-v0.4.9007.nro`（诊断 RX PROFILE=ON 构建，MMSG32 批收默认启用）。
-  - 交付路径：`Switch/dist/rx-test/9007-mmsg32/LevelUp-NX-v0.4.9007.nro`（同目录 `symbols-v0.4.9007/` 内有匹配 ELF 与 `verification.json`）。
-  - 本地构建提交：`a31d62e`（本地 tag `v0.4.9007`，**不推送 tag**）；分支 `perf/rx-zerocopy-mmsg-9007`，PR [#28](https://github.com/John-L-CN/levelup-switch/pull/28)；基线：`origin/main` = `f149835`（含 9005 收包线程 `prio=38/core1` 与 RX2/RX3/PRE 探针，不含未合并的 9006 两个本地 RR 实验）。
-  - **真机验证状态：已编译并完成主机/静态验证，待用户真机测试。** 尚未宣称达成 1020 MHz 最终流畅门槛。
-- **同包 A/B 回退方式**：在 SD 卡新建空文件 `sdmc:/switch/levelup-nx/rx-single.flag` 后重启客户端，即切换为同一二进制的旧逐包 `recvfrom` 路径（日志自检 `[RX4] mmsgMode=0` 且无 `mmsgIpcUs` 非零样本，启动日志有 `SWITCH-RX-MMSG32 init enabled=0`）；删除该文件后重启恢复 MMSG32（`[RX4] mmsgMode=1`）。OFF 普通构建不使用 MMSG32。
-- **回退基线包**：`dist/rx-test/LevelUp-NX-v0.4.9005.nro`（逐包收 + prio38/core1）；9004 明确回归禁用；`dist/rx-test/LevelUp-NX-v0.4.9006.nro` 与 `9006-250ms/` 目录里的同名包是两个不同的本地实验，**不可混用 ELF**。
+- **最新交接时间**：2026-12-25（9008 轮：修 9007 首包崩溃）。
+- **当前首选真机测试包**：`LevelUp-NX-v0.4.9008.nro`（诊断 RX PROFILE=ON 构建，修复 `devoptab_list[]` 声明错误后真正可运行的 MMSG32 批收包）。
+  - 交付路径：`Switch/dist/rx-test/9008-mmsg-devop-fix/LevelUp-NX-v0.4.9008.nro`（同目录 `symbols-v0.4.9008/` 内有匹配 ELF 与 `verification.json`）。
+  - 本地构建提交/tag：`bca5a37f221bfd02b52f33019634e0d794d0fda2` / 本地 tag `v0.4.9008`（**不推送 tag**）；分支 `fix/rx-mmsg-devoptab-9008`，[PR #29](https://github.com/John-L-CN/levelup-switch/pull/29)；基线 `origin/main` = `e0497ee`（9007 MMSG32 已合入，但带首包崩溃 bug，已被本包取代）。
+  - Build ID：`68fad779b76d4230a0d5a98be0d686fd049337c7`；NRO 21,520,265 B，SHA-256 `88448d8fe69e467557da831925b29ee5d45b017d5bfd9b579ec82d2f8bc4bafb`；NACP/APP 版本 `0.4.9008`。
+  - **真机验证状态：已编译并完成主机/静态核验，待用户真机验证（第一步先验证能正常进游戏、不再 2168-0002 崩溃，再看 MMSG32 吞吐）。** 尚未宣称达成 1020 MHz 最终流畅门槛。
+- **9007 包明确禁用**：`v0.4.9007`（Build ID `34924ab9...`）已两次真机复现一进游戏首个入向 UDP 包即 Data Abort `0x4A8 (2168-0002)`，根因是 `switch_rx_raw_bsd_fd` 把指针数组 `devoptab_list` 错声明为 `extern void *devoptab_list` 导致 `strcmp` 读机器码地址 `0xd65f03c0aa0303e0`，MMSG 实际收到 0 个媒体包。不要再拷 9007 包测试。
+- **同包 A/B 回退方式**：在 SD 卡新建空文件 `sdmc:/switch/levelup-nx/rx-single.flag` 后重启客户端，即切换为同一二进制的旧逐包 `recvfrom` 路径（日志自检 `[RX4] mmsgMode=0` 且启动日志 `SWITCH-RX-MMSG32 init enabled=0`）；删除该文件后重启恢复 MMSG32（`[RX4] mmsgMode=1`）。OFF 普通构建运行时恒走旧逐包路径。
+- **回退基线包**：`dist/rx-test/LevelUp-NX-v0.4.9005.nro`（逐包收 + prio38/core1，已知可进游戏）或本包加 `rx-single.flag`；9004 明确回归禁用；`dist/rx-test/LevelUp-NX-v0.4.9006.nro` 与 `9006-250ms/` 目录里的同名包是两个不同的本地实验，**不可混用 ELF**。
 
 ---
 
@@ -63,6 +65,7 @@
 2. **禁止原样重做 libnx POSIX `recvmmsg()` 热路径批收**（9004 已回归至 1.9 fps / RTT 5.4 s）。9004 失败根因是 libnx `recvmmsg()` 每次调用都 `_mmsgInitCommon` 做页对齐 `__libnx_aligned_alloc` + 全缓冲 `memset` + `_serializeMmsg` + `_deserializeMmsg` 拷贝 + `__libnx_free`。9007 是直接调用 `bsdRecvMMsg` 服务接口 + 预分配复用缓冲，**两者不是同一个东西**，核验 ELF 时要确认 `conn_poll_process_udp` 调的是 `bsdRecvMMsg` 而不是 `recvmmsg`。
 3. **不要指望单纯降低 RR/REMB 频率解决首丢包**（9006-250ms B 模式已实测证伪：RR 从 9005 的 ~75/s 降到 ~3.8/s，`recvUs` 均值依旧 ~270–306 µs，仍发生首丢包与 IDR 恢复）。
 4. **不要盲目提高 poll 线程优先级超过 UI/输入/解码，也不要直接放大 1000 包/轮公平上限**。当前 prio=`0x26`(38)、core=1（mask `0x2`）在 9005 已生效，先保持不变。
+5. **libsysbase 的 `devoptab_list` 是 `const devoptab_t *[]` 指针数组（`sys/iosupport.h`，`STD_MAX=35`），禁止声明成 `extern void *devoptab_list;` 再强转索引**：C 链接器不校验对象尺寸/类型，错声明能链接通过但一跑就读进结构体函数字段并把机器码当 `name` 传给 `strcmp`（9007 首包崩溃根因）。优先直接 `#include <sys/iosupport.h>` 用官方 `__handle`、`__get_handle` 和 `devoptab_list[h->device]`；凡改动 devoptab/fd 转换代码，必须反汇编核对「数组基址 + index*8 单次 `ldr` 后再 `ldr name`」，并用 host mock 测试实跑。
 
 ---
 
@@ -154,6 +157,77 @@
 - 日期：2026-12-24。
 - 改动与核验：见 §2、§3。源码 commit `a31d62e`。
 - 真机结果：**待用户测试**（测试步骤与判读分支见 §2.3）。
+
+### 9007 真机结果回写（2026-12-25 追加，更正原“待真机验证”状态）
+
+- 输入证据（已持久化到 `E:\AICode\lianzidashi\levelup\handoff-9003\`，禁止上传 GitHub）：
+  - `levelup.log` 原件持久副本 `levelup-latest-error.log`（14,243 B）：启动 `00:12:46` 版本 `0.4.9007`，`00:12:54.176` 打印 `SWITCH-RX-MMSG32 init enabled=1 wireBytes=139264 flag=rx-single.flag`，`00:12:54.331` 最后一条为 `ICE state: checking` / `PC state: connecting`；唯一一个 `[RX]` 窗口 `mediaPkts=0`、`decode=0`、`mmsgIpcUs=0`。`tools/rx_report.py` 与 `tools/rx_mmsg_report.py` 输出 CSV：`9007-error-windows.csv`、`9007-error-mmsg.csv`（均因首包即崩，无有效流窗口）。
+  - 两份 Atmosphère 崩溃报告：`01798215174_05fcc94744bbb000.log`、`01798215158_05fcc94744bbb000.log`（文件名即 `sdmc:/atmosphere/crash_reports/` 原名）。两份均为 `Result 0x4A8 (2168-0002)` / `Data Abort`，Module Id `34924AB941841762539B8E8669D37C16B26CBBE3...` 与 9007 匹配 ELF Build ID `34924ab941841762539b8e8669d37c16b26cbbe3` 完全一致，且**两次崩溃线程 PC/LR/栈回溯完全相同**：
+    - PC `Moonlight + 0xe95a24` → `addr2line` = `strcmp`，崩溃指令 `e95a24: ldr x2, [x0], #8`；
+    - LR `Moonlight + 0xd3f278` → `conn_poll_process_udp`（`0xd3f274 bl strcmp` 之后）；
+    - 返回链 `0xd3ffd8`（`conn_poll_process`）→ `0xd401dc`（`conn_poll_run`）→ `0xd40444`（`conn_thread_entry`）→ `0xdc1e04`（`__thread_entry`）→ `0xdab258`（`_EntryWrap`），确证崩在 libjuice 收包线程。
+    - `X[00]` 寄存器 = `0xd65f03c0aa0303e0`（小端字节即指令 `aa0303e0` = `mov x0, x3` 与 `d65f03c0` = `ret`），`strcmp` 拿这段代码字节当字符串地址去读，立即触发 Data Abort。
+- 根因闭环（已证实）：
+  - 9007 `scripts/switch1/patch_webrtc_deps.py` 写 `extern void *devoptab_list;` 和 `((void **)devoptab_list)[h->device]`。真实符号在 libsysbase `sys/iosupport.h:78` 是 `extern const devoptab_t *devoptab_list[];`，在 ELF 中地址 `0x13a81d0`、符号尺寸 `0x118`（35 个 8 字节指针），GOT 项 `0x1380a80` 内容正是 `0x13a81d0`（`_socketGetFd` 在 `0xdc470c–0xdc4724` 通过 GOT 取数组基址后直接 `ldr x0, [x0, x1, lsl #3]` 索引 `devoptab_list[device]`）。
+  - 错声明下，编译器先从 `&devoptab_list` 读出 `devoptab_list[0]` 的指针值（一个 `devoptab_t` 结构体地址），再按 `h->device` 索引**该结构体内部的函数字段**（函数指针），再解引用取 `.name` 读到函数入口的前 8 字节机器码 `0xd65f03c0aa0303e0`，最后 `strcmp` 读该野指针崩溃。
+  - 崩溃发生在 MMSG 收到**第一个入向 UDP 包**解析 raw fd 之前，所以 9007 的 `bsdRecvMMsg` **一次都没执行成功过**（0 媒体包）。9007 真机状态既不是“流畅”也不是“MMSG 性能不达标”，而是**启动即崩的代码缺陷，吞吐假设完全未被真机检验**。
+
+### 9008 · 修复 MMSG32 `devoptab_list[]` 声明错误的首包 `strcmp` 崩溃（附上游 Moonlight 对照）
+
+- 日期：2026-12-25。
+- 版本 / 本地 tag / 源码 commit / 合并 PR：
+  - 本地 tag `v0.4.9008`（不推远端 tag、不发 OTA、不动正式 Release），指向源码提交 `bca5a37f221bfd02b52f33019634e0d794d0fda2`；分支 `fix/rx-mmsg-devoptab-9008`，PR [#29](https://github.com/John-L-CN/levelup-switch/pull/29)（squash 合并 commit 见 PR 页与本地 `RX-ROUNDS.md` 回写）。NACP/APP 版本 ON = `0.4.9008`，OFF = `0.4.22`（既有 CMake 非 PROFILE 分支逻辑，预期）。
+- Build ID（`readelf -n`）/ NRO 字节数与 SHA-256 / 匹配 ELF 绝对路径：
+  - ON Build ID `68fad779b76d4230a0d5a98be0d686fd049337c7`；NRO `21520265` B；NRO SHA-256 `88448d8fe69e467557da831925b29ee5d45b017d5bfd9b579ec82d2f8bc4bafb`；ELF SHA-256 `020bfb0f734f2fcde4fd7826b129ed64ada756081096576b2a6c3b0fb6d8780c`。NRO 偏移 `64..96` Build ID 与 ELF `readelf -n` 一致，NACP 与 `Moonlight.nacp` 一致。
+  - 匹配 ELF（只留电脑，勿拷 SD/上传）：`E:\AICode\lianzidashi\levelup\Switch\dist\rx-test\9008-mmsg-devop-fix\symbols-v0.4.9008\LevelUp-NX-v0.4.9008.elf`；同目录 `verification.json` 已记录全部哈希。
+  - OFF Build ID `5ecd0982f823631c41c9271f7c613726922c5631`，OFF NRO SHA-256 `ed08073011db8394f24b3198c0ea8e1a6026283d029f951aee9bfc405f6add85`。
+- 基线 commit / 独立 worktree / 独立依赖前缀（其它 `.a` 哈希是否不变）：
+  - 基线 `origin/main` `e0497ee`；独立 worktree `E:\AICode\lianzidashi\levelup\Switch-9008-work`（子模块已递归初始化：borealis、CImg、mdns、moonlight-common-c 含 enet/nanors）；未触碰主目录 `Switch/` 的用户未提交改动。注意 CMake 配置期自动给 `extern/borealis` 打既有振动/音频补丁使子模块显示 `m`，属预期，未 `git add`。
+  - 独立依赖前缀 `E:\AICode\lianzidashi\levelup\Switch-9008-deps`（复制自 `Switch-9005-deps`，改 `build_libjuice.sh` 路径；在干净 9005 probe+sched `src/libjuice` 上用新 `patch_libjuice_rx_mmsg` 重新打补丁并全量清空 `libjuice-obj/*.o` 重编 `libjuice.a`）。`libjuice.a` SHA-256 `2511f3a3bc93c6a69edd325f6c25ec340592e28980fb9250501c98589be8db12`；`libdatachannel.a` `3a26cbb3275e17919288da24eaf1dec2e38f764d0dab7b5cc43bea292f47ef43`，除 `libjuice.a` 外所有 `.a` 与 9005 前缀哈希完全一致（`verification.json` `non_juice_prefix_libs_identical_to_9005: true`）。
+- 本轮输入证据：见上方「9007 真机结果回写」（`levelup-latest-error.log` 与两份崩溃报告；崩溃 Build ID 精确匹配，根因已闭环证实，非猜测）。
+- 本轮唯一主改动（与未改动的部分）：
+  - 只改 `switch_rx_raw_bsd_fd` 相关声明/实现（`scripts/switch1/patch_webrtc_deps.py`）：删除 `extern void *devoptab_list;`、错误强转索引与手写 `switch_nx_handle_view_t`；改用 `<sys/iosupport.h>` 官方 `__handle`、`__get_handle(int)`、`devoptab_t`、`devoptab_list[]` 与 `STD_MAX`(35)；直接 `const devoptab_t *devop = devoptab_list[h->device];`，检查 `fd in [0,0x3ff]`、`h != NULL`、`fileStruct != NULL`、`device < STD_MAX`、`devop/name != NULL` 且 `strcmp(name,"soc")==0` 后返回 `*(const int *)h->fileStruct`。
+  - 补丁新增 sentinel `SWITCH-RX-MMSG32-DEVOP-FIX`：已打新版补丁的目录二次运行 `[skip]`；对 9007 旧版 `SWITCH-RX-MMSG32` 文本支持原地替换 include 与 helper 升级。
+  - 未改动：wire 打包/解析 `rx_mmsg_wire.h`、批大小 `vlen<=32`、139,264 B 持久 wire buffer、`rx-single.flag` A/B 与失败兜底语义、1000 包公平上限、`prio=38/core=1`、NACK/RR/PLI/IDR、解码/渲染、码率/分辨率、Borealis `switch_wrapper.c` 会话配置与正式 OFF 默认。`libjuice` MPL-2.0 版权头未动。
+- 主机测试与 ON/OFF 构建核验原文：
+  - `python -m unittest tools.test_rx_mmsg_patch tools.test_rx_report tools.test_rx_mmsg_report -v`：`Ran 6 tests` → `OK`。其中新增 3 项覆盖：新装补丁幂等且无旧错误声明、9007 旧文本原地升级幂等、提取补丁生成的真实 `switch_rx_raw_bsd_fd` C 代码用 MSVC `/W4 /WX` 编译并对 mock `devoptab_list[35]`/`__get_handle` 实跑（slot 7 `"soc"` 返回 54321；slot 0 `"fat"`、device 35/34/0xffffffff、NULL entry/name/fileStruct/handle、非法 fd 全返回 -1），输出 `RX_MMSG_DEVOP_HOST_TEST_PASSED`。
+  - MSVC host：`test_rx_profile: ALL PASSED`（普通与 `/fsanitize=address` 均通过）；`test_m3_video_rtp: ALL PASSED`。
+  - 交叉编译：`aarch64-none-elf-gcc`（同 `build_libjuice.sh` 参数外加 `-Werror`）单编 `conn_poll.c` 输出 `STRICT_WERROR_OK`（既有 ice.c/udp.c 警告不在本文件）。
+  - 链接后 `Moonlight.elf` 与 `libjuice-obj/conn_poll.o` 反汇编：`conn_poll_process_udp` 含 `bsdRecvMMsg` 与 `strcmp`、不含 `recvmmsg`、无 `tpidr_el0`；`strcmp` 前指令序列为 `__get_handle` → `ldr w0,[x0]`(device) → `cmp w0,#0x22; b.hi` → 数组基址直接 `ldr x0,[x1,w0,uxtw #3]`（无自解引用）→ `ldr x0,[x0]`(`devop->name`) → `strcmp` → `bsdRecvMMsg`。`ar t libjuice.a` 仅 1 个 `conn_poll.o`，无多余 `.o` 混入。OFF 无 `switch_rx_probe` 定义与 `__wrap_*` 符号、无 `[RX2]/[RX3]/[RX4]` 字符串。完整核验末行 `ALL_9008_VERIFICATION_PASSED`。
+- 真机结果：**待真机验证**。9008 尚未上机；MMSG32 批收能否把摊销每包 IPC 压到 <60 µs 并消除首丢包仍未证实。
+- 上游 Moonlight-Switch 为什么 30M+ 不卡（代码级对照，区分已核实差异与未证实疗效）：
+  - 上游基线：`XITRIX/Moonlight-Switch` master `5a53717d001ef2d42b1fc67911e59cb5956e6e7e`，其 `moonlight-common-c` 子模块 pin `0f8d8f8a8ea174920790dfd46185483ccbe87a3a`（与本仓库子模块同一 commit，但本仓库主串流走 libdatachannel+libjuice WebRTC，未走上游 `VideoStream` 原生 RTP 线程）。
+  - **上游也是每包一次 `recvfrom`**，无 `recvmmsg`/`bsdRecvMMsg` 批收；`VideoRecv` 线程保持 pthread 默认优先级 `0x3B`(59)（比我们 juice poll 的 `0x26`=38 低），仅把 ideal core 设为 ordinal 1（core 1）且保留全 affinity mask（`moonlight-common-c/src/VideoStream.c:85-247`、`PlatformStuff.c:88-90,114-117`、`PlatformSockets.c:186-236`）。因此“上游靠更高优先级/批收才不卡”不成立。
+  - **已核实的最大差异 1 — 内核 UDP 接收缓冲池 `udp_rx_buf_size`**：
+    - 上游 pin 的 Borealis 是 `XITRIX/borealis` `f1d672b9d9bb644feddd230ce4313abfd8f49484`，其 `library/lib/platforms/switch/switch_wrapper.c`（Apache-2.0）在 `userAppInit()` 调 `socketInitializeLargeUdp`：按 **1 MiB (`1<<20`) → 512 KiB → 256 KiB → 默认** 候选设置 `cfg.udp_rx_buf_size`，每次 `socketInitialize` 后跑 `udpProbe`（开 4 个真实 UDP socket 设 `SO_RCVBUF`、bind、loopback 收发实测，`poll` 100 ms），失败 `socketExit()` 换下一档（`:30-127`）。原注释明确写：默认配置把 UDP 接收缓冲 cap 在 `0xA500` 远不够关键帧突发，且“服务可能接受一个更大的 cap 但仍无力在底层 backing 它”，所以必须实测。
+    - 我们 Borealis `ecd896f068efe1899c09cf7b14ba548507fe7cec` 的 `switch_wrapper.c:31-44` 只设 `num_bsd_sessions=12`、`sb_efficiency=8`，`udp_rx_buf_size` 保持默认 `0xA500`（42,240 B ≈ 41.25 KiB）。libjuice `udp.c:82-83` 请求 `SO_RCVBUF=1 MiB` 且忽略返回值，9007 日志 `getsockopt` 回读 `actual=1048576`——这正好对应上游注释说的“接口回报了 cap，但 backing 不一定够”的现象，不能用 `actual=1048576` 证明内核真有 1 MiB 可用接收深度。
+    - 上游 Limelight 请求 `SO_RCVBUF = 2048×(1392+16) = 2,883,584 B`（约 2.75 MiB），失败按 16 KiB 步长递减直到 ≤1 MiB 池能支持的大小（`VideoStream.c:333-335`、`PlatformSockets.c:370-408`）；`udp_rx_buf_size` 还参与 `bsdInitialize` TransferMemory 预算 `sb_efficiency × align(... + udp_rx_buf_size)`（`sb_efficiency=8` 时 0xA500 档约 4.41 MiB，1 MiB 档约 12.12 MiB）。
+    - **疗效未证实**：`udp_rx_buf_size` 差异是代码事实，但“它单独能修好 LevelUp 卡顿”尚未真机 A/B 证实，且交接纪律禁止本轮顺带改 `switch_wrapper.c` 会话配置，故留作 9009 单变量候选。
+  - **已核实的差异 2 — 收包循环热路径**：
+    - 上游是**阻塞 socket + `SO_RCVTIMEO=100 ms`**（`VideoStream.c:102-109`、`Limelight-internal.h:91`），`useSelect=false` 时 `recvfrom` 自己阻塞睡眠，排空时**没有每轮额外 `poll()`（`bsdPoll` IPC）**；包处理只有可选 AES-GCM 解密 + O(1) 链表插入 `RtpvAddPacket`，不在收包线程上跑 ICE agent/DTLS-SRTP/通道回调。
+    - 我们是非阻塞 socket（`udp.c:86-90`）+ 每轮 `poll()` IPC + 每包紧接同步 `agent_conn_recv()`（ICE/DTLS/SRTP/回调链）。9007/9008 的 MMSG 把每 32 包的接收 `bsd` IPC 合并成 1 次，但**每轮的 `poll()` 与批内 32 次 `agent_conn_recv` 仍串行在收包循环里**（由 `[RX3]` 的 `agentRecvUs` 和 `pollWaitUs` 观测）。
+  - **已核实的差异 3 — 下游反压隔离**：上游解码在独立 `VideoDec` 线程，解码队列容量 **15** 个 decode unit，满即拒并清队列请求 IDR（`VideoDepacketizer.c:90,533-563`、`LinkedBlockingQueue.c:100-103`），绝不反压 `VideoRecv`；ping/loss/IDR 线程 preferred core 都放 core 0 避开收包 core 1（`PlatformStuff.c:91-109`）。
+  - **算术约束**：280 µs/包的逐包 IPC 理论上限约 3570 pkt/s，上游 30 Mbps（~3300 pkt/s）已占 ~92% 单线程时间预算；上游能稳靠的是「1 MiB 池吸收微突发 + 无 poll 杂务 + 极短循环内处理」。我们的 MMSG32 批收用于突破单线程逐包 IPC 上限方向是对的，只是 9007 被 fd 转换 bug 杀死在起跑线；9008 才是真正第一次上机检验 MMSG32。
+- 本轮新排除的假设 / 新证实的事实 / 仍未证实的假设：
+  - 已证实：9007 进不去游戏是 `devoptab_list` 错声明引发 `strcmp` Data Abort（两份崩溃报告 + ELF Build ID + 指令字节 + 反汇编完全闭环），与码率高低无关。
+  - 已证伪/更正：9007 交接中“待真机验证 MMSG32 流畅效果”从未发生——9007 连一个包都没收上来；旧结论不得沿用，以本轮回写为准。
+  - 仍未证实：9008 的 MMSG32 真机吞吐/流畅度；`udp_rx_buf_size` 1 MiB 池对 LevelUp 的疗效；`agent_conn_recv` 批内串行耗时占比。
+- 下一轮判读分支与步骤（给用户）：
+  1. 拷 `LevelUp-NX-v0.4.9008.nro` 到 `sdmc:/switch/LevelUp-NX-v0.4.9008.nro`，确认 `sdmc:/switch/levelup-nx/rx-single.flag` **不存在**。固定 **1020/307/1331 MHz**、掌机 **1080P profile=3**、同一游戏高动态路线。
+  2. 启动后核对日志：`version=0.4.9008`、`SWITCH-RX-MMSG32 init enabled=1`，**能进游戏不崩溃**，且有媒体包后 `[RX4] mmsgMode=1` 且 `mmsgIpcUs`/`mmsgPktsPerIpc` 非零。
+  3. B（MMSG32 开）先跑 **≥90 秒**（最好 3 分钟高动态），**先正常退出客户端**再复制 `sdmc:/switch/levelup-nx/levelup.log` 另存为 `9008-mmsg-on.log`（每次启动会截断旧日志！）。在电脑上跑 `python tools/rx_report.py 9008-mmsg-on.log --csv 9008-rx.csv --summary` 和 `python tools/rx_mmsg_report.py 9008-mmsg-on.log --csv 9008-mmsg.csv --summary`。
+  4. 同包 A/B/A：B 若仍卡，建空文件 `rx-single.flag` → 重启跑 ≥90 秒 → **退出客户端**另存日志 `9008-mmsg-off.log`（确认 `[RX4] mmsgMode=0`）→ 删 flag 复测 B。不要同时测两次却不退出客户端（日志会被截断只剩最后一段）。
+  5. 决策分支：
+     - 若 B 流畅：B 延长到 **5 分钟**（平均实际呈现 ≥58 FPS、无连续 1 s 冻结、无反复 `reference broken`、音频输入不回退）+ **15 分钟热稳定**和菜单/退出/二次进入/休眠唤醒。验收未达前不写“已修复”。
+     - 若 B 不崩但 `mmsg` 未生效（`mmsgMode` 变成 0 或 raw fd 回退）：检查日志 `otherErr`/`lastErrno` 与 `mmsg_init_modes`，查 wire 解析或 fd 转换兜底原因。
+     - 若 B 生效且摊销每包 IPC（`mmsg_ipc_avg_us / mmsg_pkts_per_ipc_avg`）已 <60 µs、`round_busy` 大降、`agentRecvUs` 也低，**但仍丢包/RTT 涨/卡**：下一轮（9009）单变量验证上游 `udp_rx_buf_size` 1 MiB→512 KiB→256 KiB 探测初始化（注明 XITRIX/borealis `f1d672b9` 与 Apache-2.0 许可证、保留原版权头；优先做成可 A/B 或独立补丁实验，不叠 MMSG 以外的第二个新变量进正式默认）。
+     - 若摊销每包 IPC 已低但 `agentRecvUs` 明显升高或批内耗时吞掉收益：下一轮查 `agent_conn_recv` 批内串行处理/SRTP 或批大小（例如 vlen 对比），不要动线程优先级超 UI/解码红线。
+     - 若 9008 仍崩溃：**立即建 `rx-single.flag` 用同包逐包模式验证能否进游戏**；若同包逐包也崩，回退 `dist/rx-test/LevelUp-NX-v0.4.9005.nro`。保留 `sdmc:/atmosphere/crash_reports/` 新报告与 `levelup.log`（先另存再重启！），对照本包 `symbols-v0.4.9008/LevelUp-NX-v0.4.9008.elf` 的 Build ID 与 `addr2line` 定位，不在坏基线上叠补丁。
+- 产物路径、SD A/B 标志文件与回退包：
+  - NRO：`E:\AICode\lianzidashi\levelup\Switch\dist\rx-test\9008-mmsg-devop-fix\LevelUp-NX-v0.4.9008.nro`（拷到 SD 保留带版本名，勿改名覆盖旧包）。
+  - 匹配 ELF：`E:\AICode\lianzidashi\levelup\Switch\dist\rx-test\9008-mmsg-devop-fix\symbols-v0.4.9008\LevelUp-NX-v0.4.9008.elf`（及同目录 `verification.json`）。
+  - SD A/B 标志：`sdmc:/switch/levelup-nx/rx-single.flag`（有 = 同包逐包 `mmsgMode=0`；无 = MMSG32 `mmsgMode=1`）。
+  - 回退包：`dist/rx-test/LevelUp-NX-v0.4.9005.nro`（9007 包禁用；9004 禁用）。
 
 ### 下轮追加模板（复制到本节末尾填写，不要删模板）
 

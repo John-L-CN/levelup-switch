@@ -1,10 +1,10 @@
 # LevelUp-NX Switch 1 1080P 卡顿完整解决文档
 
-记录范围：从正式版 `v0.4.22`（提交 `2623505`，回滚至 v0.4.19 核心）在掌机 1080P 高码率下卡顿开始，到 `v0.4.9007`（零分配直调 `bsdRecvMMsg` 批收）为止的全链路排查、实验、根因收敛与工程方法。
-日期：2026-12-24 ｜ 平台：Nintendo Switch 1（Horizon OS 17.0.6 / Atmosphère / libnx，devkitA64）｜ 仓库：`John-L-CN/levelup-switch`
+记录范围：从正式版 `v0.4.22`（提交 `2623505`，回滚至 v0.4.19 核心）在掌机 1080P 高码率下卡顿开始，到 `v0.4.9008`（修复 MMSG32 `devoptab_list` 声明崩溃）为止的全链路排查、实验、根因收敛与工程方法。
+日期：2026-12-24（9008 更新于 2026-12-25） ｜ 平台：Nintendo Switch 1（Horizon OS 17.0.6 / Atmosphère / libnx，devkitA64）｜ 仓库：`John-L-CN/levelup-switch`
 
 > **阅读顺序**：先读本文建立全局因果图；接手下一轮代码/测试时读滚动交接 `docs/rx-round-handoff.md`（含当前首选包、A/B 标志与强制文档更新规矩）；9003–9005 原始探针口径见 `docs/rx-diagnostics-9003-9005.md`。
-> **目标未提前宣布达成**：9007 在本轮交付时已完成编译、主机单测（含 ASan 模糊测试）与 ON/OFF 静态核验，**真机效果须用户按验收门槛实测确认**。
+> **目标未提前宣布达成**：9007 已真机证实一进游戏首个入向 UDP 包即 Data Abort 崩溃（补丁把 `devoptab_list` 错声明成单指针），MMSG32 从未真正收包，9007 包禁用；9008 修复该崩溃，已完成编译、主机单测（含 MSVC helper 实跑与 ASan）与 ON/OFF 静态核验，**真机效果须用户按验收门槛实测确认**。
 
 ---
 
@@ -64,18 +64,21 @@ Wi-Fi/路由器 → Horizon bsd 服务（sysmodule，socket 队列在服务端�
 
 ## 3. 根因树与当前假设状态表
 
-### 3.1 假设状态（截至 9007 交付，每轮有新证据必须更新）
+### 3.1 假设状态（截至 9008 交付，每轮有新证据必须更新）
 
 | 假设 | 状态 | 关键证据 |
 |---|---|---|
 | 客户端 CPU 频率影响 1080p 吞吐（1020 卡、1581 顺） | **已证实相关，非根因本身** | 9002 同场景 1020 段 25.54 Mbps / ~47.5 fps / 重复 NACK 高，1581 段 27.63 Mbps / 60 fps / lost 0；回落 1020 又恶化。说明 1020 下某环节时间预算卡在临界。 |
 | SRTP 解密、`m_rtpMu` 锁竞争、RTP 排序或组帧本身吃满预算 | **已排除为初始瓶颈** | 9003/9005/9006 各轮 `srtp` p99 ≤32 µs，`lockWait` 最大 0–6 µs，`depack` 均值 8–9 µs，`trackCb` 均值 13–15 µs，`agentRecv` 均值 10 µs。 |
-| 逐包 `recvfrom`（底层 `bsdRecvFrom` 同步 IPC 往返）排空吞吐不足 | **当前最强证据支持的主瓶颈（9007 正在验证的修复假设）** | 9006-250ms：每包 `recv` 均值 270–308 µs，但 `pollCpu` 只占 5% 左右（线程 ~95% 时间在阻塞/等待而非计算）；每 1 秒有 ~96.5% 墙钟花在 `recv` 里却只排走 ~2900 包；FIONREAD 原始值曾达 335 KB/759 KB，EAGAIN 近 0，大量 1000 包批顶满。吞吐天花板 ~3000–3200 pkt/s 正好卡在 30 Mbps 需求（~3300 pkt/s）附近。 |
+| 逐包 `recvfrom`（底层 `bsdRecvFrom` 同步 IPC 往返）排空吞吐不足 | **当前最强证据支持的主瓶颈（MMSG 批收尚未完成真机检验：9007 首包即崩，9008 待测）** | 9006-250ms：每包 `recv` 均值 270–308 µs，但 `pollCpu` 只占 5% 左右（线程 ~95% 时间在阻塞/等待而非计算）；每 1 秒有 ~96.5% 墙钟花在 `recv` 里却只排走 ~2900 包；FIONREAD 原始值曾达 335 KB/759 KB，EAGAIN 近 0，大量 1000 包批顶满。吞吐天花板 ~3000–3200 pkt/s 正好卡在 30 Mbps 需求（~3300 pkt/s）附近。 |
 | `recv` 慢主要是和 RR/REMB/`sendto` 并发争抢 socket/BSD | **已证伪为主因（9006-250ms）** | RR 实发从 9005 的 ~75/s 降到 B/250ms 的 **3.76–3.96/s**，`recvSolo` 仍占成功读取的 **97–99%**（`recvWithTx` 仅 ~2%），`recvUs` 均值仍 ~280 µs，仍在首高码率 ~30 s 后首丢包。 |
 | NACK 风暴是首次卡顿的初始原因 | **已证伪（是放大器）** | 9003/9005/9006-250ms 首丢包前 NACK=0 或极早窗口无 NACK，RTT 先从 14–46 ms 升到 71–283 ms、排空占空比已接近 100%，随后出现 1 包到 19 包 RTP 缺口，NACK 才激增（重复率 ~80%）。 |
 | libnx POSIX `recvmmsg` 能降低每包成本 | **已证伪（9004 明确回归）** | 9004 实测 1.9 fps、RTT 峰值 5.4 s、`recvUs` 均值 361–514 µs/包。根因是 libnx `recvmmsg()` 封装每次批调用做页对齐堆分配 + 全页 `memset` + 序列化/反序列化拷贝 + 释放，8 包批耗时约 2.9 ms。 |
 | 9005 把 poll 线程 prio 提到 38、绑 core 1 就能解决 | **已证伪为“充分条件”（但是有益保留项）** | 9005 真机确认 `prio=38 core=1 mask=0x2` 生效，排空墙钟结构未变，仍会丢包卡顿；保留该调度配置不再盲目升优。 |
 | 9001 式探针原生 `thread_local` 或 `SWITCH-DTLS-DEMUX-UNLOCKED` 可直接用 | **已证伪（崩溃/无画面回归）** | 9001 原生 TLS 首包 Data Abort；此前 `GEMINI_TASK.md` 记录的 DTLS `mSslMutex` 解锁旁路补丁 + 另一组 juice 绑核补丁导致 720p 有声音无画面、1080p 闪退，已全部撤回（其中的 RR 250ms 节流后来又以独立可切换实验验证，结论见上）。 |
+| MMSG32 的 raw fd 解析可以直接 `void*` 声明 `devoptab_list` | **已证实是首包崩溃缺陷（9008 已修复代码，待上机）** | 9007 两次真机首包即 `Data Abort 0x4A8`：`strcmp` PC `Moonlight+0xe95a24`，X0=`0xd65f03c0aa0303e0`（`mov x0,x3; ret` 机器码）。根因是 `extern void *devoptab_list` 读出了 `devoptab_list[0]` 结构体再按 `device` 索引函数字段；`sys/iosupport.h` 实为 `const devoptab_t*[]`。 |
+| 内核 `udp_rx_buf_size` 池上限（上游 1 MiB vs 我们默认 `0xA500`）决定微突发/抢占下是否溢出 | **未证实疗效（代码差异已核实）** | 上游 `XITRIX/borealis f1d672b9` `switch_wrapper.c:30-127` 用 1 MiB→512 KiB→256 KiB + 4 socket loopback `udpProbe` 初始化 `udp_rx_buf_size`；我们 Borealis `ecd896f0` 保持默认 `0xA500`（42,240 B），`sb_efficiency=8`。libjuice 虽 `setsockopt(SO_RCVBUF,1MiB)` 且 `getsockopt` 回 1 MiB，上游注释指出 cap 回读值不代表底层 backing 足够。需独立单变量 A/B，不在 MMSG 轮顺带改。 |
+| 收包循环内每轮 `poll()` IPC 与逐包同步 `agent_conn_recv` 链压缩排空窗口 | **已核实的架构差异（对卡顿贡献占比未分离）** | 上游 Limelight `VideoStream` 阻塞 socket + `SO_RCVTIMEO=100ms`，`useSelect=false` 排空时不插 `poll()`，循环内只做可选 AES-GCM 与 O(1) `RtpvAddPacket`，满帧队列（15）非阻塞拒绝不反压收包；我们 libjuice 非阻塞 `poll()` + 每包 `agent_conn_recv`。MMSG 批收摊薄了 `bsdRecv` IPC，但 `poll` 与批内 `agentRecv` 仍在，可用 RX3 `agentRecvUs`/`pollWaitUs` 量化。 |
 
 ### 3.2 根因链条（当前模型）
 
@@ -94,6 +97,23 @@ Wi-Fi/路由器 → Horizon bsd 服务（sysmodule，socket 队列在服务端�
   - 排空循环保持“读到 EAGAIN（`n<=0`）或累计 1000 包”的原公平语义，立即回到 `poll()`。预期 `mmsgIpcUs` 单批墙钟若仍在几百微秒级，但平均一批有 16–32 包，则摊销每包 IPC 墙钟降到 **10–30 µs/包**量级，32 包一轮排空只需亚毫秒到几毫秒，队列不再有机会累积到 1000 包顶格与 759 KB 积压。
   - 安全兜底：非 `LEVELUP_RX_PROFILE` 构建（OFF 普通包）恒走原逐包路径；SD 放 `rx-single.flag` 可在同一二进制内切回旧路径；运行时解析异常或打包/raw fd 解析失败自动停用 MMSG 并回退旧 `recvfrom` 循环，绝不调用 `agent_conn_fail` 把临时收包错误升级为 ICE 断开。
 
+### 3.4 9007 首包崩溃根因与上游 Moonlight-Switch 30M+ 不卡对照（2026-12-25 补充）
+
+1. **9007 为什么一进游戏就报错退出（已证实）**：两份 Atmosphère 报告（Module Id `34924ab9...` = 9007 Build ID）都在 `conn_poll_process_udp` 的 raw-fd 辅助函数里调 `strcmp` 时 Data Abort（PC `Moonlight+0xe95a24` = `strcmp+0x24` 的 `ldr x2,[x0],#8`），`X0=0xd65f03c0aa0303e0` 恰为函数入口机器码 `aa0303e0 d65f03c0`。原因是补丁写了 `extern void *devoptab_list;` 再 `((void**)devoptab_list)[h->device]`：先把指针数组首元素 `devoptab_list[0]`（一个 `devoptab_t*` 结构体地址）读成了 `void*`，再在这个结构体里按 `device` 下标取函数字段指针，又把函数指针当字符串首字段地址解引用得到机器码。libnx 真正的 `_socketGetFd`（ELF `0xdc46f0`）与 `sys/iosupport.h:78` 均为 `const devoptab_t *devoptab_list[]`，通过数组基址直接索引一次即得 `devoptab_t*`，再 `ldr [x0]` 取 `->name`。9008 直接 `#include <sys/iosupport.h>` 使用官方 `__handle`/`__get_handle`/`devoptab_list`/`STD_MAX`，消除了手写 ABI 与类型声明。9007 在第一个入向包（ICE 检查包）就死，因此 9007 的 `bsdRecvMMsg` 从未成功返回过媒体批，之前基于 9007 吞吐的任何推断都不成立。
+2. **上游 Moonlight-Switch 接收方式与本项目的差异**（上游基线：`XITRIX/Moonlight-Switch` `5a53717d001ef2d42b1fc67911e59cb5956e6e7e`，子模块 `moonlight-common-c` `0f8d8f8a8ea174920790dfd46185483ccbe87a3a`）：
+
+| 维度 | 上游 Moonlight-Switch | LevelUp-NX（9008） | 证据位置与结论属性 |
+|---|---|---|---|
+| 收包调用 | 每包一次 `recvfrom`，无 mmsg 批收 | MMSG32 `bsdRecvMMsg`（≤32 包/IPC，`rx-single.flag` 切回逐包） | 上游 `VideoStream.c:85-247`；代码事实 |
+| 内核缓冲池 `udp_rx_buf_size` | **1 MiB → 512 KiB → 256 KiB** 候选 + 4 socket loopback `udpProbe` 实测降级（XITRIX/borealis `f1d672b9`） | 默认 **`0xA500`（42,240 B）** 未改（Borealis `ecd896f0`，`sb_efficiency=8`）；libjuice `SO_RCVBUF` 请求 1 MiB | 上游注释明确“服务可接受更大 cap 但底层 backing 未必够”；代码差异已核实，对本项目疗效**未证实** |
+| socket 阻塞与 `poll` | 阻塞 + `SO_RCVTIMEO=100ms`，正常 `useSelect=false` 排空不插 `poll()` | 非阻塞 FIONBIO + 每轮 `poll()` 同步 IPC | `PlatformSockets.c:186-236,296-301`、`udp.c:86-90`、`conn_poll.c`；代码事实 |
+| 循环内每包工作 | 可选 AES-GCM + O(1) `RtpvAddPacket` 链表入队 | `agent_conn_recv`（ICE/DTLS/SRTP/libdatachannel 链）同步跑在收包循环 | 代码事实；耗时占比看 `[RX3] agentRecvUs` |
+| 收包优先级/核 | pthread 默认 `0x3B`(59)，ideal core=core 1（保留全 mask） | juice poll `prio=0x26`(38)，独占绑 core 1 | `PlatformStuff.c:88-90,114-117`；我们配置已比上游更激进 |
+| 解码解耦/反压 | 独立 `VideoDec`；`decodeUnitQueue` 容量 15，满即非阻塞拒绝并清队列请求 IDR | WebRTC 回调 + 自研 jitter/AV 队列 | `VideoDepacketizer.c:90,533-563`；上游模型不反压 `VideoRecv` |
+
+   - **为什么上游纯逐包 `recvfrom` 也能 30M+ 不卡**：上游把「单包 IPC 之外的杂务」（每轮 `poll` IPC、循环内 ICE/SRTP 处理链）拿掉了，并用 **1 MiB 内核缓冲池**吸收关键帧突发与几十毫秒级的线程抢占抖动。单看 280 µs/包，纯逐包上限约 3570 pkt/s，30 Mbps（~3300 pkt/s）已占 ~92%，上游之所以能站住，靠的是突发不溢出 + 循环内工作极短，而不是它的 `recvfrom` 本身比 280 µs 快。
+   - **本项目下一步含义**：9008 先让 MMSG32 真正跑起来验证批收摊薄效果；若批收摊销已很低但仍丢包，则优先单变量测试上游 `udp_rx_buf_size` 大缓冲池方案（移植 `f1d672b9` 思路时须保留 XITRIX/borealis Apache-2.0 版权/许可证声明并注明基点 commit `f1d672b9d9bb644feddd230ce4313abfd8f49484`，只参考接口流程并独立实现或按许可证保留声明），不要再去盲目提高线程优先级。
+
 ---
 
 ## 4. 各轮实验与证据总表
@@ -108,7 +128,8 @@ Wi-Fi/路由器 → Horizon bsd 服务（sysmodule，socket 队列在服务端�
 | `v0.4.9005` | `3dc829d` + 回滚 `eabb2e7`，合并 #26 `e9f6315` | 回滚逐包收；poll prio=38、core=1（mask 0x2） | 首高码率两窗 26.54/27.12 Mbps（recv 均值 324/312 µs，RR ~74/s），RTT 139→283 ms，无 NACK 下首 19 包缺口；后六窗平均 23.48 Mbps、28.1 解码 fps | 调度提优单独不足以解决；`recvUs` 空读耗时不降 |
 | `v0.4.9006` 250 ms 版 | 本地 `build/n6` `dae7906`（未推送），交付于 `dist/rx-test/9006-250ms/` | 视频 RR/REMB 250 ms 共享门控（`rtcp-legacy.flag` 切 A）；RX4/BSD 测量 | **本轮真机已测 B**：RR 实发 **3.76–3.96/s**，`recvSolo` 均值 251–289 µs 且占 97–99% 包数；首丢包前 RTT 262 ms、首 `reference broken` 于 23:29:58.904；`recvUs` 均值仍 259–308 µs，poll CPU ~5%；多次 PLI/FIR（退出前 pli=16），`avq drop/pskip` 持续上涨 | **证伪 RR 频率主因说**；坐实逐包 `bsdRecvFrom` IPC 墙钟排空瓶颈与 AV 队列丢/跳帧现象 |
 | `v0.4.9006` 另一同名版 | 本地 `build/rx9006`（未推送） | ~400 ms 定时反馈 | 与 250 ms 版同名不同哈希，不可混用 | 交接时标明区分，不作为基线 |
-| `v0.4.9007` | `a31d62e`（本地 tag `v0.4.9007`），分支 `perf/rx-zerocopy-mmsg-9007`，[PR #28](https://github.com/John-L-CN/levelup-switch/pull/28) | **零分配直调 `bsdRecvMMsg` 最多 32 包/IPC**（同二进制 `rx-single.flag` A/B），基线回 `origin/main` `f149835` 不带未合并的 250 ms 门控 | **待真机验证** | 验证假设：将单次同步 IPC 摊销到最多 32 包，把排空能力从 ~3000 pkt/s 提升一个数量级以上，消除首丢包前队列累积 |
+| `v0.4.9007` | `a31d62e`（本地 tag `v0.4.9007`），分支 `perf/rx-zerocopy-mmsg-9007`，[PR #28](https://github.com/John-L-CN/levelup-switch/pull/28)（main 合并 `e0497ee`） | **零分配直调 `bsdRecvMMsg` 最多 32 包/IPC**（同二进制 `rx-single.flag` A/B），基线回 `origin/main` `f149835` 不带未合并的 250 ms 门控 | **真机失败（未收到任何媒体包）**：两次进游戏首包 Data Abort `0x4A8`，Build ID `34924ab9...` 匹配；PC `strcmp`（`+0xe95a24`），LR `conn_poll_process_udp`（`+0xd3f278`），X0=`0xd65f03c0aa0303e0`；日志停在 ICE `checking`，`mediaPkts=0` | 补丁自身 `devoptab_list` 声明错为单指针导致 `strcmp` 读函数指令字节崩溃；MMSG32 吞吐假设**完全未被检验**，9007 包禁用 |
+| `v0.4.9008` | `bca5a37`（本地 tag `v0.4.9008`），分支 `fix/rx-mmsg-devoptab-9008`，[PR #29](https://github.com/John-L-CN/levelup-switch/pull/29) | 单变量修 `switch_rx_raw_bsd_fd`：改用 `sys/iosupport.h` 官方 `__handle`/`__get_handle`/`devoptab_list[]`/`STD_MAX` 直接索引；其余 MMSG32 设计与 9007 相同 | **已编译完成主机/静态核验，待真机验证**（ON Build ID `68fad779b76d4230a0d5a98be0d686fd049337c7`，NRO SHA-256 `88448d8fe69e4675...`） | 先验证不再首包崩溃进得去游戏，再按 MMSG32 ON/OFF A/B 看摊销 IPC、`agentRecv`、丢包与呈现 |
 
 ---
 
@@ -206,10 +227,11 @@ python scripts/ci/collect_release.py v0.4.9007 build/ON ../../dist/rx-test/9007-
 
 ---
 
-## 7. 如果 9007 真机仍未达标：下一轮决策树（按证据选，不乱叠加）
+## 7. 9008 真机判读与下一轮决策树（按证据选，不乱叠加）
 
 拿到新日志后先跑两个离线脚本，并按下表定位（详细 A/B 方法见 `docs/rx-round-handoff.md`）：
 
+0. **先看能否进游戏且版本正确**：`[BOOT] version=0.4.9008`；若仍崩溃，保留崩溃报告（核对 Module Id 为 9008 Build ID）与未截断 `levelup.log`，先用同包 `rx-single.flag` 切回逐包或回退 9005，不在崩溃基线上叠加改动。
 1. **先看 MMSG32 是否真的生效**：`mmsg_init_modes` 是否为 `[1]`、`[RX4] mmsgMode` 是否为 `1`、`mmsg_pkts_per_ipc_avg` 是否显著大于 1（高负载下预期 10–32）。
    - 若 `mmsg_init_modes` 为 `[0]`：检查 SD 上是否误留了 `rx-single.flag` 或路径不对。
 2. **看摊销每包 IPC 墙钟是否下降**：`mmsg_ipc_avg_us / mmsg_pkts_per_ipc_avg`（同时 `[RX3] recv_avg_us` 就是摊销每包均值）。
@@ -222,6 +244,8 @@ python scripts/ci/collect_release.py v0.4.9007 build/ON ../../dist/rx-test/9007-
      - 若大批 `bsdRecvMMsg` 单次 IPC 耗时异常长：考虑一次 `poll` 唤醒只取 1 批固定小批量（如 `vlen=8`）对比 `vlen=32`，或在局域网固定包长/固定节奏 UDP 基准（无反馈/模拟反馈/完整 WebRTC 三组）测出 Horizon `bsd` 的批大小—延迟曲线。
 3. **回退纪律**：任何实验出现闪退、黑屏/有声音无画面、音频持续 PLC/trim、输入延迟明显恶化或服务端码率被压低，立即停用该实验（用同包 `rx-single.flag` 或拷回 9005/正式 0.4.22），保留原始日志与匹配 ELF，先写交接文档记录失败证据再做下一轮，不要在坏基线上继续叠补丁。
 
+- **若摊销每包 IPC 已低但仍有首丢/RTT 抬升/丢包**：优先检查 `udp_rx_buf_size` 内核缓冲池差异（上游 1 MiB 池 vs 本机 `0xA500`）作为 9009 单变量候选，并同时核对 `[RX3] agentRecvUs`（批内逐包 `agent_conn_recv` 耗时）与 `pollWaitUs`。若 `agentRecvUs` 高，说明批内处理链本身占了排空间隙，应先针对批内处理或批大小单变量优化，而非再叠 NACK/优先级改动。
+
 ---
 
 ## 8. 产物、证据与隐私位置索引（本机）
@@ -231,20 +255,24 @@ python scripts/ci/collect_release.py v0.4.9007 build/ON ../../dist/rx-test/9007-
   - `docs/rx-round-handoff.md`（滚动交接与铁律）
   - `docs/rx-diagnostics-9003-9005.md`（9003–9005 原始交接记录）
 - 本地测试与真机证据（不入 Git，勿外传）：
-  - `Switch/dist/rx-test/`：9001–9007 各轮 `.nro`（注意同名 9006）、`9006-250ms/` 目录（含 250 ms 包、说明与逐轮记录）、`9007-mmsg32/`（本轮包、符号 ELF 与核验 json）、`RX-ROUNDS.md`（本地逐轮追加记录）。
+  - `Switch/dist/rx-test/`：9001–9007 各轮 `.nro`（注意同名 9006）、`9006-250ms/` 目录（含 250 ms 包、说明与逐轮记录）、`9007-mmsg32/`（9007 崩溃包留档，勿再测试）、`9008-mmsg-devop-fix/`（9008 首选包、`symbols-v0.4.9008/` 符号 ELF、`verification.json` 与说明）、`RX-ROUNDS.md`（本地逐轮追加记录）。
   - `E:\AICode\lianzidashi\levelup\handoff-9003\`：
     - 原始任务书与历史 CSV/ELF/PR 草稿；
     - `9006-250ms-run1.log`（本轮用户提供的 9006 B/250ms 原始日志持久副本，83,413 B，2026-12-24 23:28:53–23:32:01）；
-    - `9006-250ms-mmsg-windows.csv`、`9006-250ms-rx.csv`（本轮离线分析输出）；
+    - `9006-250ms-mmsg-windows.csv`、`9006-250ms-rx.csv`（9006 离线分析输出）；
+    - 9007 崩溃证据持久副本：`levelup-latest-error.log`（14,243 B）、Atmosphère 报告 `01798215174_05fcc94744bbb000.log` 与 `01798215158_05fcc94744bbb000.log`，及 `9007-error-windows.csv` / `9007-error-mmsg.csv`；
     - `9003-run1.log`、`9004-run1.log`、`9005-log9-rx.csv` 等既往真机证据。
   - 独立构建与依赖目录（本机）：
     - 9005 依赖源：`E:\AICode\lianzidashi\levelup\Switch-9005-deps`（9005 已打补丁 libjuice 源码与静态库）
     - 9007 独立依赖：`E:\AICode\lianzidashi\levelup\Switch-9007-deps`（重编了含 MMSG32 的 `libjuice.a`）
-    - 9007 独立 worktree：`E:\AICode\lianzidashi\levelup\Switch-9007-work`（分支 `perf/rx-zerocopy-mmsg-9007`，本地 tag `v0.4.9007`；PR 合并后 worktree 可按 GitHub Flow 清理，文档已入库不会丢）
+    - 9007 独立 worktree：`E:\AICode\lianzidashi\levelup\Switch-9007-work`（分支 `perf/rx-zerocopy-mmsg-9007`，本地 tag `v0.4.9007`）
+    - 9008 独立依赖：`E:\AICode\lianzidashi\levelup\Switch-9008-deps`（复制自 9005，重编了修好 `devoptab_list` 的 MMSG32 `libjuice.a`）
+    - 9008 独立 worktree：`E:\AICode\lianzidashi\levelup\Switch-9008-work`（分支 `fix/rx-mmsg-devoptab-9008`，本地 tag `v0.4.9008` 在源码 commit `bca5a37`）
 
 ## 9. 开源来源与许可证说明
 
 - `libjuice`（收包循环所在依赖）：`https://github.com/paullouisageneau/libjuice`，基点 commit `b89c792e3612faf2f12cf35bcc56857313a06be3`，许可证 **MPL-2.0**（各源文件保留原 MPL-2.0 头与链接）。本项目通过 `scripts/switch1/patch_webrtc_deps.py` 在构建源码阶段应用幂等补丁，保留所有原版权与许可证声明。
 - `libdatachannel`：`https://github.com/paullouisageneau/libdatachannel`，基点 `2afeedc70878043bcd59d2d726e1476824f687c3`，许可证 MPL-2.0（本轮未改）。
+- 上游参考对照（9008 仅阅读核对、未复制其源码进本项目）：`XITRIX/Moonlight-Switch`（`https://github.com/XITRIX/Moonlight-Switch`，参考 commit `5a53717d001ef2d42b1fc67911e59cb5956e6e7e`）、`moonlight-common-c`（`https://github.com/moonlight-stream/moonlight-common-c`，commit `0f8d8f8a8ea174920790dfd46185483ccbe87a3a`，许可证 **GPLv3**，见 `LICENSE.txt`）、`XITRIX/borealis`（`https://github.com/XITRIX/borealis`，commit `f1d672b9d9bb644feddd230ce4313abfd8f49484` 的 `switch_wrapper.c`，许可证 **Apache-2.0**，版权归 natinusala / WerWolv / p-sam 等原作者）。后续若移植 `socketInitializeLargeUdp` 代码须遵守 Apache-2.0 保留版权与许可证声明并注明修改。
 - `libnx`：`https://github.com/switchbrew/libnx`（服务接口 `bsdRecvMMsg`、BSD 错误码语义、`_socketGetFd`/`bsd` 行为参照；不同文件采用 libnx ISC 或 newlib BSD-3-Clause 声明，详见各上游文件头），`devkitPro libsysbase`（devoptab 句柄表符号）。`rx_mmsg_wire.h` 为按观测到的线格式独立实现的纯 C 编解码器，未复制上游函数体代码，并在文件头注明参考来源与格式规格。
 - Borealis：`https://github.com/XITRIX/borealis`（Apache-2.0，`switch_wrapper.c` 的 socket 配置读取仅作事实核对，未修改子模块）。
