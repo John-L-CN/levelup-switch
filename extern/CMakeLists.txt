@@ -37,6 +37,27 @@ if (PLATFORM_SWITCH)
     else ()
         message(WARNING "borealis audio hook & dpad fix skipped: target files not found")
     endif ()
+
+    # Upstream XITRIX Moonlight-Switch large UDP receive pool (1 MiB/512 KiB/256 KiB
+    # probe-verified in switch_wrapper.c userAppInit). Required single-variable
+    # hypothesis for 9009; fail configure loudly if the anchor no longer matches.
+    set(_levelup_borealis_wrapper
+        "${CMAKE_CURRENT_SOURCE_DIR}/borealis/library/lib/platforms/switch/switch_wrapper.c")
+    if (EXISTS "${_levelup_borealis_wrapper}")
+        execute_process(
+            COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/patch_borealis_udp_pool.py"
+                    "${_levelup_borealis_wrapper}"
+            RESULT_VARIABLE _levelup_borealis_udp_pool_rc
+            OUTPUT_VARIABLE _levelup_borealis_udp_pool_out
+            ERROR_VARIABLE _levelup_borealis_udp_pool_err)
+        string(STRIP "${_levelup_borealis_udp_pool_out}" _levelup_borealis_udp_pool_out)
+        message(STATUS "borealis large UDP pool: ${_levelup_borealis_udp_pool_out}${_levelup_borealis_udp_pool_err}")
+        if (NOT _levelup_borealis_udp_pool_rc EQUAL 0)
+            message(FATAL_ERROR "patch_borealis_udp_pool.py failed rc=${_levelup_borealis_udp_pool_rc}")
+        endif ()
+    else ()
+        message(FATAL_ERROR "borealis switch_wrapper.c not found for large UDP pool patch")
+    endif ()
 endif ()
 
 add_subdirectory(borealis/library)

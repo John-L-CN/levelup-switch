@@ -2313,27 +2313,30 @@ def patch_usrsctp(usrsctp_dir: Path) -> None:
 
 
 def patch_libjuice_rx_mmsg(juice_dir: Path) -> None:
-    """Zero-allocation direct bsdRecvMMsg(32) receive loop for RX probe builds.
+    """Zero-allocation direct bsdRecvMMsg(32) receive loop for RX probe builds (9009 v3).
 
-    9006-250ms showed that per-packet recvfrom costs ~280 us of wall time with the
-    poll thread only using ~5% CPU (blocked in sessionmgr/bsd IPC), capping drain
-    at ~3000-3200 pkt/s while fion/queue grows to 1000-packet rounds. libnx's POSIX
-    recvmmsg() wrapper regressed in 9004 because it allocated, page-rounded and
-    memset a fresh wire buffer, serialized 8 mmsghdrs and freed it every 8 packets.
+    Same wire format and batch size as 9007/9008, with three reliability fixes:
+    1. Raw BSD socket fd lookup uses official sys/iosupport.h __handle,
+       __get_handle(), devoptab_list[] (const devoptab_t*[], STD_MAX=35 slots)
+       indexed directly by handle->device (never declaring devoptab_list as a
+       single void*).
+    2. bsdRecvMMsg n<0 is only treated as end-of-drain when converted errno is
+       EAGAIN/EWOULDBLOCK. Any real BSD error disables MMSG for this socket,
+       emits runtime MMSG_MODE=0 (so [RX4] mmsgMode reflects actual mode), and
+       runs the legacy recvfrom loop in the SAME poll round. Parse/pack/raw-fd
+       failures do the same. A 64-round POLLIN no-delivery watchdog also disables
+       MMSG so MMSG can never strand the session at WaitingFirstFrame.
+    3. Payload length uses rx_mmsg_effective_data_len(dataLen, msgLen) so a
+       server that updates only one length field never leaves untouched capacity
+       bytes inside the RTP/SRTP payload, and logs ONE first informative batch
+       summary per socket for wire ground-truth verification.
 
-    This patch keeps the 1000-packet fairness cap, poll priority/core mask,
-    NACK/PLI/FIR and RTP path unchanged. It calls libnx's bsdRecvMMsg() directly
-    with one persistent 4 KiB-aligned wire buffer per conn_impl_t (up to 32
-    datagrams per single session attach + svcSendSyncRequest) and pure-C header
-    pack/parse helpers from app/src/levelup/rx_mmsg_wire.h. Only probe builds
-    (weak switch_rx_probe != NULL) take this branch by default; release OFF
-    builds and builds with sdmc:/switch/levelup-nx/rx-single.flag present use the
-    legacy per-packet recvfrom loop in the same binary for A/B comparison.
+    Apply on a clean libjuice tree (after patch_libjuice, patch_libjuice_rx_probe,
+    patch_libjuice_rx_sched) — main() already calls them in that order. To rebuild
+    an already-MMSG32-patched deps tree, re-copy clean libjuice sources first so
+    the function never performs a partial in-place edit.
     """
     conn_poll = juice_dir / "src/conn_poll.c"
-    # Copy the single-source pure C wire header next to conn_poll.c (src is on
-    # libjuice's include path, so no extra -I flags are needed) before checking
-    # the idempotency sentinel so header updates still propagate on re-run.
     repo_root = Path(__file__).resolve().parents[2]
     wire_src = repo_root / "app/src/levelup/rx_mmsg_wire.h"
     wire_dst = juice_dir / "src/rx_mmsg_wire.h"
@@ -2344,46 +2347,17 @@ def patch_libjuice_rx_mmsg(juice_dir: Path) -> None:
     else:
         print("[skip] libjuice rx_mmsg_wire.h already up to date")
 
-    helper_fn_c = """static int switch_rx_raw_bsd_fd(socket_t posixSock) {
-	const int fd = (int)posixSock;
-	if (fd < 0 || fd > 0x3ff)
-		return -1;
-	__handle *h = __get_handle(fd);
-	if (!h || !h->fileStruct || h->device >= (unsigned)STD_MAX)
-		return -1;
-	// libsysbase sys/iosupport.h: devoptab_list is const devoptab_t*[] (STD_MAX=35
-	// slots), indexed directly by handle->device, identical to _socketGetFd.
-	// Declaring it as "void *devoptab_list" dereferences slot 0 and then
-	// indexes into that devoptab_t's function pointers -> strcmp on code bytes.
-	const devoptab_t *devop = devoptab_list[h->device];
-	if (!devop || !devop->name || strcmp(devop->name, "soc") != 0)
-		return -1;
-	return *(const int *)h->fileStruct;
-}"""
-
+    sentinel = "SWITCH-RX-MMSG32-NO-STALL"
     text = read_text(conn_poll)
-    if "SWITCH-RX-MMSG32-DEVOP-FIX" in text:
-        # Keep the copied wire header fresh even when the C patch is already applied.
-        print("[skip] libjuice conn_poll.c MMSG32 devoptab fix: already patched")
+    if sentinel in text:
+        print("[skip] libjuice conn_poll.c MMSG32 NO-STALL v3: already patched")
         return
     if "SWITCH-RX-MMSG32" in text:
-        # In-place upgrade from 9007's buggy MMSG32 helper (declared devoptab_list
-        # as a single void* variable instead of the pointer array it really is).
-        old_inc = "extern void *__get_handle(int fd);\nextern void *devoptab_list;\n"
-        new_inc = (
-            "#include <sys/iosupport.h>\n"
-            "// SWITCH-RX-MMSG32-DEVOP-FIX: devoptab_list is const devoptab_t*[], not a single pointer\n"
+        raise RuntimeError(
+            "[FAIL] patch_libjuice_rx_mmsg refuses partial upgrade of an already-MMSG32 "
+            "conn_poll.c; restore clean libjuice source and run patch_libjuice + rx_probe + "
+            "rx_sched + rx_mmsg (or libjuice main chain) cleanly"
         )
-        replace_once(
-            conn_poll, old_inc, new_inc,
-            "SWITCH-RX-MMSG32-DEVOP-FIX", "libjuice MMSG32 devoptab include",
-        )
-        text = read_text(conn_poll)
-        old_helper_start = text.index("static int switch_rx_raw_bsd_fd(socket_t posixSock) {")
-        old_helper_end = text.index("\n}\n", old_helper_start) + 3
-        write_text(conn_poll, text[:old_helper_start] + helper_fn_c + text[old_helper_end:])
-        print("[ok]   libjuice conn_poll.c MMSG32 devoptab array fix upgraded")
-        return
     if "SWITCH-RX-PROBE" not in text:
         raise RuntimeError("[FAIL] patch_libjuice_rx_mmsg requires patch_libjuice_rx_probe first")
 
@@ -2396,11 +2370,11 @@ def patch_libjuice_rx_mmsg(juice_dir: Path) -> None:
         "\n\n#if defined(__SWITCH__)\n"
         "// SWITCH-RX-MMSG32-INC: direct bsdRecvMMsg service call without libnx heap churn\n"
         "#include <switch/services/bsd.h>\n"
+        "#include <sys/iosupport.h>\n"
         "#include <malloc.h>\n"
         "#include <stdio.h>\n"
         "#include <stdlib.h>\n"
         "#include \"rx_mmsg_wire.h\"\n"
-        "#include <sys/iosupport.h>\n"
         "// SWITCH-RX-MMSG32-DEVOP-FIX: devoptab_list is const devoptab_t*[], not a single pointer\n"
         "extern int _convert_errno(int bsdErrno);\n"
         "#endif"
@@ -2419,8 +2393,10 @@ def patch_libjuice_rx_mmsg(juice_dir: Path) -> None:
         "\tint send_ds;\n"
         "\ttimestamp_t next_timestamp;\n"
         "#if defined(__SWITCH__)\n"
-        "\tvoid *switch_rx_wire;   // SWITCH-RX-MMSG32 per-socket wire buffer\n"
-        "\tint switch_rx_mmsg;     // 1=MMSG32, 0=legacy single recvfrom\n"
+        "\tvoid *switch_rx_wire;          // SWITCH-RX-MMSG32 per-socket wire buffer\n"
+        "\tint switch_rx_mmsg;            // 1=MMSG32 active, 0=legacy single recvfrom\n"
+        "\tint switch_rx_empty_rounds;    // consecutive POLLIN rounds with 0 delivered pkts\n"
+        "\tint switch_rx_first_logged;    // one-shot first-batch log guard per socket\n"
         "#endif\n"
         "} conn_impl_t;"
     )
@@ -2453,7 +2429,7 @@ def patch_libjuice_rx_mmsg(juice_dir: Path) -> None:
         "\t\t} else if (wire) {\n"
         "\t\t\tfree(wire);\n"
         "\t\t}\n"
-        "\t\tJLOG_INFO(\"SWITCH-RX-MMSG32 init enabled=%d wireBytes=%u flag=rx-single.flag\",\n"
+        "\t\tJLOG_INFO(\"SWITCH-RX-MMSG32 init enabled=%d wireBytes=%u flag=rx-single.flag ver=3\",\n"
         "\t\t\tconn_impl->switch_rx_mmsg, (unsigned)RX_MMSG_WIRE_SIZE);\n"
         "\t\tSWITCH_RX_EV(7 /* MMSG_MODE */, switch_rx_now_ns(), (uint64_t)conn_impl->switch_rx_mmsg,\n"
         "\t\t\t(uint64_t)RX_MMSG_WIRE_SIZE, 0);\n"
@@ -2495,14 +2471,37 @@ def patch_libjuice_rx_mmsg(juice_dir: Path) -> None:
     if "SWITCH_RX_EV(3 /* BATCH_BEGIN */" not in old_fn:
         raise RuntimeError("[FAIL] probe-patched conn_poll_process_udp anchor missing")
 
-    helper_c = """#if defined(__SWITCH__)
-// Same lookup as libnx's static _socketGetFd, using sys/iosupport.h's official
-// __handle, __get_handle and devoptab_list[] (called once per <=32-packet IPC,
-// never per packet). No native TLS access.
-""" + helper_fn_c + """
+    helper_c = r'''#if defined(__SWITCH__)
+// SWITCH-RX-MMSG32-NO-STALL: official libsysbase handle/devoptab lookup + safe fallback.
+// Same lookup as libnx's static _socketGetFd: sys/iosupport.h provides __handle,
+// __get_handle() and devoptab_list[] (const devoptab_t*[], STD_MAX=35 slots).
+static int switch_rx_raw_bsd_fd(socket_t posixSock) {
+	const int fd = (int)posixSock;
+	if (fd < 0 || fd > 0x3ff)
+		return -1;
+	__handle *h = __get_handle(fd);
+	if (!h || !h->fileStruct || h->device >= (unsigned)STD_MAX)
+		return -1;
+	const devoptab_t *devop = devoptab_list[h->device];
+	if (!devop || !devop->name || strcmp(devop->name, "soc") != 0)
+		return -1;
+	return *(const int *)h->fileStruct;
+}
+
+// Disable MMSG once for this socket, sync runtime mmsgMode telemetry (event 7),
+// and never call agent_conn_fail for a receive-path self-fallback.
+static void switch_rx_mmsg_disable(conn_impl_t *ci, int reasonCode, int detail) {
+	if (!ci->switch_rx_mmsg)
+		return;
+	ci->switch_rx_mmsg = 0;
+	ci->switch_rx_empty_rounds = 0;
+	JLOG_WARN("SWITCH-RX-MMSG32 disable -> legacy recvfrom reason=%d detail=%d", reasonCode, detail);
+	SWITCH_RX_EV(7 /* MMSG_MODE */, switch_rx_now_ns(), 0u, 0u, (uint64_t)reasonCode);
+}
 #endif
 
-"""
+'''
+
     new_fn_lines = [
         "#if defined(__SWITCH__)",
         "// SWITCH-RX-MMSG32 helper block precedes this function.",
@@ -2530,30 +2529,52 @@ def patch_libjuice_rx_mmsg(juice_dir: Path) -> None:
         "\t\tuint64_t switch_rx_batch_ns = switch_rx_now_ns();",
         "\t\tuint64_t switch_rx_packets = 0;",
         "\t\tint batchHitCap = 0;",
-        "\t\tint fallbackToLegacy = 0;",
+        "\t\tint runLegacy = 1;",
         "\t\tSWITCH_RX_EV(3 /* BATCH_BEGIN */, switch_rx_batch_ns, (uint64_t)conn_impl->udp_sock, 0, 0);",
         "\t\tif (switch_rx_probe != NULL && conn_impl->switch_rx_mmsg && conn_impl->switch_rx_wire) {",
+        "\t\t\trunLegacy = 0;",
         "\t\t\twhile (left > 0) {",
         "\t\t\t\tconst unsigned want = (left < (int)RX_MMSG_MAX_VLEN) ? (unsigned)left : RX_MMSG_MAX_VLEN;",
         "\t\t\t\tif (!rx_mmsg_pack_request((uint8_t *)conn_impl->switch_rx_wire, RX_MMSG_WIRE_SIZE, want)) {",
-        "\t\t\t\t\tconn_impl->switch_rx_mmsg = 0;",
-        "\t\t\t\t\tfallbackToLegacy = (switch_rx_packets == 0);",
+        "\t\t\t\t\tswitch_rx_mmsg_disable(conn_impl, 1, (int)want);",
+        "\t\t\t\t\tret = -SEAGAIN;",
+        "\t\t\t\t\trunLegacy = 1;",
         "\t\t\t\t\tbreak;",
         "\t\t\t\t}",
         "\t\t\t\tconst int rawFd = switch_rx_raw_bsd_fd(conn_impl->udp_sock);",
         "\t\t\t\tif (rawFd < 0) {",
-        "\t\t\t\t\tconn_impl->switch_rx_mmsg = 0;",
-        "\t\t\t\t\tfallbackToLegacy = (switch_rx_packets == 0);",
+        "\t\t\t\t\tswitch_rx_mmsg_disable(conn_impl, 2, rawFd);",
+        "\t\t\t\t\tret = -SEAGAIN;",
+        "\t\t\t\t\trunLegacy = 1;",
         "\t\t\t\t\tbreak;",
         "\t\t\t\t}",
         "\t\t\t\tstruct timespec switch_rx_ts0 = {0, 0};",
         "\t\t\t\tconst uint64_t switch_rx_t0 = switch_rx_now_ns();",
         "\t\t\t\tconst int n = bsdRecvMMsg(rawFd, conn_impl->switch_rx_wire, RX_MMSG_WIRE_SIZE, want, 0, &switch_rx_ts0);",
         "\t\t\t\tconst uint64_t switch_rx_t1 = switch_rx_now_ns();",
-        "\t\t\t\tconst uint64_t switch_rx_bsd_err = (n < 0) ? (uint64_t)_convert_errno(g_bsdErrno) : 0u;",
+        "\t\t\t\tconst int bsdErr = (n < 0) ? g_bsdErrno : 0;",
+        "\t\t\t\tconst int convErr = (n < 0) ? _convert_errno(bsdErr) : 0;",
+        "\t\t\t\tconst uint64_t ev6err = (n < 0) ? (uint64_t)(unsigned)convErr : (n == 0 ? (uint64_t)EAGAIN : 0u);",
         "\t\t\t\tSWITCH_RX_EV(6 /* MMSG_IPC */, switch_rx_t1, (uint64_t)(switch_rx_t1 - switch_rx_t0),",
-        "\t\t\t\t\t(uint64_t)(n > 0 ? n : 0), switch_rx_bsd_err);",
-        "\t\t\t\tif (n <= 0) {",
+        "\t\t\t\t\t(uint64_t)(n > 0 ? n : 0), ev6err);",
+        "\t\t\t\tif (n < 0) {",
+        "\t\t\t\t\tif (convErr == EAGAIN || convErr == EWOULDBLOCK) {",
+        "\t\t\t\t\t\tret = -SEAGAIN;",
+        "\t\t\t\t\t\tSWITCH_RX_EV(4 /* PACKET */, switch_rx_t1, (uint64_t)(switch_rx_t1 - switch_rx_t0), 0,",
+        "\t\t\t\t\t\t\t(uint64_t)(int64_t)-1);",
+        "\t\t\t\t\t\tbreak;",
+        "\t\t\t\t\t}",
+        "\t\t\t\t\tif (!conn_impl->switch_rx_first_logged) {",
+        "\t\t\t\t\t\tconn_impl->switch_rx_first_logged = 1;",
+        "\t\t\t\t\t\tJLOG_WARN(\"SWITCH-RX-MMSG32 first-error ret=%d rawFd=%d want=%u bsdErr=%d convErr=%d\",",
+        "\t\t\t\t\t\t\tn, rawFd, want, bsdErr, convErr);",
+        "\t\t\t\t\t}",
+        "\t\t\t\t\tswitch_rx_mmsg_disable(conn_impl, 3, convErr);",
+        "\t\t\t\t\tret = -SEAGAIN;",
+        "\t\t\t\t\trunLegacy = 1;",
+        "\t\t\t\t\tbreak;",
+        "\t\t\t\t}",
+        "\t\t\t\tif (n == 0) {",
         "\t\t\t\t\tret = -SEAGAIN;",
         "\t\t\t\t\tSWITCH_RX_EV(4 /* PACKET */, switch_rx_t1, (uint64_t)(switch_rx_t1 - switch_rx_t0), 0,",
         "\t\t\t\t\t\t(uint64_t)(int64_t)-1);",
@@ -2562,10 +2583,23 @@ def patch_libjuice_rx_mmsg(juice_dir: Path) -> None:
         "\t\t\t\tstruct rx_mmsg_view views[RX_MMSG_MAX_VLEN];",
         "\t\t\t\tif (rx_mmsg_parse_response((const uint8_t *)conn_impl->switch_rx_wire,",
         "\t\t\t\t\t\tRX_MMSG_WIRE_SIZE, n, views, want) < 0) {",
-        "\t\t\t\t\t// Never kill ICE on a malformed batch; disable MMSG for next round.",
-        "\t\t\t\t\tconn_impl->switch_rx_mmsg = 0;",
+        "\t\t\t\t\tJLOG_WARN(\"SWITCH-RX-MMSG32 parse failed n=%d want=%u (fallback now)\", n, want);",
+        "\t\t\t\t\tswitch_rx_mmsg_disable(conn_impl, 4, n);",
         "\t\t\t\t\tret = -SEAGAIN;",
+        "\t\t\t\t\trunLegacy = 1;",
         "\t\t\t\t\tbreak;",
+        "\t\t\t\t}",
+        "\t\t\t\tif (!conn_impl->switch_rx_first_logged) {",
+        "\t\t\t\t\tconn_impl->switch_rx_first_logged = 1;",
+        "\t\t\t\t\tconst struct rx_mmsg_view *v0 = &views[0];",
+        "\t\t\t\t\tconst uint32_t eff0 = rx_mmsg_effective_data_len(v0->len, v0->msgLen);",
+        "\t\t\t\t\tuint32_t nh0 = 0, dh0 = 0;",
+        "\t\t\t\t\tconst size_t nn = v0->nameLen < 4u ? v0->nameLen : 4u;",
+        "\t\t\t\t\tconst size_t dn = eff0 < 4u ? eff0 : 4u;",
+        "\t\t\t\t\tif (v0->name && nn) memcpy(&nh0, v0->name, nn);",
+        "\t\t\t\t\tif (v0->data && dn) memcpy(&dh0, v0->data, dn);",
+        "\t\t\t\t\tJLOG_INFO(\"SWITCH-RX-MMSG32 first-batch n=%d rawFd=%d want=%u nameLen=%u dLen=%u msgLen=%d effLen=%u nameHex=%08x dataHex=%08x\",",
+        "\t\t\t\t\t\tn, rawFd, want, v0->nameLen, v0->len, (int)v0->msgLen, eff0, nh0, dh0);",
         "\t\t\t\t}",
         "\t\t\t\tleft -= n;",
         "\t\t\t\tmemset(&src, 0, sizeof(src));",
@@ -2573,29 +2607,29 @@ def patch_libjuice_rx_mmsg(juice_dir: Path) -> None:
         "\t\t\t\tint breakBatch = 0;",
         "\t\t\t\tfor (int i = 0; i < n; ++i) {",
         "\t\t\t\t\tconst struct rx_mmsg_view *v = &views[i];",
-        "\t\t\t\t\tif (v->len == 0 || !v->data)",
-        "\t\t\t\t\t\tcontinue; // skip empty datagrams like conn_poll_recv_udp",
-        "\t\t\t\t\tif (v->len > (uint32_t)sizeof(buffer) || v->nameLen > (uint32_t)sizeof(src.addr))",
+        "\t\t\t\t\tconst uint32_t pktLen = rx_mmsg_effective_data_len(v->len, v->msgLen);",
+        "\t\t\t\t\tif (pktLen == 0 || !v->data || !v->name)",
+        "\t\t\t\t\t\tcontinue; // skip empty/missing datagrams like conn_poll_recv_udp",
+        "\t\t\t\t\tif (pktLen > (uint32_t)sizeof(buffer) || v->nameLen > (uint32_t)sizeof(src.addr))",
         "\t\t\t\t\t\tcontinue;",
-        "\t\t\t\t\tmemcpy(buffer, v->data, v->len);",
-        "\t\t\t\t\tif (v->name && v->nameLen > 0)",
-        "\t\t\t\t\t\tmemcpy(&src.addr, v->name, v->nameLen);",
+        "\t\t\t\t\tmemcpy(buffer, v->data, pktLen);",
+        "\t\t\t\t\tmemcpy(&src.addr, v->name, v->nameLen);",
         "\t\t\t\t\tsrc.len = (socklen_t)v->nameLen;",
         "\t\t\t\t\tsrc.socktype = SOCK_DGRAM;",
         "\t\t\t\t\taddr_unmap_inet6_v4mapped((struct sockaddr *)&src.addr, &src.len);",
         "\t\t\t\t\tconst uint64_t switch_rx_p1 = switch_rx_now_ns();",
-        "\t\t\t\t\tconst int ar = agent_conn_recv(agent, buffer, (size_t)v->len, &src);",
+        "\t\t\t\t\tconst int ar = agent_conn_recv(agent, buffer, (size_t)pktLen, &src);",
         "\t\t\t\t\tconst uint64_t switch_rx_p2 = switch_rx_now_ns();",
         "\t\t\t\t\tif (ar != 0) {",
         "\t\t\t\t\t\tSWITCH_RX_EV(4 /* PACKET */, switch_rx_p2, amortizedNs, switch_rx_p2 - switch_rx_p1,",
-        "\t\t\t\t\t\t\t(uint64_t)v->len);",
+        "\t\t\t\t\t\t\t(uint64_t)pktLen);",
         "\t\t\t\t\t\tJLOG_WARN(\"Agent receive failed\");",
         "\t\t\t\t\t\tconn_impl->state = CONN_STATE_FINISHED;",
         "\t\t\t\t\t\tbreakBatch = 1;",
         "\t\t\t\t\t\tbreak;",
         "\t\t\t\t\t}",
         "\t\t\t\t\tSWITCH_RX_EV(4 /* PACKET */, switch_rx_p2, amortizedNs, switch_rx_p2 - switch_rx_p1,",
-        "\t\t\t\t\t\t(uint64_t)v->len);",
+        "\t\t\t\t\t\t(uint64_t)pktLen);",
         "\t\t\t\t\tswitch_rx_packets++;",
         "\t\t\t\t}",
         "\t\t\t\tret = 1;",
@@ -2607,10 +2641,24 @@ def patch_libjuice_rx_mmsg(juice_dir: Path) -> None:
         "\t\t\t\t\tbreak;",
         "\t\t\t\t}",
         "\t\t\t}",
+        "\t\t\tif (conn_impl->switch_rx_mmsg && runLegacy == 0) {",
+        "\t\t\t\tif (switch_rx_packets == 0) {",
+        "\t\t\t\t\tconn_impl->switch_rx_empty_rounds++;",
+        "\t\t\t\t\tif (conn_impl->switch_rx_empty_rounds >= 64) {",
+        "\t\t\t\t\t\t// POLLIN fired 64 consecutive rounds with zero packets delivered",
+        "\t\t\t\t\t\t// by MMSG: never strand WaitingFirstFrame on a stuck MMSG path.",
+        "\t\t\t\t\t\tJLOG_WARN(\"SWITCH-RX-MMSG32 no-delivery watchdog triggered on POLLIN (rounds=%d)\",",
+        "\t\t\t\t\t\t\tconn_impl->switch_rx_empty_rounds);",
+        "\t\t\t\t\t\tswitch_rx_mmsg_disable(conn_impl, 5, conn_impl->switch_rx_empty_rounds);",
+        "\t\t\t\t\t\tret = -SEAGAIN;",
+        "\t\t\t\t\t\trunLegacy = 1;",
+        "\t\t\t\t\t}",
+        "\t\t\t\t} else {",
+        "\t\t\t\t\tconn_impl->switch_rx_empty_rounds = 0;",
+        "\t\t\t\t}",
+        "\t\t\t}",
         "\t\t}",
-        "\t\tif (!fallbackToLegacy && conn_impl->switch_rx_mmsg && conn_impl->switch_rx_wire && switch_rx_probe != NULL) {",
-        "\t\t\t// MMSG round completed (drained to EAGAIN, hit 1000 cap, or self-disabled after work).",
-        "\t\t} else {",
+        "\t\tif (runLegacy) {",
         "#endif",
         "\t\twhile (left--) {",
         "#if defined(__SWITCH__)",
@@ -2633,7 +2681,7 @@ def patch_libjuice_rx_mmsg(juice_dir: Path) -> None:
         "#if defined(__SWITCH__)",
         "\t\t\t\tuint64_t switch_rx_t2 = switch_rx_now_ns();",
         "\t\t\t\tSWITCH_RX_EV(4 /* PACKET */, switch_rx_t2, switch_rx_t1 - switch_rx_t0,",
-        "\t\t\t\t\t\t\t switch_rx_t2 - switch_rx_t1, (uint64_t)(int64_t)ret);",
+        "\t\t\t\t\t\t\t switch_rx_t2 - switch_rx_t1, (uint64_t)ret);",
         "#endif",
         "\t\t\t\tJLOG_WARN(\"Agent receive failed\");",
         "\t\t\t\tconn_impl->state = CONN_STATE_FINISHED;",
@@ -2687,8 +2735,7 @@ def patch_libjuice_rx_mmsg(juice_dir: Path) -> None:
     ]
     new_block = helper_c + "\n".join(new_fn_lines)
     write_text(conn_poll, process_text[:start] + new_block + process_text[end:])
-    print("[ok]   libjuice conn_poll.c MMSG32 receive loop")
-
+    print("[ok]   libjuice conn_poll.c MMSG32 NO-STALL v3 receive loop")
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)

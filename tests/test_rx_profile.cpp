@@ -118,6 +118,12 @@ int main() {
         assert(rd32(wire.data() + 1) == RX_MMSG_NAME_CAP);
         assert(rd32(wire.data() + 5 + RX_MMSG_NAME_CAP) == 1);
         assert(rd64(wire.data() + 9 + RX_MMSG_NAME_CAP) == RX_MMSG_IOV_CAP);
+        assert(rx_mmsg_effective_data_len(1180, 1180) == 1180);
+        assert(rx_mmsg_effective_data_len(4096, 1180) == 1180);
+        assert(rx_mmsg_effective_data_len(1180, 4096) == 1180);
+        assert(rx_mmsg_effective_data_len(4096, 0) == 4096);
+        assert(rx_mmsg_effective_data_len(1180, 0) == 1180);
+        assert(rx_mmsg_effective_data_len(0, 4096) == 0);
 
         // Build a synthetic response: mix IPv4(16B)/IPv6(28B) addresses, packet
         // lengths, a zero-length datagram, multi-iov and ancillary control bytes.

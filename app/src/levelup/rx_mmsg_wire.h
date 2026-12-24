@@ -159,6 +159,16 @@ static inline int rx_mmsg_parse_response(const uint8_t *buf, size_t bufSize, int
     return count;
 }
 
+// Pick the actual datagram byte count when a server writes back only iov dataLen
+// or only trailing msg_len (leaving the other field at our initial capacity).
+// Never let a 0 msg_len zero out a positive payload length (RTP/STUN/DTLS datagrams
+// are non-empty); real empty datagrams with dataLen == 0 stay 0 and are skipped.
+static inline uint32_t rx_mmsg_effective_data_len(uint32_t dataLen, int32_t msgLen) {
+    if (msgLen > 0 && (uint32_t)msgLen < dataLen)
+        return (uint32_t)msgLen;
+    return dataLen;
+}
+
 #ifdef __cplusplus
 } // extern "C"
 #endif
