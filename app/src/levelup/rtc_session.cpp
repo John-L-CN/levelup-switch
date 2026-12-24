@@ -427,16 +427,25 @@ class LevelUpRtcpHandler final : public rtc::RtcpReceivingSession {
         }
 
         const int64_t nowMs = unixMillisNow();
+        uint64_t batchBytes = 0;
+        uint64_t batchPkts = 0;
         {
             std::lock_guard seqLock(m_seqMu);
             for (const auto& m : binaryMsgs) {
                 if (!m || m->type != rtc::Message::Binary || m->size() < sizeof(rtc::RtpHeader)) {
                     continue;
                 }
-                m_bytesRecv.fetch_add(m->size());
+                batchBytes += m->size();
+                batchPkts++;
                 const auto* rtp = reinterpret_cast<const rtc::RtpHeader*>(m->data());
                 recordSeqAndJitterLocked(rtp->seqNumber(), rtp->timestamp(), nowMs);
             }
+        }
+        if (batchBytes > 0) {
+            m_bytesRecv.fetch_add(batchBytes, std::memory_order_relaxed);
+        }
+        if (batchPkts > 0) {
+            m_packetsRecv.fetch_add(batchPkts, std::memory_order_relaxed);
         }
 
         messages.swap(binaryMsgs);
@@ -458,7 +467,7 @@ class LevelUpRtcpHandler final : public rtc::RtcpReceivingSession {
                     m_lastSrNtp = sr->ntpTimestamp();
                     m_lastSrRecvMs = nowMs;
                 }
-                sendRrAndRemb(send);
+                sendRrAndRemb(send, 250);
             }
         }
     }
@@ -499,7 +508,7 @@ class LevelUpRtcpHandler final : public rtc::RtcpReceivingSession {
                 " pli=" + std::to_string(pli) + " fir=" + std::to_string(fir));
     }
 
-    void sendRrAndRemb(const rtc::message_callback& sendOverride = nullptr) {
+    void sendRrAndRemb(const rtc::message_callback& sendOverride = nullptr, int64_t minIntervalMs = 0) {
         auto send = sendOverride ? sendOverride : copySendCb();
         const uint32_t ssrc = m_videoSsrc.load();
         if (!send || ssrc == 0) {
@@ -518,6 +527,11 @@ class LevelUpRtcpHandler final : public rtc::RtcpReceivingSession {
             if (!m_seqInit) {
                 return;
             }
+            const int64_t nowMs = unixMillisNow();
+            if (minIntervalMs > 0 && m_lastRrSendMs > 0 && (nowMs - m_lastRrSendMs) < minIntervalMs) {
+                return;
+            }
+            m_lastRrSendMs = nowMs;
             const uint64_t expected = (m_cycles + m_maxSeq) - m_baseSeq + 1ULL;
             const uint64_t uniqueRecv = m_uniqueRecv;
             cumulativeLost = static_cast<uint32_t>(
@@ -538,7 +552,7 @@ class LevelUpRtcpHandler final : public rtc::RtcpReceivingSession {
             jitter = static_cast<uint32_t>(std::max(0.0, m_jitter));
             lastSrNtp = m_lastSrNtp;
             if (m_lastSrRecvMs > 0) {
-                const int64_t dtMs = std::max<int64_t>(0, unixMillisNow() - m_lastSrRecvMs);
+                const int64_t dtMs = std::max<int64_t>(0, nowMs - m_lastSrRecvMs);
                 dlsr = static_cast<uint32_t>(
                     std::min<uint64_t>(0xFFFFFFFFULL, (static_cast<uint64_t>(dtMs) * 65536ULL) / 1000ULL));
             }
@@ -626,8 +640,6 @@ class LevelUpRtcpHandler final : public rtc::RtcpReceivingSession {
     }
 
     void recordSeqAndJitterLocked(uint16_t seq, uint32_t rtpTs, int64_t arrivalMs) {
-        m_packetsRecv.fetch_add(1);
-
         const int64_t arrivalTicks = arrivalMs * (m_enableRemb ? 90LL : 48LL);
         const int64_t transit = arrivalTicks - static_cast<int64_t>(rtpTs);
         if (m_hasJitterPrev) {
@@ -689,6 +701,7 @@ class LevelUpRtcpHandler final : public rtc::RtcpReceivingSession {
     double m_jitter = 0.0;
     uint64_t m_lastSrNtp = 0;
     int64_t m_lastSrRecvMs = 0;
+    int64_t m_lastRrSendMs = 0;
 
     std::atomic<uint32_t> m_videoSsrc{0};
     std::atomic<uint64_t> m_packetsRecv{0};
@@ -1366,7 +1379,7 @@ struct RtcSession::Impl : std::enable_shared_from_this<RtcSession::Impl> {
             if (prevRrMs == 0 || (nowMs - prevRrMs) >= 1000) {
                 prevRrMs = nowMs;
                 if (auto rh = getRtcpHandler()) {
-                    rh->sendRrAndRemb();
+                    rh->sendRrAndRemb(nullptr, 250);
                     const uint64_t lost = rh->totalLostEstimate();
                     const int64_t delta = static_cast<int64_t>(lost) - static_cast<int64_t>(prevLost);
                     prevLost = lost;
@@ -1382,7 +1395,7 @@ struct RtcSession::Impl : std::enable_shared_from_this<RtcSession::Impl> {
                     }
                 }
                 if (auto arh = getAudioRtcpHandler()) {
-                    arh->sendRrAndRemb();
+                    arh->sendRrAndRemb(nullptr, 250);
                 }
             }
 

@@ -325,6 +325,86 @@ int main() {
         assert(gaps == 0);
     }
 
+    // 8. NACK 15ms batch interval + 40ms per-seq cooldown
+    {
+        RtpReorderBuffer rb(256, 80);
+        std::vector<uint16_t> delivered;
+        int gaps = 0;
+        int nackCalls = 0;
+        std::vector<uint16_t> lastNack;
+        ReorderCallbacks cb;
+        cb.deliver = [&](const uint8_t*, size_t, bool, uint32_t, uint16_t seq, uint8_t) {
+            delivered.push_back(seq);
+        };
+        cb.onGap = [&](const std::string&, uint16_t) { gaps++; };
+        cb.onNackNeeded = [&](const std::vector<uint16_t>& missing) {
+            nackCalls++;
+            lastNack = missing;
+        };
+
+        const uint8_t dummy[3] = {0x41, 0x9A, 0x01};
+        // Prime the buffer so m_expect == 100 and seq 100 is genuinely missing.
+        rb.push(99, 96, dummy, sizeof(dummy), false, 900, 90, cb);
+        assert(delivered.size() == 1 && delivered[0] == 99);
+
+        rb.push(101, 96, dummy, sizeof(dummy), true, 1000, 100, cb);
+        assert(nackCalls == 1 && lastNack.size() == 1 && lastNack[0] == 100);
+
+        rb.push(102, 96, dummy, sizeof(dummy), true, 1010, 105, cb);
+        rb.push(103, 96, dummy, sizeof(dummy), true, 1020, 120, cb);
+        assert(nackCalls == 1); // 100 is still inside its 40ms cooldown
+
+        rb.push(104, 96, dummy, sizeof(dummy), true, 1030, 145, cb);
+        assert(nackCalls == 2 && lastNack.size() == 1 && lastNack[0] == 100);
+
+        rb.push(100, 96, dummy, sizeof(dummy), false, 990, 150, cb);
+        assert(rb.pendingSize() == 0);
+        assert(gaps == 0);
+        assert(delivered.size() == 6);
+        assert(delivered[0] == 99 && delivered[1] == 100 && delivered[2] == 101 &&
+               delivered[3] == 102 && delivered[4] == 103 && delivered[5] == 104);
+    }
+
+    // 9. SoA RtpReorderBuffer lazy oldestMs rebuild and partial release
+    {
+        RtpReorderBuffer rb(256, 80);
+        std::vector<uint16_t> delivered;
+        int gaps = 0;
+        ReorderCallbacks cb;
+        cb.deliver = [&](const uint8_t*, size_t, bool, uint32_t, uint16_t seq, uint8_t) {
+            delivered.push_back(seq);
+        };
+        cb.onGap = [&](const std::string&, uint16_t) { gaps++; };
+
+        const uint8_t dummy[3] = {0x41, 0x9A, 0x02};
+        // Prime the buffer so m_expect == 10 and seq 10 is genuinely missing.
+        rb.push(9, 96, dummy, sizeof(dummy), false, 900, 90, cb);
+        assert(delivered.size() == 1 && delivered[0] == 9);
+
+        rb.push(11, 96, dummy, sizeof(dummy), true, 1000, 100, cb);
+        rb.push(13, 96, dummy, sizeof(dummy), true, 1020, 130, cb);
+        assert(delivered.size() == 1);
+        assert(rb.pendingSize() == 2);
+
+        rb.push(10, 96, dummy, sizeof(dummy), false, 990, 140, cb);
+        assert(delivered.size() == 3);
+        assert(delivered[1] == 10 && delivered[2] == 11);
+        assert(rb.pendingSize() == 1);
+        assert(gaps == 0);
+
+        // 185 - 130 = 55ms < 80ms: oldest must have been rebuilt to seq 13's 130ms.
+        rb.push(16, 96, dummy, sizeof(dummy), true, 1050, 185, cb);
+        assert(gaps == 0);
+        assert(rb.pendingSize() == 2);
+
+        // 215 - 130 = 85ms >= 80ms: flush the gap and deliver 13, 14 (15 missing, 16 pending).
+        rb.push(14, 96, dummy, sizeof(dummy), true, 1030, 215, cb);
+        assert(gaps == 1);
+        assert(delivered.size() == 5);
+        assert(delivered[3] == 13 && delivered[4] == 14);
+        assert(rb.pendingSize() == 1);
+    }
+
     std::cout << "test_m3_video_rtp: ALL PASSED\n";
     return 0;
 }

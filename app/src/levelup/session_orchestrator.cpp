@@ -613,21 +613,15 @@ void SessionOrchestrator::runLifecycle(SessionLaunchConfig cfg) {
         m_tid = startInfo.tid;
     }
     writePendingRelease(cfg.gameId, startInfo.pkgName);
+    // startGame's `resolution` is an informational server-side marker, not the
+    // user's billing choice: 720p 准原生 (1x) can report 1 as well. The account
+    // config was already synced through setUserConfig above, so never abort the
+    // session solely because this marker differs from billingTier.
     const int actualTier = startInfo.resolution == 1 ? 1 : 0;
     if (actualTier != (cfg.billingTier == 1 ? 1 : 0)) {
-        logWarn("[Session] startGame tier mismatch expected=" +
+        logWarn("[Session] startGame resolution marker differs expected=" +
                 std::to_string(cfg.billingTier) + " got=" + std::to_string(actualTier) +
-                " resolution=" + std::to_string(startInfo.resolution));
-        std::string stopErr;
-        const bool released =
-            localApi->stopGame(cfg.gameId, &stopErr, &m_stopRequested, 10L, false);
-        if (released) {
-            m_gameStarted.store(false);
-            clearPendingRelease();
-        }
-        setPhase(SessionPhase::Failed, "画质档位校验失败",
-                 "云端返回的档位与所选画质不一致，请重试");
-        return;
+                " resolution=" + std::to_string(startInfo.resolution) + " (continuing)");
     }
     logInfo("[Session] startGame OK pkg=" + std::to_string(startInfo.pkgName) +
             " user=" + startInfo.userId + " tier=" + std::to_string(actualTier) +

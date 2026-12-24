@@ -208,7 +208,8 @@ int main(int argc, char* argv[]) {
     mkdir("sdmc:/switch", 0777);
     mkdir("sdmc:/switch/levelup-nx", 0777);
     if (FILE* log = fopen("sdmc:/switch/levelup-nx/levelup.log", "w")) {
-        setvbuf(log, nullptr, _IOFBF, 8192);
+        // Line-buffered so the last completed log line survives a crash.
+        setvbuf(log, nullptr, _IOLBF, 8192);
         g_levelupLogFile = log;
         brls::Logger::setLogOutput(log);
     }

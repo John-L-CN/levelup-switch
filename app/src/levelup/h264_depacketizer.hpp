@@ -115,7 +115,7 @@ struct ReorderCallbacks {
     std::function<void(const std::vector<uint16_t>& missingSeqs)> onNackNeeded;
 };
 
-/// 256-slot / 80ms RTP reorder buffer with signed wraparound drop & immediate NACK list calculation.
+/// 256-slot / 80ms SoA RTP reorder buffer with signed wraparound drop, batched NACK and per-seq cooldown.
 class RtpReorderBuffer {
   public:
     static constexpr size_t kDefaultLimit = 256;
@@ -142,34 +142,44 @@ class RtpReorderBuffer {
     static constexpr size_t kRingSize = 256;
     static constexpr size_t kRingMask = kRingSize - 1;
     static constexpr size_t kInlinePayloadBytes = 1600;
+    static constexpr int64_t kNackBatchIntervalMs = 15;
+    static constexpr int64_t kNackSeqCooldownMs = 40;
+    static constexpr size_t kMaxNackPerBatch = 32;
 
-    struct Slot {
-        std::array<uint8_t, kInlinePayloadBytes> inlinePayload{};
-        std::vector<uint8_t> overflowPayload;
-        uint16_t len = 0;
-        bool useOverflow = false;
-        bool occupied = false;
-        bool marker = false;
+    static constexpr uint8_t kFlagOccupied = 0x01;
+    static constexpr uint8_t kFlagMarker = 0x02;
+    static constexpr uint8_t kFlagOverflow = 0x04;
+
+    struct SlotMeta {
+        int64_t arrivedMs = 0;
         uint32_t ts = 0;
         uint16_t seq = 0;
+        uint16_t len = 0;
         uint8_t pt = 0;
-        int64_t arrivedMs = 0;
-
-        const uint8_t* data() const {
-            return useOverflow ? overflowPayload.data() : inlinePayload.data();
-        }
-        size_t size() const {
-            return useOverflow ? overflowPayload.size() : static_cast<size_t>(len);
-        }
-        void clear() {
-            occupied = false;
-            len = 0;
-            if (useOverflow) {
-                overflowPayload.clear();
-                useOverflow = false;
-            }
-        }
+        uint8_t flags = 0; // bit0: occupied, bit1: marker, bit2: useOverflow
     };
+
+    struct PayloadBuf {
+        std::array<uint8_t, kInlinePayloadBytes> inlinePayload{};
+        std::vector<uint8_t> overflowPayload;
+    };
+
+    struct NackTrack {
+        int64_t sentMs = 0;
+        uint16_t seq = 0;
+    };
+
+    bool isOccupied(size_t idx) const {
+        return (m_occupiedBits[idx >> 6U] & (1ULL << (idx & 63U))) != 0;
+    }
+    void setOccupied(size_t idx) {
+        m_occupiedBits[idx >> 6U] |= (1ULL << (idx & 63U));
+    }
+    void clearOccupied(size_t idx) {
+        m_occupiedBits[idx >> 6U] &= ~(1ULL << (idx & 63U));
+    }
+    int64_t recomputeOldestArrivedMs() const;
+    void clearNackTrackForSeq(uint16_t seq);
 
     void clearPending();
     void deliverContiguous(const ReorderCallbacks& cb);
@@ -181,7 +191,11 @@ class RtpReorderBuffer {
     uint16_t m_expect = 0;
     uint16_t m_lastSeq = 0;
     int64_t m_lastNackMs = 0;
-    std::unique_ptr<std::array<Slot, kRingSize>> m_ring;
+    int64_t m_oldestArrivedMs = -1;
+    std::array<SlotMeta, kRingSize> m_ringMeta{};
+    std::array<uint64_t, kRingSize / 64> m_occupiedBits{};
+    std::unique_ptr<std::array<PayloadBuf, kRingSize>> m_payloads;
+    std::array<NackTrack, kRingSize> m_nackTrack{};
     size_t m_pendingCount = 0;
     std::vector<uint16_t> m_nackScratch;
 
@@ -197,7 +211,7 @@ class SelfHealPolicy {
     struct Config {
         int64_t seamlessCooldownMs = 2000;
         int64_t needKeyRetryMs = 800;
-        int64_t idrMaxAgeMs = 30000;
+        int64_t idrMaxAgeMs = 60000;
         int64_t idrRefreshRetryMs = 5000;
         int64_t streamInactiveMs = 3000;
         int noOutputThreshold = 20;
@@ -226,7 +240,7 @@ class SelfHealPolicy {
     /// Layer 1: transport loss delta from RTCP/stats (silent PLI+FIR, 2s cooldown, does NOT enter needKey).
     bool onTransportLoss(int64_t lossDelta, int64_t nowMs);
 
-    /// Periodic 1s tick handling Layer 2 (30s infinite-GOP silent IDR refresh) & Layer 3 (800ms needKey retry).
+    /// Periodic 1s tick handling Layer 2 (60s infinite-GOP silent IDR refresh) & Layer 3 (800ms needKey retry).
     WatchdogAction onWatchdogTick(int64_t nowMs, std::string* reasonOut = nullptr);
 
     /// Layer 3 stuck decoder detector (feed -> decoded or noOutput or error).
