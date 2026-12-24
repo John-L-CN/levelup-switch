@@ -145,14 +145,14 @@ AVFrame* AVFrameQueue::pop(bool* consumed) {
         // - No startup buffering: present immediately when queue has 1 frame.
         // - If queue has 2 frames due to a single +/-3ms jitter/VSync phase miss, play front
         //   smoothly instead of causing a "freeze 1 frame + jump 2 frames" stutter.
-        // - Only drop stale frames when queue >= 3 or backlog (>= 2) persists for 6+ VSyncs.
+        // - Only drop stale frames when queue >= 3 or backlog (>= 2) persists for 3+ VSyncs.
         bool dropToLatest = false;
         if (queue.size() >= 3) {
             dropToLatest = true;
             consecutiveBacklogPops = 0;
         } else if (queue.size() == 2) {
             consecutiveBacklogPops++;
-            if (consecutiveBacklogPops >= 6) {
+            if (consecutiveBacklogPops >= 3) {
                 dropToLatest = true;
                 consecutiveBacklogPops = 0;
             }
@@ -354,16 +354,9 @@ void AVFrameQueue::setLowLatencyMode(bool enabled) {
     lowLatencyLatestWins = enabled;
     consecutiveBacklogPops = 0;
     if (enabled) {
-        limit = (limit > 0) ? std::min<size_t>(limit, 4) : 4;
         targetBufferedFrames = 0;
         startupBuffering = false;
         playoutResyncNeeded = false;
-    } else {
-        limit = std::max<size_t>(limit, 6);
-        targetBufferedFrames = 1;
-        startupBuffering = false;
-        frameCredit = 0.0;
-        playoutResyncNeeded = true;
     }
 }
 

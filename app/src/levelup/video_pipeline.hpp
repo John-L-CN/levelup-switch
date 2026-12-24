@@ -74,9 +74,8 @@ class VideoPipeline {
     void setFirstFrameCallback(FirstFrameCallback cb);
     void setBeforeCodecCloseCallback(BeforeCodecCloseCallback cb);
 
-    void start(int initialWidth = 1280, int initialHeight = 720, int targetFps = 60, bool lowLatencyMode = true);
+    void start(int initialWidth = 1280, int initialHeight = 720, int targetFps = 60);
     void stop();
-    void setLowLatencyMode(bool enabled);
 
     void pushRtp(uint16_t seq, uint8_t pt, const uint8_t* payload, size_t len, bool marker, uint32_t ts);
     void onTransportLoss(int64_t lossDelta);
@@ -89,7 +88,6 @@ class VideoPipeline {
   private:
     struct FrameItem {
         std::vector<uint8_t> annexb;
-        size_t dataLen = 0;
         bool isKey = false;
         uint32_t pts = 0;
         bool flushBeforeFeed = false;
@@ -97,15 +95,12 @@ class VideoPipeline {
     };
 
     void onDepacked(DepackedFrame&& frame);
-    std::vector<uint8_t> acquireFrameBuffer(size_t minCap = 128 * 1024);
-    void recycleFrameBuffer(std::vector<uint8_t>&& buf);
     void triggerKeyFrameRequest();
     void decodeLoop();
     void watchdogLoop();
 
     H264Depacketizer m_depack;
     RtpReorderBuffer m_reorder{RtpReorderBuffer::kDefaultLimit, RtpReorderBuffer::kDefaultWaitMs};
-    ReorderCallbacks m_reorderCb;
     mutable std::mutex m_rtpMu;
 
     SelfHealPolicy m_heal;
@@ -116,7 +111,6 @@ class VideoPipeline {
     std::mutex m_queueMu;
     std::condition_variable m_queueCv;
     std::deque<FrameItem> m_frameQueue;
-    std::vector<std::vector<uint8_t>> m_frameBufferPool;
 
     std::mutex m_cbMu;
     KeyFrameRequestCallback m_reqKeyCb;

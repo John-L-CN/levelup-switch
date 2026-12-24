@@ -9,7 +9,7 @@
 #include "levelup/ui_feedback.hpp"
 #include "levelup/ytcx_client.hpp"
 
-#include "levelup/runtime_paths.hpp"
+#include <Settings.hpp>
 #include <borealis/core/touch/tap_gesture.hpp>
 #include "levelup/ui/image_utils.hpp"
 
@@ -919,8 +919,6 @@ brls::View* LevelUpLobbyActivity::createContentView() {
     // 兜底轮询：在 SuspendHomeSleep 或部分引导环境下，从系统设置切回前台时
     // OnFocusState 事件可能未触发或被合并；仅在前台大厅时每 500ms 检查一次系统主题。
     m_lastThemePollTime = std::chrono::steady_clock::now();
-    m_lastLobbyActivity = m_lastThemePollTime;
-    m_lobbyIdleApplied = false;
     m_seenResumeEpoch = resumeEpoch();
     m_lastPollWallMs = unixMillisNow();
     m_lastPollSteadyMs = steadyMillisNow();
@@ -928,57 +926,13 @@ brls::View* LevelUpLobbyActivity::createContentView() {
         if (!alive->load()) {
             return;
         }
-        if (!levelup::isBackgroundSuspendAllowed()) {
+        if (isForegroundActivity()) {
+            flushReadyCovers(2);
+        }
+        if (!isForegroundActivity()) {
             return;
         }
         const auto now = std::chrono::steady_clock::now();
-        const bool fg = isForegroundActivity();
-        size_t flushedCovers = 0;
-        bool hasPendingCovers = false;
-        if (fg) {
-            flushedCovers = flushReadyCovers(2);
-            {
-                std::lock_guard lock(m_readyCoverMu);
-                hasPendingCovers = !m_readyCoverQueue.empty();
-            }
-        }
-
-        // 大厅空闲自适应帧率：交互/封面刷新瞬间恢复 60fps，持续空闲 2.5s 后降至 20fps
-        // （进入 LevelUpStreamView 后由 setBackgroundSuspendAllowed(false) 自动接管 60fps）
-        bool hasLobbyActivity = (flushedCovers > 0) || hasPendingCovers ||
-                                !brls::Application::currentTouchState.empty();
-        if (!hasLobbyActivity) {
-            const auto& cs = brls::Application::getControllerState();
-            for (size_t i = 0; i < brls::_BUTTON_MAX; ++i) {
-                if (cs.buttons[i]) {
-                    hasLobbyActivity = true;
-                    break;
-                }
-            }
-            if (!hasLobbyActivity) {
-                for (size_t i = 0; i < brls::_AXES_MAX; ++i) {
-                    if (std::fabs(cs.axes[i]) > 0.15f) {
-                        hasLobbyActivity = true;
-                        break;
-                    }
-                }
-            }
-        }
-        if (hasLobbyActivity) {
-            m_lastLobbyActivity = now;
-            if (m_lobbyIdleApplied) {
-                m_lobbyIdleApplied = false;
-                levelup::setLobbyIdleFrameLimit(false);
-            }
-        } else if (!m_lobbyIdleApplied &&
-                   (now - m_lastLobbyActivity) >= std::chrono::milliseconds(2500)) {
-            m_lobbyIdleApplied = true;
-            levelup::setLobbyIdleFrameLimit(true);
-        }
-
-        if (!fg) {
-            return;
-        }
         if (now - m_lastThemePollTime < std::chrono::milliseconds(500)) {
             return;
         }
@@ -1005,8 +959,6 @@ brls::View* LevelUpLobbyActivity::createContentView() {
         if (wokeNow) {
             m_seenResumeEpoch = resumeEpoch();
             m_nextUserInfoRefreshAllowed = now + std::chrono::seconds(4);
-            m_lastLobbyActivity = now;
-            m_lobbyIdleApplied = false;
             levelup::setBackgroundSuspendAllowed(true);
             levelup::syncFrameLimiter();
             logInfo("[Lobby] system wake detected (epoch=" + std::to_string(m_seenResumeEpoch) +
@@ -1179,9 +1131,6 @@ void LevelUpLobbyActivity::applyChromeTheme() {
 
 void LevelUpLobbyActivity::onResume() {
     // 回到大厅时确保恢复 SuspendHomeSleep 与 vsync，防止长休眠唤醒丢失焦点事件后卡在 2fps。
-    m_lobbyIdleApplied = false;
-    m_lastLobbyActivity = std::chrono::steady_clock::now();
-    levelup::setLobbyIdleFrameLimit(false);
     levelup::setBackgroundSuspendAllowed(true);
     levelup::syncFrameLimiter();
     // 回到大厅时把震动归零一次：上一局串流的强度、或 borealis clearVibration() 在
@@ -1348,9 +1297,8 @@ void LevelUpLobbyActivity::coverWorkerLoop() {
     }
 }
 
-size_t LevelUpLobbyActivity::flushReadyCovers(size_t maxPerFrame) {
+void LevelUpLobbyActivity::flushReadyCovers(size_t maxPerFrame) {
     const uint64_t currentGen = m_gridGeneration.load();
-    size_t flushed = 0;
     for (size_t i = 0; i < maxPerFrame; ++i) {
         ReadyCoverTask ready;
         {
@@ -1359,17 +1307,15 @@ size_t LevelUpLobbyActivity::flushReadyCovers(size_t maxPerFrame) {
                 m_readyCoverQueue.pop_front();
             }
             if (m_readyCoverQueue.empty()) {
-                return flushed;
+                return;
             }
             ready = std::move(m_readyCoverQueue.front());
             m_readyCoverQueue.pop_front();
         }
         if (ready.generation == m_gridGeneration.load() && ready.target) {
             applyRgbaTexture(ready.target, ready.rgba, ready.imgW, ready.imgH);
-            ++flushed;
         }
     }
-    return flushed;
 }
 
 void LevelUpLobbyActivity::enqueueCover(
@@ -2464,9 +2410,6 @@ void LevelUpLobbyActivity::openGameDetailModal(const GameEntry& game) {
 }
 
 void LevelUpLobbyActivity::launchGame(const GameEntry& game) {
-    m_lobbyIdleApplied = false;
-    m_lastLobbyActivity = std::chrono::steady_clock::now();
-    levelup::setLobbyIdleFrameLimit(false);
     if (m_prewarmCancel) {
         m_prewarmCancel->store(true);
     }
@@ -3798,16 +3741,6 @@ void LevelUpLobbyActivity::openSettingsModal() {
         });
     list->addView(uiSoundCell);
 
-    auto* lowLatencyCell = new AppleToggleRow(
-        "低延迟渲染（减少画面排队）",
-        m_cfg.lowLatencyMode,
-        pal,
-        [this](bool on) {
-            m_cfg.lowLatencyMode = on;
-            m_store.saveConfig(m_cfg);
-        });
-    list->addView(lowLatencyCell);
-
     auto* hudCell = new AppleToggleRow(
         "默认显示性能 HUD",
         m_cfg.showStatsHud,
@@ -4731,7 +4664,7 @@ void LevelUpLobbyActivity::openUpdateModal(const updater::UpdateManifest& manife
         laterBtn->setEnabled(true);
         brls::Application::giveFocus(laterBtn);
 
-        const std::string launchPath = levelup::launchPath();
+        const std::string launchPath = Settings::instance().launch_path();
         const std::string dataDir = m_store.rootDir();
 
         m_updateDownloadThread = std::thread([this,
