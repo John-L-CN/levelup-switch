@@ -18,7 +18,7 @@ namespace levelup::api {
 namespace {
 
 // 公共参数的固定取值（服务端用于统计来源），不提供界面或配置入口。
-constexpr std::string_view kClientVariant = "daxia";
+constexpr std::string_view kClientVariant = "muzishuomuzi";
 
 std::string jsonEscapeInline(std::string_view s) {
     std::string out;

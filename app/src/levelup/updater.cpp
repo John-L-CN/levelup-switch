@@ -718,17 +718,9 @@ bool parseEncoding(std::string_view enc, Encoding& out) {
     return false;
 }
 
-std::vector<std::string> defaultManifestUrls() {
-    return {
-        "https://levelup.niujuyan.de5.net/update.json",
-        "https://gh-proxy.com/https://raw.githubusercontent.com/John-L-CN/levelup-switch/main/update.json",
-        "https://cdn.jsdelivr.net/gh/John-L-CN/levelup-switch@main/update.json",
-        "https://raw.githubusercontent.com/John-L-CN/levelup-switch/main/update.json",
-    };
-}
-
 std::vector<std::string> resolveManifestUrls(std::string_view dataDir) {
-    std::vector<std::string> urls = defaultManifestUrls();
+    // 渠道分发版不内置任何更新清单地址；仅保留本地 update_url.txt 显式覆盖。
+    std::vector<std::string> urls;
     if (!dataDir.empty()) {
         std::string raw;
         const std::string overridePath = joinDirFile(dataDir, kOverrideUrlFilename);

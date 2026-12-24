@@ -526,12 +526,8 @@ brls::View* LevelUpLobbyActivity::createContentView() {
     m_updateBadgeBox->setMarginRight(10.0f);
     m_updateBadgeBox->setFocusable(true);
     m_updateBadgeBox->setVisibility(brls::Visibility::GONE);
-    m_updateBadgeBox->registerClickAction([this](brls::View*) {
-        if (m_availableUpdate.has_value()) {
-            openUpdateModal(*m_availableUpdate);
-        } else {
-            checkForUpdatesAsync(true);
-        }
+    m_updateBadgeBox->registerClickAction([](brls::View*) {
+        brls::Application::notify("请到B站up主牛巨眼最新视频下载");
         return true;
     });
     m_updateBadgeBox->addGestureRecognizer(new brls::TapGestureRecognizer(m_updateBadgeBox));
@@ -989,9 +985,6 @@ void LevelUpLobbyActivity::onContentAvailable() {
 
     if (!m_cfg.cred.sessionKey.empty()) {
         refreshOnlineDataAsync(false);
-    }
-    if (m_cfg.autoCheckUpdate) {
-        checkForUpdatesAsync(false);
     }
     startDialPrewarm();
 }
@@ -2996,25 +2989,14 @@ void LevelUpLobbyActivity::openQuickMenuModal() {
         });
     });
 
-    const std::string updateHint = m_availableUpdate.has_value()
-                                       ? ("新版本 v" + m_availableUpdate->version)
-                                       : (std::string("v") + APP_VERSION);
-    addItem(VectorIconKind::Download,
-            m_availableUpdate.has_value() ? pal.accent : pal.inkSecondary,
-            m_availableUpdate.has_value() ? "更新到最新版" : "检查程序更新",
-            updateHint,
-            [this, alive, closeMenu]() {
-                closeMenu([this, alive]() {
-                    if (!alive->load()) {
-                        return;
-                    }
-                    if (m_availableUpdate.has_value()) {
-                        openUpdateModal(*m_availableUpdate);
-                    } else {
-                        checkForUpdatesAsync(true);
-                    }
-                });
-            });
+    addItem(VectorIconKind::Download, pal.accent, "下载最新版本", "B站 · 牛巨眼", [alive, closeMenu]() {
+        closeMenu([alive]() {
+            if (!alive->load()) {
+                return;
+            }
+            brls::Application::notify("请到B站up主牛巨眼最新视频下载");
+        });
+    });
 
     addItem(VectorIconKind::Trash, pal.inkSecondary, "清除本地封面缓存", "清理", [this, alive, closeMenu]() {
         closeMenu([this, alive]() {
@@ -3675,19 +3657,7 @@ void LevelUpLobbyActivity::openSettingsModal() {
         list->addView(lbl);
     };
 
-    addSectionTitle("系统与更新", 2.0f);
-
-    auto* autoUpdateCell = new AppleToggleRow(
-        "启动时自动检查更新",
-        m_cfg.autoCheckUpdate,
-        pal,
-        [this](bool on) {
-            m_cfg.autoCheckUpdate = on;
-            m_store.saveConfig(m_cfg);
-        });
-    list->addView(autoUpdateCell);
-
-    addSectionTitle("画面与音频", 10.0f);
+    addSectionTitle("画面与音频", 2.0f);
 
     auto qualityCellHolder = std::make_shared<AppleSelectorRow*>(nullptr);
     auto* qualityCell = new AppleSelectorRow(
@@ -3926,7 +3896,7 @@ void LevelUpLobbyActivity::openSettingsModal() {
 
     brls::Application::pushActivity(new TranslucentModalActivity(backdrop),
                                     brls::TransitionAnimation::NONE);
-    brls::Application::giveFocus(autoUpdateCell);
+    brls::Application::giveFocus(qualityCell);
 }
 
 void LevelUpLobbyActivity::applyVideoProfile(int profile) {

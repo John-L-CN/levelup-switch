@@ -61,14 +61,14 @@ int main() {
         // 公共参数 + 固定密钥参与签名：基准向量（改动任何公共参数都会让它失配）
         const auto params = buildSignedParams(
             nlohmann::json{{"gameId", "2zkaqmg1"}}, devId, cred, 1700000000123LL);
-        assert(params.at("sig") == "cb03cbec874fc7cd65b76947540bfaea");
-        assert(params.at("channelCode") == "daxia");
+        assert(params.at("sig") == "131347422d61ecad0d81ce3cf3b2530b");
+        assert(params.at("channelCode") == "muzishuomuzi");
 
         const auto payloadJson = nlohmann::json::parse(
             buildSignedPayloadJson(nlohmann::json{{"gameId", "2zkaqmg1"}}, devId, cred, 1700000000123LL));
         assert(payloadJson.at("apiKey") == kApiKey);
         assert(payloadJson.at("appVer") == kAppVer);
-        assert(payloadJson.at("sig") == "cb03cbec874fc7cd65b76947540bfaea");
+        assert(payloadJson.at("sig") == "131347422d61ecad0d81ce3cf3b2530b");
 
         const std::map<std::string, std::string> prefixCase = {{"a", "9"}, {"a2", "1"}};
         assert(signParams(prefixCase) == "5515236751bece33f340b4e28ed5673a");
