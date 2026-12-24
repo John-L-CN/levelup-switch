@@ -54,6 +54,21 @@ struct Peak {
     uint32_t drain() { return value.exchange(0, std::memory_order_relaxed); }
 };
 
+// One monotonic timeline per probe, including callbacks that migrate across
+// threads. Ignore late samples instead of counting an unsigned wrap as a stall.
+struct ArrivalClock {
+    std::atomic<uint64_t> last{0};
+
+    uint64_t advance(uint64_t now) {
+        auto prev = last.load(std::memory_order_relaxed);
+        while (now > prev) {
+            if (last.compare_exchange_weak(prev, now, std::memory_order_relaxed))
+                return prev ? now - prev : 0;
+        }
+        return 0;
+    }
+};
+
 // Count repeated 16-bit NACK sequence IDs within one reporting window.
 struct NackWindow {
     std::array<std::atomic<uint64_t>, 1024> seen{};
@@ -74,6 +89,7 @@ extern NackWindow nacks;
 extern Peak recoveryMs;
 extern Distribution udp, srtp, callback, decode, queue;
 extern Peak udpGap, videoGap, pending;
+extern ArrivalClock udpClock, videoClock;
 void report();
 #endif
 

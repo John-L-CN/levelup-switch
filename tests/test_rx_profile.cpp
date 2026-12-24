@@ -5,6 +5,16 @@
 #include <thread>
 
 int main() {
+    levelup::rx::ArrivalClock clock;
+    assert(clock.advance(100) == 0);
+    assert(clock.advance(150) == 50);
+    assert(clock.advance(130) == 0);
+    assert(clock.advance(150) == 0);
+    assert(clock.advance(151) == 1);
+    const uint64_t big = uint64_t{1} << 35;
+    assert(clock.advance(big) == big - 151);
+    assert(clock.advance(big + 20) == 20);
+
     levelup::rx::Distribution dist;
     assert(dist.drain().count == 0);
     for (int i = 0; i < 95; ++i) dist.add(8);
