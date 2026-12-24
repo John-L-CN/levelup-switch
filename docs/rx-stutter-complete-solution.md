@@ -108,7 +108,7 @@ Wi-Fi/路由器 → Horizon bsd 服务（sysmodule，socket 队列在服务端�
 | `v0.4.9005` | `3dc829d` + 回滚 `eabb2e7`，合并 #26 `e9f6315` | 回滚逐包收；poll prio=38、core=1（mask 0x2） | 首高码率两窗 26.54/27.12 Mbps（recv 均值 324/312 µs，RR ~74/s），RTT 139→283 ms，无 NACK 下首 19 包缺口；后六窗平均 23.48 Mbps、28.1 解码 fps | 调度提优单独不足以解决；`recvUs` 空读耗时不降 |
 | `v0.4.9006` 250 ms 版 | 本地 `build/n6` `dae7906`（未推送），交付于 `dist/rx-test/9006-250ms/` | 视频 RR/REMB 250 ms 共享门控（`rtcp-legacy.flag` 切 A）；RX4/BSD 测量 | **本轮真机已测 B**：RR 实发 **3.76–3.96/s**，`recvSolo` 均值 251–289 µs 且占 97–99% 包数；首丢包前 RTT 262 ms、首 `reference broken` 于 23:29:58.904；`recvUs` 均值仍 259–308 µs，poll CPU ~5%；多次 PLI/FIR（退出前 pli=16），`avq drop/pskip` 持续上涨 | **证伪 RR 频率主因说**；坐实逐包 `bsdRecvFrom` IPC 墙钟排空瓶颈与 AV 队列丢/跳帧现象 |
 | `v0.4.9006` 另一同名版 | 本地 `build/rx9006`（未推送） | ~400 ms 定时反馈 | 与 250 ms 版同名不同哈希，不可混用 | 交接时标明区分，不作为基线 |
-| `v0.4.9007` | `a31d62e`（本地 tag `v0.4.9007`），分支 `perf/rx-zerocopy-mmsg-9007`（PR 信息见 `docs/rx-round-handoff.md`） | **零分配直调 `bsdRecvMMsg` 最多 32 包/IPC**（同二进制 `rx-single.flag` A/B），基线回 `origin/main` `f149835` 不带未合并的 250 ms 门控 | **待真机验证** | 验证假设：将单次同步 IPC 摊销到最多 32 包，把排空能力从 ~3000 pkt/s 提升一个数量级以上，消除首丢包前队列累积 |
+| `v0.4.9007` | `a31d62e`（本地 tag `v0.4.9007`），分支 `perf/rx-zerocopy-mmsg-9007`，[PR #28](https://github.com/John-L-CN/levelup-switch/pull/28) | **零分配直调 `bsdRecvMMsg` 最多 32 包/IPC**（同二进制 `rx-single.flag` A/B），基线回 `origin/main` `f149835` 不带未合并的 250 ms 门控 | **待真机验证** | 验证假设：将单次同步 IPC 摊销到最多 32 包，把排空能力从 ~3000 pkt/s 提升一个数量级以上，消除首丢包前队列累积 |
 
 ---
 

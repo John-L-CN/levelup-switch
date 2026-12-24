@@ -11,7 +11,7 @@
 - **最新交接时间**：2026-12-24（9007 轮）。
 - **当前首选真机测试包**：`LevelUp-NX-v0.4.9007.nro`（诊断 RX PROFILE=ON 构建，MMSG32 批收默认启用）。
   - 交付路径：`Switch/dist/rx-test/9007-mmsg32/LevelUp-NX-v0.4.9007.nro`（同目录 `symbols-v0.4.9007/` 内有匹配 ELF 与 `verification.json`）。
-  - 本地构建提交：`a31d62e`（本地 tag `v0.4.9007`，**不推送 tag**）；基线：`origin/main` = `f149835`（含 9005 收包线程 `prio=38/core1` 与 RX2/RX3/PRE 探针，不含未合并的 9006 两个本地 RR 实验）。
+  - 本地构建提交：`a31d62e`（本地 tag `v0.4.9007`，**不推送 tag**）；分支 `perf/rx-zerocopy-mmsg-9007`，PR [#28](https://github.com/John-L-CN/levelup-switch/pull/28)；基线：`origin/main` = `f149835`（含 9005 收包线程 `prio=38/core1` 与 RX2/RX3/PRE 探针，不含未合并的 9006 两个本地 RR 实验）。
   - **真机验证状态：已编译并完成主机/静态验证，待用户真机测试。** 尚未宣称达成 1020 MHz 最终流畅门槛。
 - **同包 A/B 回退方式**：在 SD 卡新建空文件 `sdmc:/switch/levelup-nx/rx-single.flag` 后重启客户端，即切换为同一二进制的旧逐包 `recvfrom` 路径（日志自检 `[RX4] mmsgMode=0` 且无 `mmsgIpcUs` 非零样本，启动日志有 `SWITCH-RX-MMSG32 init enabled=0`）；删除该文件后重启恢复 MMSG32（`[RX4] mmsgMode=1`）。OFF 普通构建不使用 MMSG32。
 - **回退基线包**：`dist/rx-test/LevelUp-NX-v0.4.9005.nro`（逐包收 + prio38/core1）；9004 明确回归禁用；`dist/rx-test/LevelUp-NX-v0.4.9006.nro` 与 `9006-250ms/` 目录里的同名包是两个不同的本地实验，**不可混用 ELF**。
