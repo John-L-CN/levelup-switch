@@ -2344,9 +2344,45 @@ def patch_libjuice_rx_mmsg(juice_dir: Path) -> None:
     else:
         print("[skip] libjuice rx_mmsg_wire.h already up to date")
 
+    helper_fn_c = """static int switch_rx_raw_bsd_fd(socket_t posixSock) {
+	const int fd = (int)posixSock;
+	if (fd < 0 || fd > 0x3ff)
+		return -1;
+	__handle *h = __get_handle(fd);
+	if (!h || !h->fileStruct || h->device >= (unsigned)STD_MAX)
+		return -1;
+	// libsysbase sys/iosupport.h: devoptab_list is const devoptab_t*[] (STD_MAX=35
+	// slots), indexed directly by handle->device, identical to _socketGetFd.
+	// Declaring it as "void *devoptab_list" dereferences slot 0 and then
+	// indexes into that devoptab_t's function pointers -> strcmp on code bytes.
+	const devoptab_t *devop = devoptab_list[h->device];
+	if (!devop || !devop->name || strcmp(devop->name, "soc") != 0)
+		return -1;
+	return *(const int *)h->fileStruct;
+}"""
+
     text = read_text(conn_poll)
+    if "SWITCH-RX-MMSG32-DEVOP-FIX" in text:
+        # Keep the copied wire header fresh even when the C patch is already applied.
+        print("[skip] libjuice conn_poll.c MMSG32 devoptab fix: already patched")
+        return
     if "SWITCH-RX-MMSG32" in text:
-        print("[skip] libjuice conn_poll.c MMSG32 batch receive: already patched")
+        # In-place upgrade from 9007's buggy MMSG32 helper (declared devoptab_list
+        # as a single void* variable instead of the pointer array it really is).
+        old_inc = "extern void *__get_handle(int fd);\nextern void *devoptab_list;\n"
+        new_inc = (
+            "#include <sys/iosupport.h>\n"
+            "// SWITCH-RX-MMSG32-DEVOP-FIX: devoptab_list is const devoptab_t*[], not a single pointer\n"
+        )
+        replace_once(
+            conn_poll, old_inc, new_inc,
+            "SWITCH-RX-MMSG32-DEVOP-FIX", "libjuice MMSG32 devoptab include",
+        )
+        text = read_text(conn_poll)
+        old_helper_start = text.index("static int switch_rx_raw_bsd_fd(socket_t posixSock) {")
+        old_helper_end = text.index("\n}\n", old_helper_start) + 3
+        write_text(conn_poll, text[:old_helper_start] + helper_fn_c + text[old_helper_end:])
+        print("[ok]   libjuice conn_poll.c MMSG32 devoptab array fix upgraded")
         return
     if "SWITCH-RX-PROBE" not in text:
         raise RuntimeError("[FAIL] patch_libjuice_rx_mmsg requires patch_libjuice_rx_probe first")
@@ -2364,8 +2400,8 @@ def patch_libjuice_rx_mmsg(juice_dir: Path) -> None:
         "#include <stdio.h>\n"
         "#include <stdlib.h>\n"
         "#include \"rx_mmsg_wire.h\"\n"
-        "extern void *__get_handle(int fd);\n"
-        "extern void *devoptab_list;\n"
+        "#include <sys/iosupport.h>\n"
+        "// SWITCH-RX-MMSG32-DEVOP-FIX: devoptab_list is const devoptab_t*[], not a single pointer\n"
         "extern int _convert_errno(int bsdErrno);\n"
         "#endif"
     )
@@ -2460,27 +2496,10 @@ def patch_libjuice_rx_mmsg(juice_dir: Path) -> None:
         raise RuntimeError("[FAIL] probe-patched conn_poll_process_udp anchor missing")
 
     helper_c = """#if defined(__SWITCH__)
-typedef struct switch_nx_handle_view {
-	int device;
-	int pad;
-	void *fileStruct;
-} switch_nx_handle_view_t;
-
-// Same lookup as libnx's static _socketGetFd, using libsysbase's exported handle
-// table (called once per 32-packet IPC, never per packet). No native TLS access.
-static int switch_rx_raw_bsd_fd(socket_t posixSock) {
-	const int fd = (int)posixSock;
-	if (fd < 0 || fd > 0x3ff)
-		return -1;
-	switch_nx_handle_view_t *h = (switch_nx_handle_view_t *)__get_handle(fd);
-	if (!h || !h->fileStruct || !devoptab_list)
-		return -1;
-	void *devop = (h->device >= 0 && h->device < 64) ? ((void **)devoptab_list)[h->device] : NULL;
-	const char *name = devop ? *(const char *const *)devop : NULL;
-	if (!name || strcmp(name, "soc") != 0)
-		return -1;
-	return *(const int *)h->fileStruct;
-}
+// Same lookup as libnx's static _socketGetFd, using sys/iosupport.h's official
+// __handle, __get_handle and devoptab_list[] (called once per <=32-packet IPC,
+// never per packet). No native TLS access.
+""" + helper_fn_c + """
 #endif
 
 """
