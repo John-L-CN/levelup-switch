@@ -153,6 +153,13 @@ void closeLevelupLogFile() {
 } // namespace
 #endif
 
+#if defined(__SWITCH__)
+// LEVELUP_UDP_LARGE_POOL status accessors defined in patched switch_wrapper.c.
+extern "C" unsigned int levelup_udp_pool_size(void);
+extern "C" int levelup_udp_pool_mode(void);
+extern "C" int levelup_udp_pool_error(void);
+#endif
+
 int main(int argc, char* argv[]) {
 #ifdef __SWITCH2__
     // Keep diagnostics available after a failed launch or streaming session.
@@ -276,9 +283,6 @@ int main(int argc, char* argv[]) {
                        APP_VERSION,
                        Settings::instance().launch_path());
     // LEVELUP_UDP_LARGE_POOL status from patched switch_wrapper.c userAppInit.
-    extern "C" unsigned int levelup_udp_pool_size(void);
-    extern "C" int levelup_udp_pool_mode(void);
-    extern "C" int levelup_udp_pool_error(void);
     brls::Logger::info("[BOOT] udp pool size={} mode={} probeErr={}",
                        levelup_udp_pool_size(), levelup_udp_pool_mode(),
                        levelup_udp_pool_error());
