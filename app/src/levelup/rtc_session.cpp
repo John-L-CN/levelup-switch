@@ -498,6 +498,9 @@ class LevelUpRtcpHandler final : public rtc::RtcpReceivingSession {
     }
 
     void sendRrAndRemb(const rtc::message_callback& sendOverride = nullptr) {
+#ifdef LEVELUP_RX_PROFILE
+        const uint64_t rxRrStartNs = rx::nowNs();
+#endif
         auto send = sendOverride ? sendOverride : copySendCb();
         const uint32_t ssrc = m_videoSsrc.load();
         if (!send || ssrc == 0) {
@@ -552,6 +555,9 @@ class LevelUpRtcpHandler final : public rtc::RtcpReceivingSession {
             }
             send(std::move(rrMsg));
             m_rrSent.fetch_add(1);
+#ifdef LEVELUP_RX_PROFILE
+            rx::noteFeedbackStat(false);
+#endif
 
             if (m_enableRemb && m_rembBitrateBps > 0) {
                 auto rembMsg = rtc::make_message(rtc::RtcpRemb::SizeWithSSRCs(1), rtc::Message::Control);
@@ -561,13 +567,24 @@ class LevelUpRtcpHandler final : public rtc::RtcpReceivingSession {
                 remb->setSSRC(0, ssrc);
                 send(std::move(rembMsg));
                 m_rembSent.fetch_add(1);
+#ifdef LEVELUP_RX_PROFILE
+                rx::noteFeedbackStat(true);
+#endif
             }
         } catch (const std::exception&) {
         }
+#ifdef LEVELUP_RX_PROFILE
+        const uint64_t rxRrEndNs = rx::nowNs();
+        const uint64_t rxRrUs64 = rxRrEndNs >= rxRrStartNs ? (rxRrEndNs - rxRrStartNs) / 1000ULL : 0;
+        rx::rrSend.add(rxRrUs64 > UINT32_MAX ? UINT32_MAX : static_cast<uint32_t>(rxRrUs64));
+#endif
     }
 
     void sendNack(const std::vector<uint16_t>& missingSeqs) {
         if (missingSeqs.empty()) return;
+#ifdef LEVELUP_RX_PROFILE
+        const uint64_t rxNackStartNs = rx::nowNs();
+#endif
         auto send = copySendCb();
         const uint32_t ssrc = m_videoSsrc.load();
         if (!send || ssrc == 0) return;
@@ -598,6 +615,10 @@ class LevelUpRtcpHandler final : public rtc::RtcpReceivingSession {
             m_nackSent.fetch_add(sorted.size());
 #ifdef LEVELUP_RX_PROFILE
             for (auto seq : sorted) rx::nacks.mark(seq);
+            const uint64_t rxNackEndNs = rx::nowNs();
+            const uint64_t rxNackUs64 = rxNackEndNs >= rxNackStartNs ? (rxNackEndNs - rxNackStartNs) / 1000ULL : 0;
+            rx::nackSend.add(rxNackUs64 > UINT32_MAX ? UINT32_MAX : static_cast<uint32_t>(rxNackUs64));
+            rx::noteNackStat(rxNackEndNs, static_cast<uint32_t>(sorted.size()));
 #endif
         } catch (const std::exception&) {
         }
@@ -1653,6 +1674,9 @@ bool RtcSession::start(int timeoutMs, std::string* errOut, const std::atomic<boo
                 [weakImpl](rtc::binary bin) {
                     auto impl2 = weakImpl.lock();
                     if (!impl2 || impl2->closing.load()) return;
+#ifdef LEVELUP_RX_PROFILE
+                    const uint64_t rxCbStartNs = rx::nowNs();
+#endif
                     levelup::video::ParsedRtpPacket rtp;
                     if (!levelup::video::parseRtpPacket(
                             reinterpret_cast<const uint8_t*>(bin.data()), bin.size(), rtp)) {
@@ -1674,6 +1698,14 @@ bool RtcSession::start(int timeoutMs, std::string* errOut, const std::atomic<boo
                         cb(rtp.seq, rtp.payloadType, rtp.payload, rtp.payloadLen,
                            rtp.marker, rtp.timestamp);
                     }
+#ifdef LEVELUP_RX_PROFILE
+                    const uint64_t rxCbEndNs = rx::nowNs();
+                    const uint64_t rxCbUs64 = rxCbEndNs >= rxCbStartNs ? (rxCbEndNs - rxCbStartNs) / 1000ULL : 0;
+                    const uint32_t rxCbUs = rxCbUs64 > UINT32_MAX ? UINT32_MAX : static_cast<uint32_t>(rxCbUs64);
+                    rx::trackCb.add(rxCbUs);
+                    rx::maxTrackCb.add(rxCbUs);
+                    rx::lossRing.noteTrackCallback(rxCbEndNs, rxCbUs);
+#endif
                 },
                 nullptr);
         } else if (kind == "audio") {
