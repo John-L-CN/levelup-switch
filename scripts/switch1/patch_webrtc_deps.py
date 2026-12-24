@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 """Idempotent Horizon OS (Nintendo Switch / libnx) patcher for MbedTLS 3.6.2 and libdatachannel."""
 
 import argparse
@@ -2002,6 +2002,65 @@ def patch_libjuice_rx_probe(juice_dir: Path) -> None:
     )
 
 
+def patch_libjuice_rx_sched(juice_dir: Path) -> None:
+    """Give the libjuice poll thread a predictable, higher-than-default lane.
+
+    The 9003/9004 Switch logs showed the poll thread running at priority 59
+    (default pthread) and being preempted for hundreds of microseconds to
+    milliseconds per recvfrom call, starving the receive path at 1020 MHz.
+    Keep it above other default-priority threads (audio/orchestrator/worker
+    pthreads) but strictly below the UI (0x20), HID input (0x1F) and NVDEC
+    decode (0x24) threads, and pin it to the input core (ordinal 1) so it
+    cannot be starved by the UI or NVDEC cores.
+    """
+    conn_poll = juice_dir / "src/conn_poll.c"
+    replace_once(
+        conn_poll,
+        "static thread_return_t THREAD_CALL conn_thread_entry(void *arg) {\n"
+        "\tthread_set_name_self(\"juice poll\");\n"
+        "\tconn_registry_t *registry = (conn_registry_t *)arg;\n"
+        "\tconn_poll_run(registry);\n"
+        "\treturn (thread_return_t)0;\n"
+        "}\n",
+        "static thread_return_t THREAD_CALL conn_thread_entry(void *arg) {\n"
+        "\tthread_set_name_self(\"juice poll\");\n"
+        "#if defined(__SWITCH__)\n"
+        "\t// SWITCH-RX-SCHED: above default pthreads (59), below UI (0x20), HID (0x1F),\n"
+        "\t// and NVDEC decode (0x24); pinned to the input core (ordinal 1).\n"
+        "\t{\n"
+        "\t\ts32 preferred = -1;\n"
+        "\t\tu64 affinity = 0;\n"
+        "\t\tif (R_SUCCEEDED(svcGetThreadCoreMask(&preferred, &affinity, CUR_THREAD_HANDLE))) {\n"
+        "\t\t\ts32 target = -1;\n"
+        "\t\t\ts32 last = -1;\n"
+        "\t\t\tint ordinal = 1;\n"
+        "\t\t\tfor (s32 core = 0; core < 64; ++core) {\n"
+        "\t\t\t\tif ((affinity & (1ULL << core)) == 0)\n"
+        "\t\t\t\t\tcontinue;\n"
+        "\t\t\t\tlast = core;\n"
+        "\t\t\t\tif (ordinal == 0) {\n"
+        "\t\t\t\t\ttarget = core;\n"
+        "\t\t\t\t\tbreak;\n"
+        "\t\t\t\t}\n"
+        "\t\t\t\tordinal--;\n"
+        "\t\t\t}\n"
+        "\t\t\tif (target < 0)\n"
+        "\t\t\t\ttarget = last;\n"
+        "\t\t\tif (target >= 0 && R_FAILED(svcSetThreadCoreMask(CUR_THREAD_HANDLE, target, (u64)1 << target)))\n"
+        "\t\t\t\tsvcSetThreadCoreMask(CUR_THREAD_HANDLE, target, affinity);\n"
+        "\t\t}\n"
+        "\t\tsvcSetThreadPriority(CUR_THREAD_HANDLE, 0x26);\n"
+        "\t}\n"
+        "#endif\n"
+        "\tconn_registry_t *registry = (conn_registry_t *)arg;\n"
+        "\tconn_poll_run(registry);\n"
+        "\treturn (thread_return_t)0;\n"
+        "}\n",
+        "SWITCH-RX-SCHED",
+        "libjuice conn_poll.c poll thread scheduling",
+    )
+
+
 def patch_libsrtp(srtp_dir: Path) -> None:
     srtp_cmake = srtp_dir / "CMakeLists.txt"
     replace_once(
@@ -2263,6 +2322,7 @@ def main() -> int:
     patch_libdatachannel(args.libdatachannel_dir)
     patch_libjuice(args.libdatachannel_dir / "deps/libjuice")
     patch_libjuice_rx_probe(args.libdatachannel_dir / "deps/libjuice")
+    patch_libjuice_rx_sched(args.libdatachannel_dir / "deps/libjuice")
     patch_libsrtp(args.libdatachannel_dir / "deps/libsrtp")
     patch_usrsctp(args.libdatachannel_dir / "deps/usrsctp")
     print("All Switch 1 WebRTC dependency patches applied cleanly.")
