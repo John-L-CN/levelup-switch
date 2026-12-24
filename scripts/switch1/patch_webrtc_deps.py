@@ -1853,6 +1853,155 @@ def patch_libjuice(juice_dir: Path) -> None:
     )
 
 
+def patch_libjuice_rx_probe(juice_dir: Path) -> None:
+    """Add low-overhead receive-loop probe hooks controlled by LEVELUP_RX_PROFILE.
+
+    The hooks compile into libjuice as calls to a weak symbol. Probe builds
+    define ``switch_rx_probe`` in the application; release builds leave it
+    unresolved (null), so the branch is never taken and no probe data is
+    recorded. Every hook only passes monotonic nanosecond timestamps and
+    integer counters; formatting and logging stay on the application side.
+    """
+    conn_poll = juice_dir / "src/conn_poll.c"
+    include_anchor = (
+        "#if defined(__SWITCH__)\n"
+        "// SWITCH-JUICE-CONN-POLL-INCLUDES\n"
+        "#include <time.h>\n"
+        "#endif"
+    )
+    include_patched = include_anchor + (
+        "\n\n#if defined(__SWITCH__)\n"
+        "// SWITCH-RX-PROBE: optional libjuice receive-loop hook\n"
+        "#include <switch.h>\n"
+        "extern void switch_rx_probe(int kind, uint64_t a, uint64_t b, uint64_t c, uint64_t d) __attribute__((weak));\n"
+        "static inline uint64_t switch_rx_now_ns(void) { return armTicksToNs(armGetSystemTick()); }\n"
+        "#define SWITCH_RX_EV(kind, a, b, c, d) do { if (switch_rx_probe) switch_rx_probe((kind), (a), (b), (c), (d)); } while (0)\n"
+        "#else\n"
+        "#define SWITCH_RX_EV(kind, a, b, c, d) ((void)0)\n"
+        "#endif"
+    )
+    replace_once(
+        conn_poll,
+        include_anchor,
+        include_patched,
+        "SWITCH-RX-PROBE: optional libjuice receive-loop hook",
+        "libjuice conn_poll.c receive probe macros",
+    )
+
+    udp_anchor = (
+        "\tif (pfd->revents & POLLIN) {\n"
+        "\t\tchar buffer[BUFFER_SIZE];\n"
+        "\t\taddr_record_t src;\n"
+        "\t\tint ret = 0;\n"
+        "\t\tint left = 1000; // limit for fairness between sockets\n"
+        "\t\twhile (left--) {\n"
+        "\t\t\tif ((ret = conn_poll_recv_udp(conn_impl->udp_sock, buffer, BUFFER_SIZE,\n"
+        "\t\t\t\t\t\t\t&src)) <= 0) {\n"
+        "\t\t\t\tbreak;\n"
+        "\t\t\t}\n"
+        "\n"
+        "\t\t\tif (agent_conn_recv(agent, buffer, (size_t)ret, &src) != 0) {\n"
+        "\t\t\t\tJLOG_WARN(\"Agent receive failed\");\n"
+        "\t\t\t\tconn_impl->state = CONN_STATE_FINISHED;\n"
+        "\t\t\t\tbreak;\n"
+        "\t\t\t}\n"
+        "\t\t}\n"
+        "\n"
+        "\t\tif (conn_impl->state == CONN_STATE_FINISHED)\n"
+        "\t\t\treturn;"
+    )
+    udp_patched = (
+        "\tif (pfd->revents & POLLIN) {\n"
+        "\t\tchar buffer[BUFFER_SIZE];\n"
+        "\t\taddr_record_t src;\n"
+        "\t\tint ret = 0;\n"
+        "\t\tint left = 1000; // limit for fairness between sockets\n"
+        "#if defined(__SWITCH__)\n"
+        "\t\tuint64_t switch_rx_batch_ns = switch_rx_now_ns();\n"
+        "\t\tuint64_t switch_rx_packets = 0;\n"
+        "\t\tSWITCH_RX_EV(3 /* BATCH_BEGIN */, switch_rx_batch_ns, (uint64_t)conn_impl->udp_sock, 0, 0);\n"
+        "#endif\n"
+        "\t\twhile (left--) {\n"
+        "#if defined(__SWITCH__)\n"
+        "\t\t\tuint64_t switch_rx_t0 = switch_rx_now_ns();\n"
+        "#endif\n"
+        "\t\t\tif ((ret = conn_poll_recv_udp(conn_impl->udp_sock, buffer, BUFFER_SIZE,\n"
+        "\t\t\t\t\t\t\t&src)) <= 0) {\n"
+        "#if defined(__SWITCH__)\n"
+        "\t\t\t\tuint64_t switch_rx_t1 = switch_rx_now_ns();\n"
+        "\t\t\t\tSWITCH_RX_EV(4 /* PACKET */, switch_rx_t1, switch_rx_t1 - switch_rx_t0, 0,\n"
+        "\t\t\t\t\t\t\t (uint64_t)(int64_t)ret);\n"
+        "#endif\n"
+        "\t\t\t\tbreak;\n"
+        "\t\t\t}\n"
+        "#if defined(__SWITCH__)\n"
+        "\t\t\tuint64_t switch_rx_t1 = switch_rx_now_ns();\n"
+        "#endif\n"
+        "\n"
+        "\t\t\tif (agent_conn_recv(agent, buffer, (size_t)ret, &src) != 0) {\n"
+        "#if defined(__SWITCH__)\n"
+        "\t\t\t\tuint64_t switch_rx_t2 = switch_rx_now_ns();\n"
+        "\t\t\t\tSWITCH_RX_EV(4 /* PACKET */, switch_rx_t2, switch_rx_t1 - switch_rx_t0,\n"
+        "\t\t\t\t\t\t\t switch_rx_t2 - switch_rx_t1, (uint64_t)(int64_t)ret);\n"
+        "#endif\n"
+        "\t\t\t\tJLOG_WARN(\"Agent receive failed\");\n"
+        "\t\t\t\tconn_impl->state = CONN_STATE_FINISHED;\n"
+        "\t\t\t\tbreak;\n"
+        "\t\t\t}\n"
+        "#if defined(__SWITCH__)\n"
+        "\t\t\tuint64_t switch_rx_t2 = switch_rx_now_ns();\n"
+        "\t\t\tSWITCH_RX_EV(4 /* PACKET */, switch_rx_t2, switch_rx_t1 - switch_rx_t0,\n"
+        "\t\t\t\t\t\t switch_rx_t2 - switch_rx_t1, (uint64_t)ret);\n"
+        "\t\t\tswitch_rx_packets++;\n"
+        "#endif\n"
+        "\t\t}\n"
+        "\n"
+        "#if defined(__SWITCH__)\n"
+        "\t\tSWITCH_RX_EV(5 /* BATCH_END */, switch_rx_now_ns(), switch_rx_packets,\n"
+        "\t\t\t\t\t (left < 0 && switch_rx_packets == 1000 && ret > 0) ? 1 : 0,\n"
+        "\t\t\t\t\t (uint64_t)(int64_t)ret);\n"
+        "#endif\n"
+        "\n"
+        "\t\tif (conn_impl->state == CONN_STATE_FINISHED)\n"
+        "\t\t\treturn;"
+    )
+    replace_once(
+        conn_poll,
+        udp_anchor,
+        udp_patched,
+        "SWITCH_RX_EV(3 /* BATCH_BEGIN */, switch_rx_batch_ns",
+        "libjuice conn_poll.c per-batch/per-packet probe",
+    )
+
+    poll_anchor = (
+        "\t\tJLOG_VERBOSE(\"Entering poll on %d sockets for %d ms\", count, (int)timediff);\n"
+        "\t\tint ret = poll(pfds.pfds, pfds.size, (int)timediff);\n"
+        "\t\tJLOG_VERBOSE(\"Leaving poll\");"
+    )
+    poll_patched = (
+        "\t\tJLOG_VERBOSE(\"Entering poll on %d sockets for %d ms\", count, (int)timediff);\n"
+        "#if defined(__SWITCH__)\n"
+        "\t\tuint64_t switch_rx_poll_start = switch_rx_now_ns();\n"
+        "\t\tSWITCH_RX_EV(1 /* POLL_BEGIN */, switch_rx_poll_start, (uint64_t)(int64_t)timediff,\n"
+        "\t\t\t\t\t (uint64_t)count, 0);\n"
+        "#endif\n"
+        "\t\tint ret = poll(pfds.pfds, pfds.size, (int)timediff);\n"
+        "#if defined(__SWITCH__)\n"
+        "\t\tuint64_t switch_rx_poll_end = switch_rx_now_ns();\n"
+        "\t\tSWITCH_RX_EV(2 /* POLL_END */, switch_rx_poll_end, (uint64_t)(int64_t)ret,\n"
+        "\t\t\t\t\t switch_rx_poll_end - switch_rx_poll_start, 0);\n"
+        "#endif\n"
+        "\t\tJLOG_VERBOSE(\"Leaving poll\");"
+    )
+    replace_once(
+        conn_poll,
+        poll_anchor,
+        poll_patched,
+        "SWITCH_RX_EV(1 /* POLL_BEGIN */",
+        "libjuice conn_poll.c poll wait probe",
+    )
+
+
 def patch_libsrtp(srtp_dir: Path) -> None:
     srtp_cmake = srtp_dir / "CMakeLists.txt"
     replace_once(
@@ -2113,6 +2262,7 @@ def main() -> int:
     patch_mbedtls(args.mbedtls_dir)
     patch_libdatachannel(args.libdatachannel_dir)
     patch_libjuice(args.libdatachannel_dir / "deps/libjuice")
+    patch_libjuice_rx_probe(args.libdatachannel_dir / "deps/libjuice")
     patch_libsrtp(args.libdatachannel_dir / "deps/libsrtp")
     patch_usrsctp(args.libdatachannel_dir / "deps/usrsctp")
     print("All Switch 1 WebRTC dependency patches applied cleanly.")

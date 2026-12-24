@@ -179,6 +179,9 @@ void VideoPipeline::start(int initialWidth, int initialHeight, int targetFps) {
         std::lock_guard lock(m_queueMu);
         m_frameQueue.clear();
     }
+#ifdef LEVELUP_RX_PROFILE
+    rx::lossRing.reset();
+#endif
 
     m_framesDepacked.store(0);
     m_lostFrames.store(0);
@@ -320,15 +323,27 @@ void VideoPipeline::pushRtp(uint16_t seq,
 
     ReorderCallbacks rcb;
     rcb.deliver = [this](const uint8_t* pl, size_t plen, bool m, uint32_t rts, uint16_t rseq, uint8_t) {
+#ifdef LEVELUP_RX_PROFILE
+        const auto depackStart = armGetSystemTick();
+#endif
         m_depack.push(pl, plen, m, rts, rseq, [this](DepackedFrame&& df) {
             onDepacked(std::move(df));
         });
+#ifdef LEVELUP_RX_PROFILE
+        rx::depack.add(armTicksToNs(armGetSystemTick() - depackStart) / 1000);
+#endif
     };
     rcb.onGap = [this](const std::string& reason, uint16_t) {
+#ifdef LEVELUP_RX_PROFILE
+        rx::lossRing.markEvidence(rx::nowNs());
+#endif
         m_depack.markLoss();
         requestRecoveryKeyFrame(reason);
     };
     rcb.onNackNeeded = [this](const std::vector<uint16_t>& missingSeqs) {
+#ifdef LEVELUP_RX_PROFILE
+        rx::lossRing.markEvidence(rx::nowNs());
+#endif
         NackRequestCallback cb;
         {
             std::lock_guard lock(m_cbMu);
@@ -339,6 +354,9 @@ void VideoPipeline::pushRtp(uint16_t seq,
         }
     };
 
+#ifdef LEVELUP_RX_PROFILE
+    const auto entryTick = armGetSystemTick();
+#endif
     std::lock_guard lock(m_rtpMu);
     if (m_reorder.packetsReceived() == 0) {
         logInfo("[Video] first pushRtp entering reorder seq=" + std::to_string(seq) +
@@ -346,12 +364,20 @@ void VideoPipeline::pushRtp(uint16_t seq,
     }
 #ifdef LEVELUP_RX_PROFILE
     const auto rxStart = armGetSystemTick();
+    const uint64_t lockWaitUs64 = armTicksToNs(rxStart - entryTick) / 1000;
+    const uint32_t lockWaitUs = lockWaitUs64 > UINT32_MAX ? UINT32_MAX : static_cast<uint32_t>(lockWaitUs64);
+    rx::lockWait.add(lockWaitUs);
+    rx::maxLockWait.add(lockWaitUs);
     rx::videoGap.add(armTicksToNs(rx::videoClock.advance(rxStart)) / 1000);
 #endif
     m_reorder.push(seq, pt, payload, len, marker, ts, unixMillisNow(), rcb);
 #ifdef LEVELUP_RX_PROFILE
+    const auto rxEnd = armGetSystemTick();
+    const uint64_t inLockUs64 = armTicksToNs(rxEnd - rxStart) / 1000;
+    const uint32_t inLockUs = inLockUs64 > UINT32_MAX ? UINT32_MAX : static_cast<uint32_t>(inLockUs64);
     rx::pending.add(m_reorder.pendingSize());
-    rx::callback.add(armTicksToNs(armGetSystemTick() - rxStart) / 1000);
+    rx::callback.add(inLockUs);
+    rx::lossRing.noteVideoCallback(armTicksToNs(rxEnd), lockWaitUs, inLockUs);
 #endif
 }
 
@@ -448,6 +474,9 @@ void VideoPipeline::watchdogLoop() {
     int ticks = 0;
     while (m_running.load()) {
         ticks++;
+#ifdef LEVELUP_RX_PROFILE
+        rx::maybeLogFirstLoss();
+#endif
         if (m_paused.load(std::memory_order_relaxed)) {
             std::unique_lock lock(m_wdMu);
             m_wdCv.wait_for(lock, std::chrono::milliseconds(1000),
