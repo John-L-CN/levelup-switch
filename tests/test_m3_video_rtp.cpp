@@ -184,8 +184,11 @@ int main() {
         // Layer 3: needKey 800ms retry + 20 no-output flush & rebuild
         heal.enterNeedKey(40000);
         assert(heal.isNeedKey());
+        assert(!heal.enterNeedKey(40499)); // sustained gaps must not defer the retry
         assert(heal.onWatchdogTick(40500) == SelfHealPolicy::WatchdogAction::None);
         assert(heal.onWatchdogTick(40850) == SelfHealPolicy::WatchdogAction::RequestKeyFrame);
+        assert(!heal.enterNeedKey(40851));
+        assert(heal.onWatchdogTick(40851) == SelfHealPolicy::WatchdogAction::None);
         assert(heal.onQueuedVclFrame(true, 41000)); // recovery IDR returns flushBeforeFeed = true!
         assert(!heal.isNeedKey());
 

@@ -2,6 +2,9 @@
 
 #include "levelup/crypto_util.hpp"
 #include "levelup/log.hpp"
+#ifdef LEVELUP_RX_PROFILE
+#include "levelup/rx_profile.hpp"
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -168,6 +171,9 @@ void VideoPipeline::start(int initialWidth, int initialHeight, int targetFps) {
     {
         std::lock_guard lock(m_healMu);
         m_heal.reset();
+#ifdef LEVELUP_RX_PROFILE
+        m_recoveryStartMs = 0;
+#endif
     }
     {
         std::lock_guard lock(m_queueMu);
@@ -237,7 +243,14 @@ void VideoPipeline::requestRecoveryKeyFrame(const std::string& reason) {
     bool entered = false;
     {
         std::lock_guard lock(m_healMu);
-        entered = m_heal.enterNeedKey(unixMillisNow());
+        const auto now = unixMillisNow();
+        entered = m_heal.enterNeedKey(now);
+#ifdef LEVELUP_RX_PROFILE
+        if (entered) m_recoveryStartMs = now;
+#endif
+        if (!entered && m_heal.onWatchdogTick(now) != SelfHealPolicy::WatchdogAction::RequestKeyFrame) {
+            return;
+        }
     }
     if (entered) {
         logWarn("[Video] reference broken (" + reason + "): stopping P-frames until next IDR");
@@ -331,7 +344,17 @@ void VideoPipeline::pushRtp(uint16_t seq,
         logInfo("[Video] first pushRtp entering reorder seq=" + std::to_string(seq) +
                 " pt=" + std::to_string(pt) + " len=" + std::to_string(len));
     }
+#ifdef LEVELUP_RX_PROFILE
+    const auto rxStart = armGetSystemTick();
+    static thread_local uint64_t lastTick = 0;
+    if (lastTick) rx::videoGap.add(armTicksToNs(rxStart - lastTick) / 1000);
+    lastTick = rxStart;
+#endif
     m_reorder.push(seq, pt, payload, len, marker, ts, unixMillisNow(), rcb);
+#ifdef LEVELUP_RX_PROFILE
+    rx::pending.add(m_reorder.pendingSize());
+    rx::callback.add(armTicksToNs(armGetSystemTick() - rxStart) / 1000);
+#endif
 }
 
 void VideoPipeline::onDepacked(DepackedFrame&& df) {
@@ -383,6 +406,12 @@ void VideoPipeline::onDepacked(DepackedFrame&& df) {
     {
         std::lock_guard lock(m_healMu);
         flushBeforeFeed = m_heal.onQueuedVclFrame(df.keyframe, nowMs);
+#ifdef LEVELUP_RX_PROFILE
+        if (flushBeforeFeed && m_recoveryStartMs) {
+            if (nowMs >= m_recoveryStartMs) rx::recoveryMs.add(nowMs - m_recoveryStartMs);
+            m_recoveryStartMs = 0;
+        }
+#endif
     }
 
     bool droppedQueueFull = false;
@@ -508,6 +537,9 @@ void VideoPipeline::decodeLoop() {
         if (item.queuedAtUs > 0) {
             const int64_t qWait = steadyMicrosNow() - item.queuedAtUs;
             const uint64_t sampleQ = static_cast<uint64_t>(std::clamp<int64_t>(qWait, 0, 999999));
+#ifdef LEVELUP_RX_PROFILE
+            rx::queue.add(sampleQ);
+#endif
             decQueueWaitEmaUs =
                 (decQueueWaitEmaUs == 0) ? sampleQ : ((decQueueWaitEmaUs * 7ULL + sampleQ) / 8ULL);
             m_decodeQueueWaitUs.store(static_cast<uint32_t>(decQueueWaitEmaUs), std::memory_order_relaxed);
@@ -622,6 +654,9 @@ void VideoPipeline::decodeLoop() {
         if (item.queuedAtUs > 0) {
             const int64_t qWait = steadyMicrosNow() - item.queuedAtUs;
             const uint64_t sampleQ = static_cast<uint64_t>(std::clamp<int64_t>(qWait, 0, 999999));
+#ifdef LEVELUP_RX_PROFILE
+            rx::queue.add(sampleQ);
+#endif
             decQueueWaitEmaUs =
                 (decQueueWaitEmaUs == 0) ? sampleQ : ((decQueueWaitEmaUs * 7ULL + sampleQ) / 8ULL);
             m_decodeQueueWaitUs.store(static_cast<uint32_t>(decQueueWaitEmaUs), std::memory_order_relaxed);
@@ -734,6 +769,9 @@ void VideoPipeline::decodeLoop() {
                 std::chrono::steady_clock::now() - decodeStart).count();
             const uint64_t sampleUs = static_cast<uint64_t>(
                 std::clamp<int64_t>(elapsedUs / std::max(1, totalOut), 0, 999999));
+#ifdef LEVELUP_RX_PROFILE
+            rx::decode.add(sampleUs);
+#endif
             decodeEmaUs = (decodeEmaUs == 0) ? sampleUs : ((decodeEmaUs * 7ULL + sampleUs) / 8ULL);
             m_decodeTimeUs.store(static_cast<uint32_t>(decodeEmaUs), std::memory_order_relaxed);
             m_decodedFrames.fetch_add(static_cast<uint64_t>(totalOut));

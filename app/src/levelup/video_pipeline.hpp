@@ -105,6 +105,9 @@ class VideoPipeline {
 
     SelfHealPolicy m_heal;
     mutable std::mutex m_healMu;
+#ifdef LEVELUP_RX_PROFILE
+    int64_t m_recoveryStartMs = 0; // guarded by m_healMu
+#endif
 
     std::vector<uint8_t> m_paramPrefix;
 
