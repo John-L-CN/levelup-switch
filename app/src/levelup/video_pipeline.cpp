@@ -346,9 +346,7 @@ void VideoPipeline::pushRtp(uint16_t seq,
     }
 #ifdef LEVELUP_RX_PROFILE
     const auto rxStart = armGetSystemTick();
-    static thread_local uint64_t lastTick = 0;
-    if (lastTick) rx::videoGap.add(armTicksToNs(rxStart - lastTick) / 1000);
-    lastTick = rxStart;
+    rx::videoGap.add(armTicksToNs(rx::videoClock.advance(rxStart)) / 1000);
 #endif
     m_reorder.push(seq, pt, payload, len, marker, ts, unixMillisNow(), rcb);
 #ifdef LEVELUP_RX_PROFILE

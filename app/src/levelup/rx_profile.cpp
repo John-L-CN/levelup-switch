@@ -10,6 +10,7 @@ namespace levelup::rx {
 Distribution udp, srtp, callback, decode, queue;
 Peak udpGap, videoGap, pending, recoveryMs;
 NackWindow nacks;
+ArrivalClock udpClock, videoClock;
 static std::atomic<uint32_t> failures{0}, emptyReads{0}, readErrors{0};
 
 static std::string clocks() {
@@ -69,9 +70,7 @@ ssize_t __wrap_recvfrom(int fd, void* buf, size_t len, int flags, sockaddr* addr
     const auto rc = __real_recvfrom(fd, buf, len, flags, addr, size);
     const auto end = armGetSystemTick();
     if (rc > 0) {
-        static thread_local uint64_t last = 0;
-        if (last) udpGap.add(armTicksToNs(end - last) / 1000);
-        last = end;
+        udpGap.add(armTicksToNs(udpClock.advance(end)) / 1000);
         udp.add(armTicksToNs(end - start) / 1000);
     } else if (rc < 0) {
         if (errno == EAGAIN || errno == EWOULDBLOCK) emptyReads.fetch_add(1, std::memory_order_relaxed);
