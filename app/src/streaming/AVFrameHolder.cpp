@@ -133,7 +133,7 @@ AVFrame* AVFrameQueue::pop(bool* consumed) {
     }
 
     if (lowLatencyLatestWins) {
-        if (llPacingMode == levelup::av::LlMode::Eager) {
+        if (llPacingMode == levelup::av::LlMode::Eager || llPacingMode == levelup::av::LlMode::Capped) {
             if (queue.empty()) {
                 consecutiveBacklogPops = 0;
                 if (bufferFrame) {
@@ -145,6 +145,20 @@ AVFrame* AVFrameQueue::pop(bool* consumed) {
             consecutiveBacklogPops = 0;
             recycleFrame(freeQueue, bufferFrame);
             std::chrono::steady_clock::time_point pickedEnqueueTime = now;
+            if (llPacingMode == levelup::av::LlMode::Capped) {
+                while (!enqueueTimes.empty() &&
+                       levelup::av::shouldDropStaleFront(
+                           queue.size(),
+                           std::chrono::duration_cast<std::chrono::microseconds>(
+                               now - enqueueTimes.front()).count())) {
+                    AVFrame* dropped = queue.front();
+                    queue.pop();
+                    enqueueTimes.pop();
+                    recycleFrame(freeQueue, dropped);
+                    framesDroppedStat++;
+                    pacingSkipStat++;
+                }
+            }
             for (size_t i = eagerPolicy.excessToDrop(queue.size()); i > 0; --i) {
                 AVFrame* dropped = queue.front();
                 queue.pop();
@@ -426,7 +440,8 @@ void AVFrameQueue::configure(
 #if defined(LEVELUP_RX_PROFILE)
     llPacingMode = levelup::av::selectLlMode(
         levelup::rx::flagExists("rx-pace-legacy.flag"),
-        levelup::rx::flagExists("rx-pace-hold.flag"));
+        levelup::rx::flagExists("rx-pace-hold.flag"),
+        levelup::rx::flagExists("rx-pace-eager.flag"));
 #else
     llPacingMode = levelup::av::LlMode::Legacy;
 #endif

@@ -1,37 +1,46 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 
 namespace levelup::av {
 
-enum class LlMode { Legacy = 0, Reserve = 1, Eager = 2 };
+enum class LlMode { Legacy = 0, Reserve = 1, Eager = 2, Capped = 3 };
 
-// RX ON defaults to Eager (consume any available frame immediately, drop only
-// on deep backlog) which keeps latency near legacy while avoiding legacy's
-// aggressive drop rules. rx-pace-hold.flag restores the 9016 Reserve policy;
+// RX ON defaults to Capped (eager consume plus an age cap: while 2+ frames are
+// queued, a front frame older than one frame period is dropped so its latency
+// cannot accumulate). rx-pace-eager.flag restores the 9017 Eager policy
+// (no age cap), rx-pace-hold.flag restores the 9016 Reserve policy,
 // rx-pace-legacy.flag restores the 9015 zero-buffer Legacy policy.
-inline LlMode selectLlMode(bool legacyFlag, bool holdFlag) {
+inline LlMode selectLlMode(bool legacyFlag, bool holdFlag, bool eagerFlag) {
     if (legacyFlag) return LlMode::Legacy;
     if (holdFlag) return LlMode::Reserve;
-    return LlMode::Eager;
+    if (eagerFlag) return LlMode::Eager;
+    return LlMode::Capped;
 }
 
 inline const char* llModeName(LlMode mode) {
     switch (mode) {
         case LlMode::Legacy: return "legacy";
         case LlMode::Reserve: return "hold";
-        default: return "eager";
+        case LlMode::Eager: return "eager";
+        default: return "capped";
     }
 }
 
 struct EagerDropPolicy {
     static constexpr size_t kDropThreshold = 4;
     static constexpr size_t kKeepBeforePop = 2;
+    static constexpr int64_t kMaxQueueAgeUs = 17000;  // one 60 Hz frame period
 
     size_t excessToDrop(size_t queueSize) const {
         return queueSize >= kDropThreshold ? (queueSize - kKeepBeforePop) : 0;
     }
 };
+
+inline bool shouldDropStaleFront(size_t queueSize, int64_t frontAgeUs) {
+    return queueSize >= 2 && frontAgeUs >= EagerDropPolicy::kMaxQueueAgeUs;
+}
 
 // Pure decision logic for the experimental 1-frame jitter reserve in the
 // low-latency latest-wins frame queue. Header-only so host tests can cover it

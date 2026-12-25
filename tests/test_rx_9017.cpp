@@ -10,12 +10,15 @@ using levelup::av::LlMode;
 using levelup::av::LlReservePolicy;
 
 int main() {
-    // 1. Flag selection: legacy wins over hold; default is Eager.
+    // 1. Flag selection: legacy > hold > eager > capped (default since 9018).
     {
-        assert(levelup::av::selectLlMode(false, false) == LlMode::Eager);
-        assert(levelup::av::selectLlMode(false, true) == LlMode::Reserve);
-        assert(levelup::av::selectLlMode(true, false) == LlMode::Legacy);
-        assert(levelup::av::selectLlMode(true, true) == LlMode::Legacy);
+        assert(levelup::av::selectLlMode(false, false, false) == LlMode::Capped);
+        assert(levelup::av::selectLlMode(false, false, true) == LlMode::Eager);
+        assert(levelup::av::selectLlMode(false, true, false) == LlMode::Reserve);
+        assert(levelup::av::selectLlMode(false, true, true) == LlMode::Reserve);
+        assert(levelup::av::selectLlMode(true, false, false) == LlMode::Legacy);
+        assert(levelup::av::selectLlMode(true, true, true) == LlMode::Legacy);
+        assert(std::string(levelup::av::llModeName(LlMode::Capped)) == "capped");
         assert(std::string(levelup::av::llModeName(LlMode::Eager)) == "eager");
         assert(std::string(levelup::av::llModeName(LlMode::Reserve)) == "hold");
         assert(std::string(levelup::av::llModeName(LlMode::Legacy)) == "legacy");
