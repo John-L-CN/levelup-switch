@@ -1,5 +1,7 @@
 #pragma once
-// Included only by rtc_session.cpp in profile builds. No per-packet logging.
+// Included by rtc_session.cpp on Switch 1 WebRTC builds. RX profile builds add
+// receive, heartbeat and SRTP status probes; release builds keep only the SRTP
+// replay-window recovery wrappers. No per-packet logging.
 #include <sys/socket.h>
 #include <algorithm>
 #include <atomic>
@@ -8,16 +10,33 @@
 #include <switch.h>
 
 #include "levelup/log.hpp"
-#include "levelup/rx_flags.hpp"
 #include "levelup/srtp_guard.hpp"
+#ifdef LEVELUP_RX_PROFILE
+#include "levelup/rx_flags.hpp"
+#endif
 
 extern "C" {
 int __real_srtp_unprotect(void* ctx, void* srtp_hdr, int* len_ptr);
 int __real_srtp_unprotect_rtcp(void* ctx, void* srtcp_hdr, int* len_ptr);
 int srtp_remove_stream(void* session, uint32_t ssrc);
+#ifdef LEVELUP_RX_PROFILE
+decltype(recvfrom) __real_recvfrom;
+#endif
 }
 
 namespace levelup::rtt {
+inline constinit SrtpReplayGuard srtpGuard;
+
+inline int64_t monotonicMs() {
+    return static_cast<int64_t>(armTicksToNs(armGetSystemTick()) / 1000000ULL);
+}
+
+inline uint32_t readBe32(const unsigned char* p) {
+    return (static_cast<uint32_t>(p[0]) << 24) | (static_cast<uint32_t>(p[1]) << 16) |
+           (static_cast<uint32_t>(p[2]) << 8) | static_cast<uint32_t>(p[3]);
+}
+
+#ifdef LEVELUP_RX_PROFILE
 inline constinit std::atomic<bool> enabled{false};
 inline constinit std::atomic<uint64_t> packets{0}, recvUs{0}, maxRecvUs{0};
 
@@ -68,7 +87,7 @@ struct Window {
     }
 };
 
-// ---- SRTP inbound probe / replay-window recovery ----
+// ---- SRTP inbound probe counters ----
 // Counter bucket 31 collects any status outside 1..30. libsrtp2 statuses:
 // 7=auth_fail, 9=replay_fail, 10=replay_old, 26=pkt_idx_old.
 inline constinit std::atomic<uint32_t> srtpOk{0}, srtcpOk{0};
@@ -76,22 +95,12 @@ inline constinit std::atomic<uint32_t> srtpFailTotal{0}, srtcpFailTotal{0};
 inline constinit std::atomic<uint32_t> srtpResets{0};
 inline std::atomic<uint32_t> srtpFail[32]{};
 inline std::atomic<uint32_t> srtcpFail[32]{};
-inline SrtpReplayGuard srtpGuard;
 inline std::atomic<bool> srtpStartupLogged{false};
 
 inline bool srtpAutoResetEnabled() {
     // Default on in the RX profile; an empty SD flag disables it for A/B.
     static const bool enabledFlag = !levelup::rx::flagExists("rx-srtp-reset-off.flag");
     return enabledFlag;
-}
-
-inline int64_t monotonicMs() {
-    return static_cast<int64_t>(armTicksToNs(armGetSystemTick()) / 1000000ULL);
-}
-
-inline uint32_t readBe32(const unsigned char* p) {
-    return (static_cast<uint32_t>(p[0]) << 24) | (static_cast<uint32_t>(p[1]) << 16) |
-           (static_cast<uint32_t>(p[2]) << 8) | static_cast<uint32_t>(p[3]);
 }
 
 inline void bumpFail(std::atomic<uint32_t>* table, int status) {
@@ -124,13 +133,21 @@ inline std::string srtpSample() {
     }
     return out;
 }
+#endif
 
-inline void onSrtpFailure(void* ctx, void* hdr, int* len, int status, uint32_t ssrcOffset,
-                          std::atomic<uint32_t>* table, std::atomic<uint32_t>& total,
-                          const char* tag) {
-    bumpFail(table, status);
-    total.fetch_add(1, std::memory_order_relaxed);
-    if (!srtpAutoResetEnabled() || !hdr || !len || *len < static_cast<int>(ssrcOffset + 4)) {
+// ---- SRTP inbound replay-window recovery ----
+// When one SSRC keeps failing with replay_old/pkt_idx_old inside a short
+// window, remove its cached inbound stream so the next packet is cloned from
+// the ssrc_any_inbound template with a fresh replay database (same key, no
+// DTLS renegotiation). Active in RX profile and release Switch 1 builds.
+inline void recoverSrtp(void* ctx, void* hdr, int* len, int status, uint32_t ssrcOffset,
+                        const char* tag) {
+#ifdef LEVELUP_RX_PROFILE
+    if (!srtpAutoResetEnabled()) {
+        return;
+    }
+#endif
+    if (!hdr || !len || *len < static_cast<int>(ssrcOffset + 4)) {
         return;
     }
     const uint32_t ssrc = readBe32(static_cast<const unsigned char*>(hdr) + ssrcOffset);
@@ -138,7 +155,9 @@ inline void onSrtpFailure(void* ctx, void* hdr, int* len, int status, uint32_t s
         return;
     }
     if (srtp_remove_stream(ctx, ssrc) == 0) {
+#ifdef LEVELUP_RX_PROFILE
         srtpResets.fetch_add(1, std::memory_order_relaxed);
+#endif
         logInfo(std::string("[Srtp] reset ") + tag + " ssrc=" + std::to_string(ssrc) +
                 " err=" + std::to_string(status));
     }
@@ -146,7 +165,7 @@ inline void onSrtpFailure(void* ctx, void* hdr, int* len, int status, uint32_t s
 } // namespace levelup::rtt
 
 extern "C" {
-decltype(recvfrom) __real_recvfrom;
+#ifdef LEVELUP_RX_PROFILE
 ssize_t __wrap_recvfrom(int fd, void* buf, size_t len, int flags, sockaddr* addr, socklen_t* size) {
     using namespace levelup::rtt;
     if (!enabled.load(std::memory_order_relaxed))
@@ -162,26 +181,37 @@ ssize_t __wrap_recvfrom(int fd, void* buf, size_t len, int flags, sockaddr* addr
     }
     return result;
 }
+#endif
 
 int __wrap_srtp_unprotect(void* ctx, void* srtp_hdr, int* len_ptr) {
-    using namespace levelup::rtt;
     const int st = __real_srtp_unprotect(ctx, srtp_hdr, len_ptr);
     if (st == 0) {
-        srtpOk.fetch_add(1, std::memory_order_relaxed);
+#ifdef LEVELUP_RX_PROFILE
+        levelup::rtt::srtpOk.fetch_add(1, std::memory_order_relaxed);
+#endif
         return 0;
     }
-    onSrtpFailure(ctx, srtp_hdr, len_ptr, st, 8, srtpFail, srtpFailTotal, "rtp");
+#ifdef LEVELUP_RX_PROFILE
+    levelup::rtt::bumpFail(levelup::rtt::srtpFail, st);
+    levelup::rtt::srtpFailTotal.fetch_add(1, std::memory_order_relaxed);
+#endif
+    levelup::rtt::recoverSrtp(ctx, srtp_hdr, len_ptr, st, 8, "rtp");
     return st;
 }
 
 int __wrap_srtp_unprotect_rtcp(void* ctx, void* srtcp_hdr, int* len_ptr) {
-    using namespace levelup::rtt;
     const int st = __real_srtp_unprotect_rtcp(ctx, srtcp_hdr, len_ptr);
     if (st == 0) {
-        srtcpOk.fetch_add(1, std::memory_order_relaxed);
+#ifdef LEVELUP_RX_PROFILE
+        levelup::rtt::srtcpOk.fetch_add(1, std::memory_order_relaxed);
+#endif
         return 0;
     }
-    onSrtpFailure(ctx, srtcp_hdr, len_ptr, st, 4, srtcpFail, srtcpFailTotal, "rtcp");
+#ifdef LEVELUP_RX_PROFILE
+    levelup::rtt::bumpFail(levelup::rtt::srtcpFail, st);
+    levelup::rtt::srtcpFailTotal.fetch_add(1, std::memory_order_relaxed);
+#endif
+    levelup::rtt::recoverSrtp(ctx, srtcp_hdr, len_ptr, st, 4, "rtcp");
     return st;
 }
 }

@@ -428,7 +428,10 @@ void AVFrameQueue::configure(
         levelup::rx::flagExists("rx-pace-legacy.flag"),
         levelup::rx::flagExists("rx-pace-hold.flag"));
 #else
-    llPacingMode = levelup::av::LlMode::Legacy;
+    // Release builds use the same eager latest-wins pacing validated in the
+    // 9017 RX build. Legacy zero-buffer pacing is only reachable through the
+    // RX-only rx-pace-legacy.flag for A/B.
+    llPacingMode = levelup::av::LlMode::Eager;
 #endif
     renderQueueWaitEmaUs = 0;
 }

@@ -21,9 +21,11 @@
 #include <rtc/rtcpreceivingsession.hpp>
 #endif
 
-#if defined(LEVELUP_RX_PROFILE) && defined(__SWITCH__)
+#if defined(LEVELUP_SRTP_RECOVERY) && defined(__SWITCH__)
 #include "levelup/rtt_probe.hpp"
+#if defined(LEVELUP_RX_PROFILE)
 #define LEVELUP_RTT_SWITCH 1
+#endif
 #endif
 
 namespace levelup::net {
