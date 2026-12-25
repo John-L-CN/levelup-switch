@@ -8,17 +8,13 @@
 
 ## 0. 当前状态速览（每轮必须更新此块）
 
-- **最新交接时间**：2026-12-25（9011 首包：确定性修复手柄 46 字节包字节序 + 1020 网络单变量候选 A「`conn_poll_process_udp` 每轮公平上限 1000→128」；同包把默认收包基线收敛为纯逐包 `recvfrom`。**已编译，待真机验证**）。
-- **当前首选测试包**：`dist/rx-test/9011-gamepad-order-faircap/LevelUp-NX-v0.4.9011.nro`（本地 tag `v0.4.9011` commit `94d70abad024e90c53f6516ceae3fc216673aef5`，Build ID `4ce15df7a7357f897443ed8c7574129cc5983212`，NRO 21,528,457 B，SHA-256 `b149a0e7e3a96177988bb73b8d9e7d4a0e4df59d031f2962608798b60eee2575`；匹配 ELF `E:\AICode\lianzidashi\levelup\Switch\dist\rx-test\9011-gamepad-order-faircap\symbols-v0.4.9011\LevelUp-NX-v0.4.9011.elf`，SHA-256 `6f12ceea37a6e9058141939fc441373e0d7ae19c2c2f24af5a111ee58cb66264`）。真机状态：**已编译，待真机验证**（手柄修复与 cap 改动均未上机）。
-- **9011 改了什么（两个正交改动 + 基线收敛）**：
-  1. 手柄（与网络吞吐正交）：`input_packet.cpp` `buildGamepadPacket` inner `10..11` 改为 `vpadId`、`12..13` 改为 `activeGamepadMask`；`switch_input_bridge.cpp` 调用点改传掩码（单柄 `1`、双柄 `3`）；`test_m4` 断言改正并新增 `vpadId=4` 用例（先红后绿）。
-  2. 网络单变量（候选 A）：`conn_poll_process_udp` 每轮公平上限 `left` 从 `1000` 降到 `128`（libjuice 补丁 `patch_libjuice_rx_fair_cap`，sentinel `SWITCH-RX-FAIRCAPP`）；SD 空文件 `rx-cap1000.flag` 可同包 A/B 恢复 `1000`。同步把默认收包基线收敛为纯逐包 `recvfrom`（MMSG32 改为 `rx-mmsg.flag` opt-in，`rx-single.flag` 仍强制逐包）。
-- **9011 SD 开关说明（默认全部不建）**：
-  1. 收包方式：默认纯逐包 `recvfrom`（启动 `SWITCH-RX-MMSG32 init enabled=0 ... flag=rx-mmsg.flag ver=3`、`[RX4] mmsgMode=0`）；`rx-mmsg.flag` = 显式启用 MMSG32（已知失败，不建议）；`rx-single.flag` 仍强制逐包（用户 SD 上留着无妨）。
-  2. 每轮公平上限：默认 `cap=128`（启动 `SWITCH-RX-FAIRCAPP init cap=128 flag=rx-cap1000.flag`）；`rx-cap1000.flag` = 退回 9010 的 1000 上限做同包 A/B。
-  3. 内核缓冲池：默认保持 1 MiB 池（`udp pool size=1048576 mode=1`）；`udp-pool-default.flag` = 旧 `0xA500`（不要建）。
-- **历史包状态备注**：9007 首包 `strcmp` 崩禁用；9009 启动期 Logger 空指针崩禁用；9008 MMSG-on 因 `dataLen=4096` 卡首帧、9008 小池逐包能进但卡；9010 默认 MMSG-on 已失败，9010 `rx-single`（大池逐包）菜单可用但 1020 视频仍卡；9011 未上机。
-- **回退基线包**：`dist/rx-test/LevelUp-NX-v0.4.9005.nro`（逐包收 + prio38/core1，已知可进游戏）或 9010 + `rx-single.flag`（输入/菜单可用但 1020 视频仍卡，仅对照）；9007/9009 禁用；9008/9010 默认 MMSG 勿裸测；`dist/rx-test/LevelUp-NX-v0.4.9006.nro` 与 `9006-250ms/` 同名包**不可混用 ELF**。
+- **最新交接时间**：2026-12-25（9011 真机结果回写：① 手柄仍部分无响应——9011 已修字节序，但 `SwitchInputBridge::start()` 把 `session_orchestrator.cpp:1001` 预设的 `m_vpadId=4` 又重置回 `1`，预分配路径跳过异步分配回调后无人再写回，`id=4` 游戏仍发 `controller=1`；② cap=128 生效：`roundBusy` 均值从 9010 的 350–380 ms 降到 30–54 ms、`pollRounds` 从 13–14/5 s 升到约 100–160/5 s，输入/菜单在 1020 保持正常（两次干净退出、仅 2 次 46–62 ms UI stall），但 `recv` 均值仍 320–415 µs、高码率窗每 5 s 触顶 80–110 次、`lost` 局 1 8,855 / 局 2 12,949，1020 视频仍不达标；③ 新网络环境基础 RTT 从旧 13–37 ms 抬高到 43–57 ms，并在高码率/队列积压时出现 1–4.5 s 尖峰，但首丢前 `fion` 已 0.86–0.96 MiB、`recv` 与旧 1020 段 ~333 µs 同量级，客户端排空赤字可独立复现，网络变差是叠加放大因素，需同网络 1020 vs 1581 对照隔离）。
+- **当前首选包（无新包）**：`v0.4.9011` 已真机实测（仍待修手柄 reset）；暂无 9012 包。本地 tag `v0.4.9011`（源码 commit `94d70ab`，PR #35 squash `ccedc9b`）；NRO `dist/rx-test/9011-gamepad-order-faircap/LevelUp-NX-v0.4.9011.nro`（SHA-256 `b149a0e7e3a96177988bb73b8d9e7d4a0e4df59d031f2962608798b60eee2575`，Build ID `4ce15df7a7357f897443ed8c7574129cc5983212`，NACP `0.4.9011`）；匹配 ELF 同目录 `symbols-v0.4.9011/LevelUp-NX-v0.4.9011.elf`（SHA-256 `6f12ceea37a6e9058141939fc441373e0d7ae19c2c2f24af5a111ee58cb66264`，勿拷 SD）。
+- **9011 真机自检**：`version=0.4.9011`、`udp pool size=1048576 mode=1 probeErr=0`、`SWITCH-RX-MMSG32 init enabled=0 ... flag=rx-mmsg.flag ver=3`、`[RX4] mmsgMode=0`、`SWITCH-RX-FAIRCAPP init cap=128 flag=rx-cap1000.flag`；全程 `1020/307/1331 MHz`、1080P profile=3；两局均 `[Input] routing: hh=0 w=[1,0,0,0] -> p1=(hh=0,w=0)`（无线手柄）；局 1 `3f36y8jz`/pkg=48681 预分配 vPad `id=1`（串流约 82 s），局 2 `o0o3cwtg`/pkg=53189 预分配 vPad `id=4`（串流约 73 s）。
+- **下一轮优先（建议 9012，单变量确定性修复）**：`SwitchInputBridge::start()` 不再无条件 `m_vpadId.store(1)` / `m_vpadId2.store(0)`（改为构造期默认值，或把 `setPlayerVPadId` 挪到 `start()` 之后），并补 `test_m4` 回归断言「`start()` 保留预配 vPad id（含 4）」；可在首包输出一次性 `vpadId/mask` 自检日志。网络侧不动。视频侧下一步候选 B（NACK 单序号冷却）或同网络做 1020 vs 1581 对照；不要用超频冒充达标。
+- **SD 标志说明（默认全部不建）**：默认纯逐包 + cap=128 + 1 MiB 池；`rx-cap1000.flag` 恢复 1000（A/B）；`rx-mmsg.flag` opt-in MMSG（已知失败，不建）；`rx-single.flag` 仍强制逐包（留着无妨）；`udp-pool-default.flag` 不建。
+- **历史包状态备注**：9007 首包 `strcmp` 崩禁用；9009 启动期 Logger 空指针崩禁用；9008 MMSG-on 因 `dataLen=4096` 卡首帧、小池逐包能进但卡；9010 默认 MMSG-on 失败，9010 `rx-single`（大池逐包）菜单可用但 1020 视频仍卡；9011 已测：cap=128 调度/输入改善但 1020 视频仍卡，手柄 `id=4` 因 reset bug 仍未恢复。
+- **回退基线包**：`dist/rx-test/LevelUp-NX-v0.4.9005.nro`（逐包收 + prio38/core1，已知可进游戏）或 9010 + `rx-single.flag`（输入/菜单可用但 1020 视频仍卡，仅对照）；9007/9009 禁用；9008/9010 默认 MMSG 勿裸测；9011 可继续作 cap=128 对照包。
 
 ---
 
@@ -531,6 +527,37 @@
   3. 若明显回归（额外 poll IPC 使排空更差）→ 下次构建撤回 cap 改动（恢复 1000 默认）或保留 flag 对照；兜底回退 `dist/rx-test/LevelUp-NX-v0.4.9005.nro` 或 9010 + `rx-single.flag`。
   4. 手柄若 `id=4` 仍无响应但 `id=1` 正常 → 下一候选是预分配复用跳过 `/addVPad2` 的绑定问题（不预先叠加）；若 `id=4` 恢复则不改。
 - 产物路径、SD A/B 标志文件与回退包：NRO `E:\AICode\lianzidashi\levelup\Switch\dist\rx-test\9011-gamepad-order-faircap\LevelUp-NX-v0.4.9011.nro`；匹配 ELF 同目录 `symbols-v0.4.9011/LevelUp-NX-v0.4.9011.elf`（勿拷 SD）+ `verification.json`；说明 `9011-README-测试说明.md`。SD 标志（默认全部不建）：`rx-cap1000.flag` = 公平上限回 1000（A/B）；`rx-mmsg.flag` = 启用 MMSG32（已知失败）；`rx-single.flag` = 仍强制逐包（留着无妨）；`udp-pool-default.flag` 不建。回退 `dist/rx-test/LevelUp-NX-v0.4.9005.nro`。
+
+### 9011 真机结果回写（手柄第二 bug：`start()` 重置 vpadId=1；cap=128 降轮时长但 1020 排空仍卡；新网络环境 RTT 抬高）
+
+- 日期：2026-12-25。
+- 版本 / 本地 tag / 源码 commit / 合并 PR 与 squash commit：被测包为 **9011**（本地 tag `v0.4.9011`，源码 commit `94d70abad024e90c53f6516ceae3fc216673aef5`，PR #35 squash `ccedc9b`）；本轮纯日志分析，无新构建、无新 tag。文档分支 `docs/rx-9011-field-results-vpad-reset`（从 `origin/main` `2285bbc` 新建），PR 号与 squash 合并哈希见本地 `RX-ROUNDS.md` 与本条回写。
+- Build ID / NRO 字节数与 SHA-256 / 匹配 ELF 绝对路径：9011 ON Build ID `4ce15df7a7357f897443ed8c7574129cc5983212`，NRO 21,528,457 B，SHA-256 `b149a0e7e3a96177988bb73b8d9e7d4a0e4df59d031f2962608798b60eee2575`；匹配 ELF `E:\AICode\lianzidashi\levelup\Switch\dist\rx-test\9011-gamepad-order-faircap\symbols-v0.4.9011\LevelUp-NX-v0.4.9011.elf`（SHA-256 `6f12ceea37a6e9058141939fc441373e0d7ae19c2c2f24af5a111ee58cb66264`）。无新崩溃报告。
+- 基线 commit / 独立 worktree / 独立依赖前缀：本轮不改代码、不重编；源码只读核对使用本地 `main` worktree（`Switch/.agents/worktrees/dsh-e58e5bbc-2bc8`，`2285bbc`）与 `Switch-9011-work`（`ccedc9b`）；文档 worktree `E:\AICode\lianzidashi\levelup\Switch-9011-result-doc-work`。主目录 `Switch/`（detached `2623505` + 用户未提交改动）未触碰。依赖/构建沿用 9011 基线（`Switch-9011-deps`）。
+- 本轮输入证据（原始日志持久路径、模式自检行、时长、频率/画质/场景）：
+  - 持久日志副本 `E:\AICode\lianzidashi\levelup\handoff-9003\levelup-20261225-9011-gamepad-and-stutter.log`（100,588 B，752 行，SHA-256 `2b781ac08141ef6e1cbb8582b6d6b7b55439689fd3f2b46bc3af4d29120118ac`）；离线 CSV `E:\AICode\lianzidashi\levelup\handoff-9003\20261225-9011-gamepad-stutter-rx.csv` 与 `20261225-9011-gamepad-stutter-mmsg.csv`（由 `tools/rx_report.py` / `tools/rx_mmsg_report.py` 生成）。原始日志含 UID/IP，严禁上传 GitHub/Release。
+  - 单进程两局，全程 `version=0.4.9011`、`udp pool size=1048576 mode=1 probeErr=0`、`SWITCH-RX-MMSG32 init enabled=0 ... flag=rx-mmsg.flag ver=3`、`[RX4] mmsgMode=0`、`SWITCH-RX-FAIRCAPP init cap=128 flag=rx-cap1000.flag`、`1020/307/1331 MHz`、`1920x1080 profile=3`。
+  - 局 1 `gameId=3f36y8jz pkg=48681`（`GameResource pre-allocated P1 vPad id=1`）：首帧 `14:50:58.217`，退出 `14:52:20.643`，串流约 82 s；首丢 `14:51:28.039`（缺口 143 包），`lost` 累计 8,855，5 次 `reference broken`。
+  - 局 2 `gameId=o0o3cwtg pkg=53189`（`pre-allocated P1 vPad id=4`）：首帧 `14:52:46.108`（3335 ms），退出 `14:53:59.017`，串流约 73 s；首丢 `14:53:26.018`（缺口 47 包），`lost` 累计 12,949，11 次 `reference broken`。
+  - 两局均 `[Input] routing: hh=0 w=[1,0,0,0] -> p1=(hh=0,w=0) p2=(w=-1)`（无线手柄）；输入 worker 正常（`in(poll≈3986–3996µs max≈4–11ms send≈34–5512µs)`，`pkts` 10 Hz 基线增长且活动段有额外变化包）。全程 `sent PLI+FIR` 51 次；`nack` 汇总 60,584、`repeatedNack` 53,167；`UI draw stall` 仅 2 次（46/62 ms，均在局 2 丢包后）。
+- 本轮唯一主改动：无代码改动。完成两份 CSV、分段加权统计、源码定位（手柄 reset bug）与三处文档更新。
+- 主机测试与离线核验原文：
+  - `python tools/rx_report.py <log> --csv ... --summary`：`1 session(s), 32 RX sample(s)`，带一条 `i=17 nack rollback 28948->0 rr rollback 4256->0 pli rollback 15->0`（两局切换导致聚合回滚）；`rx_mmsg_report.py`：`windows=32 mmsg_init_modes=[0, 0] first_reference_broken=14:51:28.039`。
+  - 分局统计：局 1 首丢前 `[RX-PRE]` 末桶 `fion=955383`（≈1 MiB 满），`recv` 窗均值 295–386 µs，`roundBusy` 窗均值 24.97–49.87 ms（p95/p99 偶达 131 ms），`batches/pollRounds` 100–159/5 s，`capHits` 80–110/5 s，`decode_fps` 丢包窗 14.6/26.1/32.9/34.2；局 2 首丢前 `fion=861984`，`recv` 321–415 µs，`roundBusy` 36.16–54.37 ms，`batches/pollRounds` 92–123/5 s，`capHits` 89–110/5 s，丢包后 `decode_fps` 16.5→9.2。对比 9010 `rx-single` 1020 段：`recv` 333.5 µs、`roundBusy` 均值最高 380 ms、`pollRounds` 13–14/5 s、`lost_delta` 7,812（45.5 s）。
+  - 网络环境对照：本轮开局低码率 RTT 43–57 ms（旧网络 9010 同包 1581 段 13–37 ms），高码率/队列积压后 RTT 出现 1,093→1,696→3,689→4,510 ms（局 2 4,464 ms），`alive echo` 计数停滞；RTT 尖峰与 `fion` 逼近 1 MiB 同步出现。
+- 真机结果：
+  - **手柄（仍未解，定位第二确定性 bug）**：局 2 为 `pre-allocated P1 vPad id=4` 的 `o0o3cwtg`。代码链路：`session_orchestrator.cpp:1001-1002` 在 `m_input.start()`（`1028`）之前调用 `m_input.setPlayerVPadId(0, m_vpadId=4)`，而 `switch_input_bridge.cpp:891-892` 的 `SwitchInputBridge::start()` 无条件 `m_vpadId.store(1); m_vpadId2.store(0);` 把 4 重置回 1；预分配路径已在 `session_orchestrator.cpp:830-835` 置 `m_allocatedVPad=true`，分配线程 `1220-1232` 的 `while (!m_allocatedVPad.load())` 直接跳过，异步回调 `748` 不会再调用 setter。因此 9011 实际发出的手柄包 inner `10..11` 仍是 `01 00`（vpadId=1），而非云端要求的 `04 00`；id=1 的游戏碰巧不受影响。这就是「部分游戏手柄依然没反应」的精确原因。局 1/局 2 都是无线手柄 `w=[1,0,0,0]`，输入线程与发包正常。
+  - **视频 + cap=128**：cap=128 达到预期调度效果（`roundBusy` 均值 30–54 ms、`pollRounds` ~100–160/5 s、输入/菜单 1020 下正常、两次干净退出），但 `recv` 单包仍 320–415 µs，高码率下每 5 s 触顶 80–110 次，`fion` 堆到 0.86–0.96 MiB 后首丢，之后 `reference broken` 16 次、`lost` 8,855+12,949、解码 fps 掉到 9–34，体感仍卡。
+  - **是否网络环境原因**：不能只归因网络——首丢前 `fion` 已满、`recv` 与 9010 旧网络 1020 段同量级（~330 µs）、`RX-PRE` 每秒只排 2.5–2.9k 包，客户端 1020 排空赤字独立复现；但新网络基础 RTT 抬高（43–57 ms）且抖动/尖峰明显更差，是叠加放大因素。隔离办法：同一网络、同一 9011 包做 1020 vs 1581 分段对照。
+- 本轮新证实 / 新证伪 / 仍未证实：
+  - 新证实：① cap=128 显著缩短 `conn_poll_process` 单轮持锁时长（`roundBusy` 均值从 ~350–380 ms 降到 ~30–54 ms，`pollRounds` 升到 ~100–160/5 s），输入/菜单响应正常；② 9011 手柄无响应是 `SwitchInputBridge::start()` 重置预配 vPad ID（id=4→1）的第二个确定性 bug；③ 新网络环境基础 RTT/抖动明显差于旧网络（41–57 ms 低载基线、4.5 s 尖峰）。
+  - 新证伪：① 「9011 修字节序后 `vpadId=4` 手柄即恢复」被证伪（reset bug 仍发 controller=1）；② 「cap=128 单独可救 1020 视频」被证伪（`recv` 均值未降、仍大量丢包）；③ 「纯网络环境问题」不能解释全部（客户端 1020 排空赤字独立复现）。
+  - 仍未证实：① 9012 修 reset 后 `o0o3cwtg`（id=4）真机手柄恢复与 `id=1` 回归；② 新网络下 1581 是否仍满 60 fps（隔离网络贡献）；③ 1020 达标还缺哪一环（NACK 冷却/单包 IPC/调度）；④ P2 预配 vPad 同样会被 `start()` 重置（代码可见，未真机）。
+- 下一轮判读条件与决策分支：
+  1. **9012 单变量确定性修复（优先）**：去掉/条件化 `SwitchInputBridge::start()` 的 `m_vpadId.store(1)`/`m_vpadId2.store(0)`（构造期设默认或把 `setPlayerVPadId` 挪到 `start()` 之后），补 `test_m4` 回归断言「start() 保留预配的 P1/P2 vPad id（含 id=4）」，可加首包一次性 `vpadId/mask` 自检日志；不改网络代码。真机重点再测 `o0o3cwtg`/pkg=53189（id=4）并回归 `id=1` 游戏。
+  2. **视频/网络**：先在同一网络用 9011（或 9012）做 1020 vs 1581 同场景对照，确认新网络对 1581 是否也掉帧/高 RTT；之后才按单变量推进候选 B（`RtpReorderBuffer` 单序号 NACK 冷却，局部改 + `test_m3` 补「冷却期内不重复、冷却后仍重发」），严禁整包合并 `refactor/rtcp-rtt-nack`、不关 NACK、不超频宣布达标。验收仍固定 1020/307/1331 MHz 5 分钟平均实际呈现 ≥58 FPS + 15 分钟热稳定。
+  3. 若 9012 修复后 `id=4` 仍无响应，第二检查点才是预分配跳过 `/addVPad2` 的绑定问题或 `activeGamepadMask` 推导（当前先不叠加）。
+- 产物路径、SD A/B 标志与回退包：本轮无新 NRO。复用 `E:\AICode\lianzidashi\levelup\Switch\dist\rx-test\9011-gamepad-order-faircap\LevelUp-NX-v0.4.9011.nro`；SD 标志同前（默认不建；`rx-cap1000.flag` A/B；`rx-mmsg.flag` 不建）。回退 `dist/rx-test/LevelUp-NX-v0.4.9005.nro` 或 9010 + `rx-single.flag`（对照）。
 
 ### 下轮追加模板（复制到本节末尾填写，不要删模板）
 
