@@ -83,6 +83,7 @@
 | 9014 | 主线诊断，改为数量、编号，撤销重绑 | 已编译，待真机验证，仅供排查分支差异 |
 | 9015 | 重构线，保留精简包，修启动重置，测收包与心跳 | 真机：手柄恢复；1020 高载 util 77.6–98.1% 未达标；1581 高载 48–51 fps 也未达标；新增 SRTP 拒收与干净低载呈现丢帧两项证据 |
 | 9016 | 重构线，RX 探测 SRTP 状态并自动重建入站流（rx-srtp-reset-off.flag 关闭）；latest-wins 加 1 帧储备（rx-pace-legacy.flag 回退） | 真机（1020 全程、无 flag）：手柄正常；低载 fresh 59.84（9015 41.67）、S2 高载 58.45、S1 高载 52.28；SRTP 未复现（fail=0/resets=0）；S2 一次 92+38 包缺口 1.38 s 后恢复 |
+| 9017 | 重构线，latest-wins 默认改 Eager（队列非空即消费，深度≥4 才丢到 2；rx-pace-hold.flag 回 9016 储备，rx-pace-legacy.flag 回 9015 零缓冲） | 已编译，待真机验证（目标 qwaitUs 28–36 ms→约 12–18 ms，fresh 保持 ≥58） |
 
 ## 2026-12-25 更正 9011–9013 手柄结论
 
@@ -116,3 +117,15 @@
 - S2 缺口：19:46:19.679 gap 92 pkts、19:46:20.988 gap 38 pkts，IDR 20.971/21.105；alive lost 累计 2292；音频 19:46:28/19:46:58 均 drop=0/plc=16/trim=105/lat=40 ms；S1 音频全程 drop=0/plc=0/trim=0。
 - SRTP 探针 32 行全为 fail=0/rtcpFail=0/resets=0；高载 ok≈2.9–3.1k/s；libRTC 无告警。9015 的级联拒收未复现，自动恢复未触发（有效性待拥塞环境复测）。
 - 结论：1 帧储备把干净低载从 41.67 提到 59.84、S2 高载 58.45，玩家反馈不卡；S1 高载 52.28 仍有 pskip/ovf，可作下一轮单变量（丢弃阈值 4→5 / push keep 3）的观察点。5 分钟与 15 分钟验收、热稳定与双柄/震动未验收。
+
+
+## 9016 长时验证（2026-12-25，4 分 22 秒，1020 默认频率，无 flag）
+
+日志 handoff-9003/20261225-9016-long-levelup.log（单局 3f36y8jz/id=1，52 draw 窗 262.1 s，SHA-256 e93d81ba…）：fresh 58.25 fps（53.2–59.6，12 窗 <58，gaps100ms 0），maxGap 50.2 ms，draw 60.01/s；高载 48 窗 241.4 s：3142 media/s、recvAvg 212 µs、util 66.7%、recvMax 33.7 ms、echoMax ≤100 ms、RTT 14–47 ms、lost 0、NACK 1 次；avq qwaitUs 28–36 ms、empty=1、drop≈hold≈1.6/s（pskip 36→418、ovf 3→6）；broken 2 均为 FU-A frame dropped 且紧随 60 s silent IDR refresh，19 ms 后 IDR 恢复；52 行 [Srtp] 全 fail=0/resets=0；音频全程 drop=0/plc=0/trim=0。结论：9016 长时稳定，代价是 qwaitUs 比 9015 legacy（9–15 ms）多约 1 帧、平均损失约 1.75 fps。
+
+## 9017 设计（2026-12-25，已编译，待真机验证）
+
+- 目标：在保持 fresh ≥58 fps 的前提下尽量降低呈现延迟（用户要求）。
+- 依据：9016 的 drop/hold 成对出现（各约 1.6/s），而 9015 legacy 的丢帧来自 q≥3 丢到 1 与 2-for-6 两条激进丢弃规则，不是「立即消费」本身。改为 eager-relaxed：每绘只要队列非空就消费队头（去掉 Reserve 的 1 帧 hold 等待），仅当深度≥4 时先丢到 2 再消费 1，push 溢出保留 2 帧。
+- 预期：front 帧年龄回到「到达→下一绘」量级，qwaitUs 约 12–18 ms（9016 28–36 ms、9015 9–15 ms）；fresh 约 59–60；maxGap ≤50 ms。风险：真实到达抖动若大于样本，empty 与 drop 会同步上升或 fresh 跌破 58；届时同包 `rx-pace-hold.flag` 回 9016，`rx-pace-legacy.flag` 回 9015 对照（legacy 优先）。
+- 未改：SRTP 探针/自动恢复、网络收发、NACK/RTCP、解码、码率、频率。OFF 构建保持原行为。
