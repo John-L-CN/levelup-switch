@@ -89,6 +89,7 @@
 | 9017 | 重构线，latest-wins 默认改 Eager（队列非空即消费，深度≥4 才丢到 2；rx-pace-hold.flag 回 9016 储备，rx-pace-legacy.flag 回 9015 零缓冲） | 真机（1020/1581 分段、无 flag）：稳态 59.4–60.01 fps；qwaitUs 仍 17–37 ms（均值约 30）；1581 recvAvg 104–138 µs/util 23–44% 无丢失；1020 recvAvg 185–222 µs/util 51–74%，在 util≈88% 与切频窗出现 200–450 ms 停顿（broken 9） |
 | 9018 | 重构线，latest-wins 默认 Capped：Eager 加 17000 µs 年龄上限，队列≥2 且队头≥17 ms 则丢到最新再消费；rx-pace-eager.flag 回 9017 | 真机（1020 全程、无 flag）：qwaitUs 8.0–12.9 ms 达成低延迟，但 fresh 56.01（1080P 2 分 25 秒）/56.83（720P 70 s）未达 ≥58；pskip≈drop≈empty 约 3–4/s；网络/SRTP/音频干净；未发版 |
 | 9019 | 重构线，Capped 上限/最小队列做成 flag：默认 17 ms/队列≥2（同 9018）；rx-pace-cap24.flag（24 ms）、rx-pace-cap28.flag（28 ms）、rx-pace-q3.flag（17 ms 仅队列≥3 丢） | 已编译，待真机验证（目标 fresh ≥58 且 qwaitUs 最低） |
+| v0.4.23 | 正式版：按 9017 行为发布（release/v0.4.23，合并进 main 12a97be）；OFF 默认 Eager + SRTP 回放窗口自动恢复 | 已发布：GitHub Release + Cloudflare OTA；OFF 8716485 B、NACP 0.4.23、SHA-256 1f2e33be… |
 
 ## 2026-12-25 更正 9011–9013 手柄结论
 
@@ -168,3 +169,10 @@
 - 机制：Capped 消费路径不变，`LlPolicy{mode,maxAgeUs,minQueue}` 由 flag 选择——默认 17000 µs/队列≥2（同 9018）；`rx-pace-cap24.flag` 24000/2；`rx-pace-cap28.flag` 28000/2；`rx-pace-q3.flag` 17000/3（仅队列≥3 时丢，丢后仍留 2 帧，不再制造 empty）；`rx-pace-eager.flag`/`rx-pace-hold.flag`/`rx-pace-legacy.flag` 回 9017/9016/9015。优先级 legacy>hold>eager>cap28>cap24>q3>capped。自检 `[RX] pacing mode=capped capUs=17000 minQueue=2 flag=...`。
 - 预期：cap24/cap28 减少丢帧、fresh 升向 58–59、qwaitUs 约 12–22 ms；q3 fresh 约 59–60、qwaitUs 约 20–28 ms；eager 为 9017 基线。一次只建一个 flag，日志分开存。
 - 未改：SRTP 探针/恢复、网络收发、解码、NACK/RTCP、频率；OFF 构建不变。
+
+## v0.4.23 发布（2026-12-25，按 9017 行为）
+
+- 9018 真机 fresh 56.0/56.8 未达 ≥58，用户选定 9017（稳态 59.4–60.01 fps、qwaitUs 约 30 ms）发正式版。
+- 发布构建（OFF）把 9017 行为落进标准包：非 RX 默认 `LlMode::Eager`；`LEVELUP_SRTP_RECOVERY` 使 `--wrap=srtp_unprotect(_rtcp)` 与 `recoverSrtp` 常驻（RX 探针/日志/flag 仍仅 RX）；vpad 预配 ID 修复随 9017 自带。
+- 指纹：OFF 8716485 B、NACP 0.4.23、Build ID 219cdf69…、NRO SHA-256 1f2e33be7128cf8cff664e5b0cb33b5058ec05be0d9ba7f090e144f82a730707；ON（tag 处）8728773 B、Build ID df04649f…。
+- 发布验证：GitHub Release 仅 nro + nro.zst（3212135 B）；Cloudflare OTA update.json 返回 0.4.23 且 CDN zst 解压后 sha256 一致。main 合并提交 12a97be（树 = release/v0.4.23 ca8bbfd），tag v0.4.23。

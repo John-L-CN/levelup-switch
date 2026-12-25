@@ -2,6 +2,7 @@
 
 ## 0. 当前状态速览
 
+- **已发版 v0.4.23（2026-12-25）**：按 9017 行为发布，`main` 已替换为 release/v0.4.23（合并提交 12a97be，树 = ca8bbfd），远端 tag v0.4.23 已推。OFF 构建 8716485 B，NACP 0.4.23，Build ID 219cdf69cad1ed441d73da272b9c3b13b7ac3d71，NRO SHA-256 1f2e33be7128cf8cff664e5b0cb33b5058ec05be0d9ba7f090e144f82a730707。GitHub Release（nro + nro.zst）与 Cloudflare OTA `update.json` 均已发布并验证（CDN zst 解压后 sha256 一致）。发布构建在 9017 基础上把 Eager 低延迟调度设为非 RX 默认，并把 SRTP 回放窗口自动恢复编入 Switch 1 WebRTC 构建（探针/日志/flag 仍仅 RX）。产物与符号在 `E:\AICode\lianzidashi\levelup\Switch\dist\release-v0.4.23\`。
 - 首选 dist/rx-test/9019-latency-tune/LevelUp-NX-v0.4.9019.nro，本地 tag v0.4.9019 / db593d16d90b564b3d1d429d6a5415e4fd1c03ac，Build ID 8ee7d4370b226ece6822a513298b8dd2626bddc9，NACP 0.4.9019，8732869 B。NRO SHA-256 c23acfbcc65e2a3e17360fac9e866e6d84462be18e1b803605acc308ebc39ef4。已编译，待真机验证。
 - 匹配调试文件 dist/rx-test/9019-latency-tune/symbols-v0.4.9019/LevelUp-NX-v0.4.9019.elf，SHA-256 5d9b537c3bd9b2dad62f72716224f4783d05d786c83a81d7969b3ed495e6512a。不拷 ELF 到 SD。
 - 9019 唯一改动（仅 RX ON）：Capped 的年龄上限/最小队列做成 SD flag，默认与 9018 完全相同（17000 µs、队列≥2）。`rx-pace-cap24.flag`=24000 µs、`rx-pace-cap28.flag`=28000 µs、`rx-pace-q3.flag`=17000 µs 但仅队列≥3 时丢（丢后仍留 2 帧，不再制造 empty）；`rx-pace-eager.flag`/`rx-pace-hold.flag`/`rx-pace-legacy.flag` 回 9017/9016/9015；优先级 legacy>hold>eager>cap28>cap24>q3>capped。自检 `[RX] pacing mode=capped capUs=17000 minQueue=2 flag=rx-pace-legacy.flag,flag=rx-pace-hold.flag,flag=rx-pace-eager.flag,flag=rx-pace-cap24.flag,flag=rx-pace-cap28.flag,flag=rx-pace-q3.flag`。SRTP 探针/恢复、网络、解码、频率未改；OFF 保持原行为。
@@ -193,3 +194,15 @@
 - 主机测试原文：`test_rx_9019: ALL PASSED`（普通+ASan）、`test_rx_9018: ALL PASSED`（普通+ASan）、`test_rx_9017: ALL PASSED`（普通+ASan）、`test_m3_video_rtp: ALL PASSED`、`test_m4_input_rumble: ALL PASSED`（普通、RX、RX ASan）、`python -m unittest test_rx_field_report` Ran 3 tests OK。
 - 构建原文：ON/OFF 成功；`build/verify_9019.py` → `ALL_9019_VERIFICATION_PASSED`（ON 独有 `[RX] pacing mode=`、capUs=、minQueue=、rx-pace-{legacy,hold,eager,cap24,cap28,q3}.flag、[Srtp] 与 wrap 符号，OFF 全无；wrap/onSrtpFailure 无 tpidr_el0；onSrtpFailure 调 srtp_remove_stream；conn_poll_process_udp 无 recvmmsg/tpidr_el0；deps 哈希未变）。OFF NACP 0.4.21，Build ID 051c87ac627a94d2a78117e075ed1357a5308c35，8712389 B。
 - 真机判读：每档看 `[Draw]` fresh/maxGap/gaps100ms 与 `[Perf]` 的 `avq(qwaitUs/drop/empty/pskip/ovf/hold/burst/fps)`；目标 fresh ≥58、maxGap ≤50 ms、gaps100ms=0 且 qwaitUs 最低。选定后再跑 5 分钟 1080P 与 15 分钟热稳定，未达不发版。回退 9017 或 9016。
+
+### v0.4.23 发版记录（2026-12-25，按 9017 行为）
+
+- 用户决策：9018 真机 fresh 未达 ≥58，选 9017（稳态 59.4–60.01 fps、qwaitUs 约 30 ms）发正式版；9019 调参包留作后续。
+- 发布分支 release/v0.4.23 基于 95d1889（9017），新增 4fcac0b（release 构建启用 Eager + SRTP 恢复）与 ca8bbfd（update.json）：
+  - `AVFrameHolder.cpp`：非 RX 构建 `llPacingMode = LlMode::Eager`（原来 Legacy；Legacy 仅经 RX 的 rx-pace-legacy.flag 可达）。
+  - `rtt_probe.hpp` / `rtc_session.cpp` / `CMakeLists.txt`：新增 `LEVELUP_SRTP_RECOVERY`（Switch 1 WebRTC 构建，含非 RX），`--wrap=srtp_unprotect(_rtcp)` 与 `recoverSrtp` 常驻；RX 探针（RttPath/Draw/Srtp 计数、recvfrom wrap、SD flag）仍仅 `LEVELUP_RX_PROFILE`，`--wrap=recvfrom` 仅 RX。
+  - CMake `LEVELUP_VERSION 0.4.23`、README 玩家更新日志、update.json。
+- 验证：OFF（release）NACP 0.4.23 / Build ID 219cdf69… / 8716485 B / SHA-256 1f2e33be…；ON（RX，tag 处构建）NACP 0.4.23 / Build ID df04649f… / 8728773 B；OFF 无 `[RttPath]`/`[Draw]`/`[RX]`/`rx-pace-*`/`rx-srtp-*`/`pad(count=` 字符串，含 `[Srtp] reset ` 与 `__wrap_srtp_unprotect(_rtcp)`（调用真实 srtp_unprotect，recoverSrtp 调 srtp_remove_stream，无 tpidr_el0）；conn_poll_process_udp 无 recvmmsg/tpidr_el0；deps 哈希未变；`ALL_RELEASE_V0.4.23_VERIFICATION_PASSED`。主机测试：test_m3 / test_rx_9016 / test_rx_9017 / test_m4（普通、RX、RX ASan）/ python 3 tests 全过。
+- 发布：main 合并提交 12a97be（父 db2b66e + release/v0.4.23，树 = ca8bbfd，`--no-verify` 推送，原因写在提交正文）；tag v0.4.23 已推；GitHub Release `https://github.com/John-L-CN/levelup-switch/releases/tag/v0.4.23`（仅 LevelUp-NX-v0.4.23.nro 与 .nro.zst，3,212,135 B）；Cloudflare Pages OTA 已部署并清缓存，`https://levelup.niujuyan.de5.net/update.json` 返回 0.4.23 / sha256 1f2e33be… / changelog 正确，CDN zst 解压后 sha256 与 NRO 一致。
+- 本地产物：`E:\AICode\lianzidashi\levelup\Switch\dist\release-v0.4.23\LevelUp-NX-v0.4.23.nro` 与 `symbols-v0.4.23/LevelUp-NX-v0.4.23.elf`（Build ID 219cdf69…，SHA-256 见 verification.json）。release notes 在 `Switch\build\release-notes-v0.4.23.md`。
+- 说明：release 构建使用工作树里既有的 borealis 本地补丁（未提交到子模块，与 9017 测试包一致）；v0.4.23 的 OFF 行为等价于 9017 RX 构建（除诊断日志与 RX flag）。
