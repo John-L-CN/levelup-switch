@@ -83,7 +83,8 @@
 | 9014 | 主线诊断，改为数量、编号，撤销重绑 | 已编译，待真机验证，仅供排查分支差异 |
 | 9015 | 重构线，保留精简包，修启动重置，测收包与心跳 | 真机：手柄恢复；1020 高载 util 77.6–98.1% 未达标；1581 高载 48–51 fps 也未达标；新增 SRTP 拒收与干净低载呈现丢帧两项证据 |
 | 9016 | 重构线，RX 探测 SRTP 状态并自动重建入站流（rx-srtp-reset-off.flag 关闭）；latest-wins 加 1 帧储备（rx-pace-legacy.flag 回退） | 真机（1020 全程、无 flag）：手柄正常；低载 fresh 59.84（9015 41.67）、S2 高载 58.45、S1 高载 52.28；SRTP 未复现（fail=0/resets=0）；S2 一次 92+38 包缺口 1.38 s 后恢复 |
-| 9017 | 重构线，latest-wins 默认改 Eager（队列非空即消费，深度≥4 才丢到 2；rx-pace-hold.flag 回 9016 储备，rx-pace-legacy.flag 回 9015 零缓冲） | 已编译，待真机验证（目标 qwaitUs 28–36 ms→约 12–18 ms，fresh 保持 ≥58） |
+| 9017 | 重构线，latest-wins 默认改 Eager（队列非空即消费，深度≥4 才丢到 2；rx-pace-hold.flag 回 9016 储备，rx-pace-legacy.flag 回 9015 零缓冲） | 真机（1020/1581 分段、无 flag）：稳态 59.4–60.01 fps；qwaitUs 仍 17–37 ms（均值约 30）；1581 recvAvg 104–138 µs/util 23–44% 无丢失；1020 recvAvg 185–222 µs/util 51–74%，在 util≈88% 与切频窗出现 200–450 ms 停顿（broken 9） |
+| 9018 | 重构线，latest-wins 默认 Capped：Eager 加 17000 µs 年龄上限，队列≥2 且队头≥17 ms 则丢到最新再消费；rx-pace-eager.flag 回 9017 | 已编译，待真机验证（目标 qwaitUs ~30→10–18 ms，fresh ≥58） |
 
 ## 2026-12-25 更正 9011–9013 手柄结论
 
@@ -129,3 +130,15 @@
 - 依据：9016 的 drop/hold 成对出现（各约 1.6/s），而 9015 legacy 的丢帧来自 q≥3 丢到 1 与 2-for-6 两条激进丢弃规则，不是「立即消费」本身。改为 eager-relaxed：每绘只要队列非空就消费队头（去掉 Reserve 的 1 帧 hold 等待），仅当深度≥4 时先丢到 2 再消费 1，push 溢出保留 2 帧。
 - 预期：front 帧年龄回到「到达→下一绘」量级，qwaitUs 约 12–18 ms（9016 28–36 ms、9015 9–15 ms）；fresh 约 59–60；maxGap ≤50 ms。风险：真实到达抖动若大于样本，empty 与 drop 会同步上升或 fresh 跌破 58；届时同包 `rx-pace-hold.flag` 回 9016，`rx-pace-legacy.flag` 回 9015 对照（legacy 优先）。
 - 未改：SRTP 探针/自动恢复、网络收发、NACK/RTCP、解码、码率、频率。OFF 构建保持原行为。
+
+
+## 9017 真机回看（2026-12-25，1020/1581 分段，4 分 50 秒）
+
+日志 handoff-9003/20261225-9017-oc-default-levelup.log（单局 3f36y8jz/id=1，57 draw 窗，SHA-256 dfe0ee6d…）：overall fresh 59.06、broken 9、maxGap 450 ms；稳态窗 59.4–60.01 fps。1581 段（约 46 s）：recvAvg 104–138 µs、util 23–44%、无丢失；1020 段：recvAvg 185–222 µs、util 51–74%，停顿在 20:15:18–23（gap 454/49/14/9、rmax 228.8 ms，跨 1020→1581 切频窗）、20:16:10–11（gap 423/183，跨 1581→1020 切频窗、rmax 206 ms/hbs 168 ms）、20:17:05–09（gap 28、util 85.9→88%、rmax 197.7 ms、nack 5）、20:17:19（gap 4）。Eager 的 qwaitUs 17.1–36.7 ms（均值约 30 ms，与 9016 相近）；drop 4→111、empty 仅 broken 段跳增、hold=0。结论：超频更流畅来自 1020 util 接近 88% 时的停顿；1020 稳态本身已达 60 fps；延迟端最大可控项是 frame queue 的 ~30 ms 等待（另有 decode 11 ms@1020、输入 5 ms+send、RTT 14–43 ms、显示 ~1 vsync）。
+
+## 9018 设计（2026-12-25，已编译，待真机验证）
+
+- 目标：用户明确更需要低延迟（Switch 比安卓“粘手”），在保持 fresh ≥58 的前提下压低队列等待。
+- 机制：Capped = Eager + 年龄上限 17000 µs（约 1 帧）。当队列≥2 且队头等待≥17 ms 时先丢队头直到只剩最新帧，再消费；队列只有 1 帧时不丢（保持 60 帧流畅），深度≥4 的深度丢弃规则保留。
+- 预期：稳态队头到达→绘制的等待从约 30 ms 降到约 10–18 ms；仅在 backlog 滞留超过 1 帧时丢帧，fresh 预计 ≥58–59。回退开关 rx-pace-eager.flag（9017 无上限）、rx-pace-hold.flag（9016）、rx-pace-legacy.flag（9015），优先级 legacy>hold>eager>capped。
+- 未改：SRTP 探针/恢复、输入轮询、解码线程、网络收发、频率；OFF 构建不变。
