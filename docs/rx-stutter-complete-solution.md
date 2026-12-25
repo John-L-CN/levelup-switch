@@ -80,6 +80,7 @@
 | 9013 | 主线，Edge 二次绑定及绘制统计 | 仍无响应，高动态末段 RTT 升至 463 ms |
 | 9014 | 主线诊断，改为数量、编号，撤销重绑 | 已编译，待真机验证，仅供排查分支差异 |
 | 9015 | 重构线，保留精简包，修启动重置，测收包与心跳 | 真机：手柄恢复；1020 高载 util 77.6–98.1% 未达标；1581 高载 48–51 fps 也未达标；新增 SRTP 拒收与干净低载呈现丢帧两项证据 |
+| 9016 | 重构线，RX 探测 SRTP 状态并自动重建入站流（rx-srtp-reset-off.flag 关闭）；latest-wins 加 1 帧储备（rx-pace-legacy.flag 回退） | 已编译，待真机验证（host 测试与 ON/OFF 校验通过） |
 
 ## 2026-12-25 更正 9011–9013 手柄结论
 
@@ -88,3 +89,11 @@
 本机 LightPlay 插件 v7.40.47.1 的 classes.dex（SHA-256 前缀 1bed5c79b3b4fb）与反编译结果交叉核对。com.light.play.binding.input.c 的实体手柄路径 1863 将预配编号写入设备 i，1496、1587–1589 将 f()、设备 i 依次传入。1678–1683 和 2428–2441 表明 f() 按设置取 1 或设备数。player.b 107–116 的日志标签有误导性，应按实参追踪。adapter.xrtc.base.datachannel.d 101–109 保序，core.controlstreamer.f 305–327 按小端写两个 short。故单柄 ID=4 时，包头后 inner 10..13 应为 01 00 04 00，双柄启用计数模式时数量为 2。屏幕虚拟手柄另有传 0 的入口，勿混用。未提交第三方源码或原始日志。
 
 9013 视频记录共 25 窗，24 个绘制窗平均 51.22 新帧/秒，最长间隔 6416.859 ms，7 次 reference broken。1683 MHz 最后一个高码率窗 RTC 29167 kbps、RTT 70 ms，转为 1020 后三窗 RTT 125/230/463 ms、lost 增量 956/3328/2104、NACK 增量 1733/6944/7988，recv 均值 356/396/416 µs。此为窗口末频率，不能定位切频瞬间。
+
+
+## 9016 实验设计（2026-12-25，已编译，待真机验证）
+
+- SRTP 探针：`--wrap=srtp_unprotect(_rtcp)` 在原函数返回后按状态码计数（bucket 31 收纳越界码）；每 5 s 输出 `[Srtp] ok= fail= rtcpOk= rtcpFail= resets= resetEn= rtpE<code>=...`。libdatachannel 自身只把 replay_fail(9)/auth_fail(7) 单列，其余（含 replay_old=10、pkt_idx_old=26）进入它的 unknown 计数；本探针直接区分状态码，不新增逐包日志。
+- 自动恢复：同 SSRC 在 500 ms 内出现 ≥32 次 10/26 时调用 `srtp_remove_stream(ctx, ssrc)`；libdatachannel 入站策略为 `ssrc_any_inbound`（模板流保留密钥），下一包经模板重新克隆新流，回放库索引从该包重起，无需 DTLS 重协商。最小重置间隔 1000 ms，4 槽位 LRU 覆盖多 SSRC。任何非 10/26 状态都不触发重置。
+- 呈现 1 帧储备：`AVFrameQueue` latest-wins 默认改 `llReserveOne=1`（RX ON）：队列≥2 才消费队头；深度为 1 且有已显示帧时最多 hold 2 次绘制（计数进 Perf `hold=`，不计入 pskip）；深度≥4 时先丢到 2 再消费 1（pskip），push 溢出保留最新 2 帧（ovf）；代价约多 1 帧（~16 ms）延迟，Perf `qwaitUs` 会相应上升。`rx-pace-legacy.flag` 回到 9015 的零缓冲 latest-wins，便于同包 A/B。
+- 判读：若 `[Srtp]` 出现 rtpE10 高值且 resets 增长后 fail 回落、fresh 恢复，说明 replay 窗口被高抖动/重排击穿且重建入站流可自愈；若未知码不是 10/26，需按实际码调整恢复条件。若干净低载 fresh 未提升，检查 hold/pskip/empty/ovf 与 decUs/dqUs，而非归因网络。
