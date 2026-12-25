@@ -57,9 +57,11 @@
 | 9015 在 1020 MHz 高载复现收包饱和 | 已证实 | S1 1020 高载 7 窗：2573/s、recvAvg 302 µs、util 77.6%（69.9–91.4%）；S4 1020 7 窗：2731/s、350 µs、util 95.7%（93.1–98.1%）、nackUs 占窗 3.70%、broken 29 次；1581 高载 util 48–60% |
 | 每包 recvfrom 墙钟随 CPU 频率近似成比例 | 已证实（相关性） | 低载 1020 259 µs vs 1581 184–187 µs（≈1.4 倍）；高载 1020 302–350 vs 1581 194–200 µs。未拆分 HOS IPC、内核与调度占比 |
 | 低延迟 latest-wins 零缓冲在干净网络也丢帧 | 已证实（9015 新） | S1 1020 干净低载 gaps=0/lost=0/util 2.8% 仍 fresh 41.67/60.01 fps；S3 1581 全段 50.78/60.02；pskip≈empty、decUs 10.1 ms(1020) vs 2.9–6.2 ms(1581)、burst 3–6。独立于丢包 |
+| 1 帧储备修复干净低载呈现丢帧 | 已证实（9016 真机） | S1 1020 低/中载 fresh 59.84 fps（9015 同条件 41.67）；S2 恢复后高载 58.45 fps；empty 降至 1（S1）/105（S2 仅缺口期），迟到转为 hold（S1 hold=95、pskip=86、ovf=9）；qwaitUs 34–39 ms（+1 帧延迟） |
+| 9016 1020 高载仍满载但本次未崩 | 已证实（9016 真机） | S1 高载 6 窗 30.2 s：2987/s、240 µs、util 71.7% → fresh 52.28 fps、broken 2 均被 IDR 恢复、RTT 37–41 ms；S2 恢复后高载 9 窗 45.2 s：3040/s、215 µs、65.2% → 58.45 fps、NACK 0、RTT 13–38 ms |
 | 干净低码率以下 1020 可稳定 60 fps | 已证伪 | S1 1020 media 108–562/s、无丢包，fresh 仅 41.67 fps（低载 43.64）；明确不达标 |
 | 1581 MHz 高动态可达 ≥58 fps | 已证伪（9015） | S3 高载 4 窗 2475/s：196 µs、util 48.4%、fresh≈49.4 fps；全段 50.78；S4 切频前 51.31；仍低于 58 |
-| 一次高抖动后 SRTP 入站持续拒收，CPU 恢复也不自愈 | 已观察到（机制未证实） | S1 16:35:05–18 与 16:35:27–56：unknown libSRTP failure 843–3850/s（SRTP 44 条累计 105862；SRTCP 18 条累计 987），accepted rtp 降到 14.7–24/s，lost 每 5 s 增 12.3k–15.7k；16:35:38 后窗末 1683/1581、recvAvg 178–196 µs 仍未恢复。libdatachannel 分开计 replay_fail/auth_fail，两类未出现；最可能 replay_old/pkt_idx_old（window=1024），err code 未记录 |
+| 一次高抖动后 SRTP 入站持续拒收，CPU 恢复也不自愈 | 已观察到（9015，机制未证实）；9016 本次未复现 | S1 16:35:05–18 与 16:35:27–56：unknown libSRTP failure 843–3850/s（SRTP 44 条累计 105862；SRTCP 18 条累计 987），accepted rtp 降到 14.7–24/s，lost 每 5 s 增 12.3k–15.7k；16:35:38 后窗末 1683/1581、recvAvg 178–196 µs 仍未恢复。libdatachannel 分开计 replay_fail/auth_fail，两类未出现；最可能 replay_old/pkt_idx_old（window=1024），err code 未记录 |
 
 ## 重构分支的判读顺序
 
@@ -80,7 +82,7 @@
 | 9013 | 主线，Edge 二次绑定及绘制统计 | 仍无响应，高动态末段 RTT 升至 463 ms |
 | 9014 | 主线诊断，改为数量、编号，撤销重绑 | 已编译，待真机验证，仅供排查分支差异 |
 | 9015 | 重构线，保留精简包，修启动重置，测收包与心跳 | 真机：手柄恢复；1020 高载 util 77.6–98.1% 未达标；1581 高载 48–51 fps 也未达标；新增 SRTP 拒收与干净低载呈现丢帧两项证据 |
-| 9016 | 重构线，RX 探测 SRTP 状态并自动重建入站流（rx-srtp-reset-off.flag 关闭）；latest-wins 加 1 帧储备（rx-pace-legacy.flag 回退） | 已编译，待真机验证（host 测试与 ON/OFF 校验通过） |
+| 9016 | 重构线，RX 探测 SRTP 状态并自动重建入站流（rx-srtp-reset-off.flag 关闭）；latest-wins 加 1 帧储备（rx-pace-legacy.flag 回退） | 真机（1020 全程、无 flag）：手柄正常；低载 fresh 59.84（9015 41.67）、S2 高载 58.45、S1 高载 52.28；SRTP 未复现（fail=0/resets=0）；S2 一次 92+38 包缺口 1.38 s 后恢复 |
 
 ## 2026-12-25 更正 9011–9013 手柄结论
 
@@ -97,3 +99,20 @@
 - 自动恢复：同 SSRC 在 500 ms 内出现 ≥32 次 10/26 时调用 `srtp_remove_stream(ctx, ssrc)`；libdatachannel 入站策略为 `ssrc_any_inbound`（模板流保留密钥），下一包经模板重新克隆新流，回放库索引从该包重起，无需 DTLS 重协商。最小重置间隔 1000 ms，4 槽位 LRU 覆盖多 SSRC。任何非 10/26 状态都不触发重置。
 - 呈现 1 帧储备：`AVFrameQueue` latest-wins 默认改 `llReserveOne=1`（RX ON）：队列≥2 才消费队头；深度为 1 且有已显示帧时最多 hold 2 次绘制（计数进 Perf `hold=`，不计入 pskip）；深度≥4 时先丢到 2 再消费 1（pskip），push 溢出保留最新 2 帧（ovf）；代价约多 1 帧（~16 ms）延迟，Perf `qwaitUs` 会相应上升。`rx-pace-legacy.flag` 回到 9015 的零缓冲 latest-wins，便于同包 A/B。
 - 判读：若 `[Srtp]` 出现 rtpE10 高值且 resets 增长后 fail 回落、fresh 恢复，说明 replay 窗口被高抖动/重排击穿且重建入站流可自愈；若未知码不是 10/26，需按实际码调整恢复条件。若干净低载 fresh 未提升，检查 hold/pskip/empty/ovf 与 decUs/dqUs，而非归因网络。
+
+
+## 9016 的实测证据（2026-12-25，1020 默认频率，无 flag）
+
+原始日志 handoff-9003/20261225-9016-defaultclock-levelup.log（618 行，SHA-256 ff978dd6…），CSV 同目录 20261225-9016-defaultclock.csv。两局全程 1020/307/1331；自检 `[RX] pacing llReserveOne=1`、`[RX] srtp probe=1 autoReset=1`。
+
+| 阶段 | 窗数/时长 | media/s | recvAvg（加权） | util | recvMax | echoMax | NACK calls(nackUs) | draw fresh fps | 备注 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| S1 1020 低/中载 <8000/5s | 11 / 55.8 s | 278 | 202 µs | 5.6% | 11.2 ms | 56 ms | 1（1230 µs） | 59.84（10 窗 59.2–60.0，maxGap 33 ms） | 9015 同条件 41.67 |
+| S1 1020 高载 ≥8000/5s | 6 / 30.2 s | 2987 | 240 µs | 71.7% | 209.5 ms | 163 ms | 1（7274 µs） | 52.28（49.6–54.8，maxGap 200 ms，gaps100 2） | broken 2 均 IDR 恢复 |
+| S2 1020 恢复后高载 | 9 / 45.2 s | 3040 | 215 µs | 65.2% | 19.5 ms | 63 ms | 0 | 58.45（56.4–60.0，maxGap 50 ms） | RTT 13–38 ms |
+| S2 缺口窗 19:46:24 | 1 / 5.0 s | 2821 | 276 µs | 77.7% | 55.7 ms | 470 ms | 82（212165 µs） | 38.4（maxGap 1383 ms，gaps100 4） | gap 92+38，两次 IDR 后 59.4 |
+
+- S1 高载 52.28 fps 与 S2 高载 58.45 fps 同频率差在网络/边缘：S1 西南 101.206.243.50（RTT 37–41 ms、recvMax 单次 209 ms、pskip 86/ovf 9），S2 华北 116.136.46.140（RTT 13–38 ms、无 NACK）。Perf 19:45:22（S1）hold=95、pskip=86、ovf=9、empty=1、qwaitUs 34385–39118 µs、decUs 5266 µs。
+- S2 缺口：19:46:19.679 gap 92 pkts、19:46:20.988 gap 38 pkts，IDR 20.971/21.105；alive lost 累计 2292；音频 19:46:28/19:46:58 均 drop=0/plc=16/trim=105/lat=40 ms；S1 音频全程 drop=0/plc=0/trim=0。
+- SRTP 探针 32 行全为 fail=0/rtcpFail=0/resets=0；高载 ok≈2.9–3.1k/s；libRTC 无告警。9015 的级联拒收未复现，自动恢复未触发（有效性待拥塞环境复测）。
+- 结论：1 帧储备把干净低载从 41.67 提到 59.84、S2 高载 58.45，玩家反馈不卡；S1 高载 52.28 仍有 pskip/ovf，可作下一轮单变量（丢弃阈值 4→5 / push keep 3）的观察点。5 分钟与 15 分钟验收、热稳定与双柄/震动未验收。
