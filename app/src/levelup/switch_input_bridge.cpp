@@ -888,8 +888,8 @@ void SwitchInputBridge::setRoutingChangedCallback(RoutingChangedFn fn) {
 void SwitchInputBridge::start() {
     stop();
     m_paused.store(false);
-    m_vpadId.store(1);
-    m_vpadId2.store(0);
+    // Preserve vPad IDs configured by the session before start() (e.g. GameResource
+    // pre-allocated P1 vPad id=4). Defaults 1/0 live in the member initializers.
     m_p2Connected.store(false);
     m_seq.store(0);
     m_pollIntervalUs.store(0, std::memory_order_relaxed);
