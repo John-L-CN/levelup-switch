@@ -2,6 +2,8 @@
 
 本文件是 **Switch 1 1080P 卡顿排查链路的唯一权威滚动交接**。`docs/rx-stutter-complete-solution.md` 保存完整根因、原理与全轮次总结；本文件保存当前首选包状态、后续 Agent 规矩与逐轮追加记录。
 
+> **单页接手总览（给新 AI/开发者）**：`docs/rx-next-agent-handoff.md`（问题清单、当前 9012 包状态、下一步分支与红线速查）。
+
 > **配套本地资料**（不入 Git，仅本机）：`Switch/dist/rx-test/`（各轮 NRO 与测试说明）、`E:\AICode\lianzidashi\levelup\handoff-9003\`（原始日志、CSV、ELF 与任务书原件）。本地 `Switch/AGENTS.md` 已加入指向本文件的强制规矩，换会话后请先读本文件再动手。
 
 ---
