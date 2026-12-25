@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Singleton.hpp"
+#include "av_pacing.hpp"
 #include <chrono>
 #include <functional>
 #ifndef LEVELUP_ENABLE_WEBRTC
@@ -25,6 +26,7 @@ public:
     void recycleWriteFrame(AVFrame*& frame);
     void configure(size_t queueLimit, int streamFps, bool transferOwnershipEnabled, size_t capacityLimit = 0);
     void setLowLatencyMode(bool enabled);
+    [[nodiscard]] bool isReservePacingEnabled() const;
     static size_t capacityFor(size_t configuredQueueSize);
 
     [[nodiscard]] size_t size() const;
@@ -53,6 +55,7 @@ private:
     void recordArrivalLocked(std::chrono::steady_clock::time_point now);
     void resetArrivalRateEstimatorLocked();
     void trimToPlayoutWindowLocked();
+    size_t llKeepFramesLocked() const;
     size_t limit = 0;
     std::queue<AVFrame*> queue;
     std::queue<std::chrono::steady_clock::time_point> enqueueTimes;
@@ -60,8 +63,10 @@ private:
     AVFrame* bufferFrame = nullptr;
     bool transferOwnership = false;
     bool lowLatencyLatestWins = false;
+    bool llReserveOne = false;
     size_t targetBufferedFrames = 0;
     size_t consecutiveBacklogPops = 0;
+    levelup::av::LlReservePolicy reservePolicy;
     uint64_t renderQueueWaitEmaUs = 0;
     int streamFps = 0;
     std::chrono::nanoseconds adaptiveFrameInterval{0};
@@ -145,6 +150,7 @@ class AVFrameHolder : public Singleton<AVFrameHolder> {
 
     [[nodiscard]] uint32_t getRenderQueueWaitUs() const { return m_frame_queue.getRenderQueueWaitUs(); }
     [[nodiscard]] bool isLowLatencyMode() const { return m_frame_queue.isLowLatencyMode(); }
+    [[nodiscard]] bool isReservePacingEnabled() const { return m_frame_queue.isReservePacingEnabled(); }
 
     [[nodiscard]] size_t getFakeFrameStat() const { return m_frame_queue.getFakeFrameUsage(); }
     [[nodiscard]] size_t getFrameDropStat() const { return m_frame_queue.getFramesDropStat(); }

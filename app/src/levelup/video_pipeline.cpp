@@ -226,6 +226,11 @@ void VideoPipeline::start(int initialWidth, int initialHeight, int targetFps, bo
     } else {
         AVFrameHolder::instance().prepare(fps, true, 6, false, 2);
     }
+#ifdef LEVELUP_RX_PROFILE
+    logInfo(std::string("[RX] pacing llReserveOne=") +
+            (AVFrameHolder::instance().isReservePacingEnabled() ? "1" : "0") +
+            " flag=rx-pace-legacy.flag");
+#endif
 #else
     (void)targetFps;
     (void)lowLatencyMode;

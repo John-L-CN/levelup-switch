@@ -13,8 +13,10 @@ BIND = re.compile(r"\[PadBind\] original=(\d+) disabled=(\d+) attempt=(\d+) acce
 AVQ = re.compile(r"avq\(.*? drop=(\d+).*? ovf=(\d+) pskip=(\d+)")
 CPU = re.compile(r"\[RX\] cpu/gpu/emcMHz=(\d+)/")
 RATE = re.compile(r"\[RTC\] alive .*?rtt=(-?\d+)ms .*?kbps=(\d+)")
+SRTP = re.compile(r"\[Srtp\] ok=(\d+) fail=(\d+) rtcpOk=(\d+) rtcpFail=(\d+) resets=(\d+) resetEn=(\d+)(.*)")
 FIELDS = ("session time kind ms fresh draws fresh_fps max_gap_us gaps100ms original disabled "
-          "attempt accepted id mask changes pressed_pkts drop ovf pskip cpu rtt_ms kbps count gpu emc").split() + PATH_FIELDS
+          "attempt accepted id mask changes pressed_pkts drop ovf pskip cpu rtt_ms kbps count gpu emc "
+          "srtp_ok srtp_fail srtcp_ok srtcp_fail srtp_resets srtp_reset_en srtp_errs").split() + PATH_FIELDS
 
 
 def events(lines):
@@ -51,6 +53,10 @@ def events(lines):
             yield dict(row, kind="cpu", cpu=m[1])
         elif m := RATE.search(line):
             yield dict(row, kind="rtc", rtt_ms=m[1], kbps=m[2])
+        elif m := SRTP.search(line):
+            yield dict(row, kind="srtp", srtp_ok=m[1], srtp_fail=m[2], srtcp_ok=m[3],
+                       srtcp_fail=m[4], srtp_resets=m[5], srtp_reset_en=m[6],
+                       srtp_errs=m[7].strip())
         elif "[Video] reference broken" in line:
             yield dict(row, kind="broken")
 

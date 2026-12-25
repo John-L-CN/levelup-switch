@@ -1322,6 +1322,7 @@ void SessionOrchestrator::runLifecycle(SessionLaunchConfig cfg) {
                     " resync=" + std::to_string(avh.getFrameQueuePlayoutResyncStat()) +
                     " ovf=" + std::to_string(avh.getFrameQueueOverflowDropStat()) +
                     " pskip=" + std::to_string(avh.getFrameQueuePacingSkipStat()) +
+                    " hold=" + std::to_string(avh.getFrameQueueScheduledHoldStat()) +
                     " burst=" + std::to_string(avh.getFrameQueueMaxPushBurstStat()) +
                     " fps=" + std::to_string(static_cast<int>(avh.getFrameQueueEstimatedSourceFps() + 0.5)) + ")";
 #endif

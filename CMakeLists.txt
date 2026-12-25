@@ -687,7 +687,10 @@ if (LEVELUP_ENABLE_WEBRTC)
     target_compile_definitions(${PROJECT_NAME} PRIVATE LEVELUP_ENABLE_WEBRTC=1 LEVELUP_USE_BRLS_LOG=1)
     if (LEVELUP_RX_ACTIVE)
         target_compile_definitions(${PROJECT_NAME} PRIVATE LEVELUP_RX_PROFILE=1)
-        target_link_options(${PROJECT_NAME} PRIVATE "-Wl,--wrap=recvfrom")
+        target_link_options(${PROJECT_NAME} PRIVATE
+            "-Wl,--wrap=recvfrom"
+            "-Wl,--wrap=srtp_unprotect"
+            "-Wl,--wrap=srtp_unprotect_rtcp")
     endif()
     target_include_directories(${PROJECT_NAME} PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/app/src

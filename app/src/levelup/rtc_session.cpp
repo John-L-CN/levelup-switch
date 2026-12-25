@@ -1326,6 +1326,8 @@ struct RtcSession::Impl : std::enable_shared_from_this<RtcSession::Impl> {
 #ifdef LEVELUP_RTT_SWITCH
                 levelup::rtt::enabled.store(true, std::memory_order_relaxed);
                 logInfo(rttWindow.sample(nowMs));
+                levelup::rtt::logSrtpModeOnce();
+                logInfo(levelup::rtt::srtpSample());
 #endif
                 prevAliveTs = nowMs;
                 logInfo("[RTC] alive t=" + std::to_string(uptime) +

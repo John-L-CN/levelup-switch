@@ -28,7 +28,8 @@ class FieldTest(unittest.TestCase):
     def test_refactor(self):
         rows = list(events([
             "01:00:00.000 [RttPath] MHz=1020/307/1331 media=12400 recvTotalUs=4900000 hbSendUs=300 echoes=0 echoAgeMs=-1",
-            "01:00:01.000 [Perf] avq(sz=1 drop=2 ovf=0 pskip=2 fps=60) pad(count=1 id=4 changes=24 pressedPkts=9)",
+            "01:00:01.000 [Perf] avq(sz=1 drop=2 ovf=0 pskip=2 hold=1 burst=3 fps=60) pad(count=1 id=4 changes=24 pressedPkts=9)",
+            "01:00:02.000 [Srtp] ok=12000 fail=3100 rtcpOk=20 rtcpFail=4 resets=1 resetEn=1 rtpE10=3000 rtcpE10=4",
         ]))
         self.assertEqual(rows[0]["recvTotalUs"], "4900000")
         self.assertEqual(rows[0]["cpu"], "1020")
@@ -36,3 +37,7 @@ class FieldTest(unittest.TestCase):
         self.assertEqual(rows[1]["id"], "4")
         self.assertEqual(rows[1]["count"], "1")
         self.assertNotIn("mask", rows[1])
+        self.assertEqual(rows[2]["kind"], "srtp")
+        self.assertEqual(rows[2]["srtp_fail"], "3100")
+        self.assertEqual(rows[2]["srtp_resets"], "1")
+        self.assertEqual(rows[2]["srtp_errs"], "rtpE10=3000 rtcpE10=4")
