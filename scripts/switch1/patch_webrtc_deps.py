@@ -2737,6 +2737,120 @@ static void switch_rx_mmsg_disable(conn_impl_t *ci, int reasonCode, int detail) 
     write_text(conn_poll, process_text[:start] + new_block + process_text[end:])
     print("[ok]   libjuice conn_poll.c MMSG32 NO-STALL v3 receive loop")
 
+def patch_libjuice_rx_fair_cap(juice_dir: Path) -> None:
+    """Bound per-round UDP receive work and make single-packet recvfrom the default (9011).
+
+    Applied after patch_libjuice_rx_mmsg on the already-patched conn_poll.c.
+    1. Single-packet recvfrom is the default receive mode (switch_rx_mmsg=0);
+       MMSG32 is opt-in via sdmc:/switch/levelup-nx/rx-mmsg.flag, while
+       rx-single.flag keeps forcing legacy mode for backwards compatibility.
+    2. The conn_poll_process_udp fairness cap drops from 1000 to 128 packets
+       (sentinel SWITCH-RX-FAIRCAPP) so one round cannot hold registry->mutex
+       for hundreds of milliseconds at 1020 MHz. sdmc:/switch/levelup-nx/rx-cap1000.flag
+       restores 1000 for same-binary A/B.
+    3. batchHitCap telemetry compares against the configured cap.
+    """
+    conn_poll = juice_dir / "src/conn_poll.c"
+    text = read_text(conn_poll)
+    sentinel = "SWITCH-RX-FAIRCAPP"
+    if sentinel in text:
+        print("[skip] libjuice conn_poll.c RX fair cap: already patched")
+        return
+    if "SWITCH-RX-MMSG32-NO-STALL" not in text:
+        raise RuntimeError("[FAIL] patch_libjuice_rx_fair_cap requires patch_libjuice_rx_mmsg first")
+
+    struct_old = (
+        "\tint switch_rx_first_logged;    // one-shot first-batch log guard per socket\n"
+        "#endif\n"
+        "} conn_impl_t;"
+    )
+    struct_new = (
+        "\tint switch_rx_first_logged;    // one-shot first-batch log guard per socket\n"
+        "\tint switch_rx_fair_cap;        // SWITCH-RX-FAIRCAPP per-round UDP recv cap (128; 1000 via rx-cap1000.flag)\n"
+        "#endif\n"
+        "} conn_impl_t;"
+    )
+    if struct_old not in text:
+        raise RuntimeError("[FAIL] libjuice conn_poll.c fair-cap struct anchor not found")
+    text = text.replace(struct_old, struct_new, 1)
+
+    init_old = (
+        "\t\tint wantMmsg = hosversionAtLeast(7, 0, 0) ? 1 : 0;\n"
+        "\t\tFILE *flagFile = fopen(\"sdmc:/switch/levelup-nx/rx-single.flag\", \"rb\");\n"
+        "\t\tif (flagFile) {\n"
+        "\t\t\tfclose(flagFile);\n"
+        "\t\t\twantMmsg = 0;\n"
+        "\t\t}\n"
+    )
+    init_new = (
+        "\t\t// SWITCH-RX-FAIRCAPP: single-packet recvfrom is the default; MMSG32 is opt-in.\n"
+        "\t\tint wantMmsg = 0;\n"
+        "\t\tFILE *flagFile = fopen(\"sdmc:/switch/levelup-nx/rx-mmsg.flag\", \"rb\");\n"
+        "\t\tif (flagFile) {\n"
+        "\t\t\tfclose(flagFile);\n"
+        "\t\t\twantMmsg = hosversionAtLeast(7, 0, 0) ? 1 : 0;\n"
+        "\t\t}\n"
+        "\t\tFILE *singleFlag = fopen(\"sdmc:/switch/levelup-nx/rx-single.flag\", \"rb\");\n"
+        "\t\tif (singleFlag) {\n"
+        "\t\t\tfclose(singleFlag);\n"
+        "\t\t\twantMmsg = 0;\n"
+        "\t\t}\n"
+        "\t\tint fairCap = 128;\n"
+        "\t\tFILE *capFlag = fopen(\"sdmc:/switch/levelup-nx/rx-cap1000.flag\", \"rb\");\n"
+        "\t\tif (capFlag) {\n"
+        "\t\t\tfclose(capFlag);\n"
+        "\t\t\tfairCap = 1000;\n"
+        "\t\t}\n"
+        "\t\tconn_impl->switch_rx_fair_cap = fairCap;\n"
+    )
+    if init_old not in text:
+        raise RuntimeError("[FAIL] libjuice conn_poll.c fair-cap init anchor not found")
+    text = text.replace(init_old, init_new, 1)
+
+    log_old = (
+        "\t\tJLOG_INFO(\"SWITCH-RX-MMSG32 init enabled=%d wireBytes=%u flag=rx-single.flag ver=3\",\n"
+        "\t\t\tconn_impl->switch_rx_mmsg, (unsigned)RX_MMSG_WIRE_SIZE);\n"
+    )
+    log_new = (
+        "\t\tJLOG_INFO(\"SWITCH-RX-MMSG32 init enabled=%d wireBytes=%u flag=rx-mmsg.flag ver=3\",\n"
+        "\t\t\tconn_impl->switch_rx_mmsg, (unsigned)RX_MMSG_WIRE_SIZE);\n"
+        "\t\tJLOG_INFO(\"SWITCH-RX-FAIRCAPP init cap=%d flag=rx-cap1000.flag\", fairCap);\n"
+    )
+    if log_old not in text:
+        raise RuntimeError("[FAIL] libjuice conn_poll.c fair-cap log anchor not found")
+    text = text.replace(log_old, log_new, 1)
+
+    left_old = (
+        "\t\tint ret = 0;\n"
+        "\t\tint left = 1000; // limit for fairness between sockets\n"
+        "#if defined(__SWITCH__)\n"
+        "\t\tuint64_t switch_rx_batch_ns = switch_rx_now_ns();\n"
+    )
+    left_new = (
+        "\t\tint ret = 0;\n"
+        "\t\tint left = 1000; // limit for fairness between sockets\n"
+        "#if defined(__SWITCH__)\n"
+        "\t\t// SWITCH-RX-FAIRCAPP: bound one poll round's hold on registry->mutex.\n"
+        "\t\tleft = (conn_impl->switch_rx_fair_cap > 0) ? conn_impl->switch_rx_fair_cap : 128;\n"
+        "\t\tuint64_t switch_rx_batch_ns = switch_rx_now_ns();\n"
+    )
+    if left_old not in text:
+        raise RuntimeError("[FAIL] libjuice conn_poll.c fair-cap left anchor not found")
+    text = text.replace(left_old, left_new, 1)
+
+    hit_old = "\t\t\tbatchHitCap = (left < 0 && switch_rx_packets == 1000 && ret > 0) ? 1 : 0;"
+    hit_new = (
+        "\t\t\tbatchHitCap = (left < 0 && switch_rx_packets == "
+        "(uint64_t)(conn_impl->switch_rx_fair_cap > 0 ? conn_impl->switch_rx_fair_cap : 128) && ret > 0) ? 1 : 0;"
+    )
+    if hit_old not in text:
+        raise RuntimeError("[FAIL] libjuice conn_poll.c fair-cap batchHitCap anchor not found")
+    text = text.replace(hit_old, hit_new, 1)
+
+    write_text(conn_poll, text)
+    print("[ok]   libjuice conn_poll.c RX fair cap (default cap=128, recvfrom default, rx-cap1000/rx-mmsg flags)")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mbedtls-dir", required=True, type=Path)
@@ -2749,6 +2863,7 @@ def main() -> int:
     patch_libjuice_rx_probe(args.libdatachannel_dir / "deps/libjuice")
     patch_libjuice_rx_sched(args.libdatachannel_dir / "deps/libjuice")
     patch_libjuice_rx_mmsg(args.libdatachannel_dir / "deps/libjuice")
+    patch_libjuice_rx_fair_cap(args.libdatachannel_dir / "deps/libjuice")
     patch_libsrtp(args.libdatachannel_dir / "deps/libsrtp")
     patch_usrsctp(args.libdatachannel_dir / "deps/usrsctp")
     print("All Switch 1 WebRTC dependency patches applied cleanly.")
