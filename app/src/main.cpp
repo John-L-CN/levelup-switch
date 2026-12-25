@@ -57,6 +57,9 @@ unsigned int sceLibcHeapSize             = 24 * 1024 * 1024;
 #include "levelup/ui/lobby_theme.hpp"
 #include "levelup/webrtc_probe.hpp"
 #endif
+#ifdef LEVELUP_RX_PROFILE
+#include "levelup/rx_profile.hpp"
+#endif
 
 
 #if defined(_WIN32) && defined(__SDL2__)
@@ -214,6 +217,10 @@ int main(int argc, char* argv[]) {
         g_levelupLogFile = log;
         brls::Logger::setLogOutput(log);
     }
+#endif
+#ifdef LEVELUP_RX_PROFILE
+    // Past __libc_init_array and Logger output setup: safe for wrapped calls to touch probes.
+    levelup::rx::setProbesReady(true);
 #endif
 
 #ifdef LEVELUP_ENABLE_WEBRTC

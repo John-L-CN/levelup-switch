@@ -8,6 +8,19 @@
 
 namespace levelup::rx {
 
+// userAppInit() runs inside __appInit before __libc_init_array(), when C++ static
+// objects such as brls::Logger::logOut are still zero-initialized. constinit keeps
+// this gate free of runtime constructors so link wrappers can read it safely then.
+inline constinit std::atomic<bool> probesReady{false};
+
+inline bool probesEnabled() {
+    return probesReady.load(std::memory_order_relaxed);
+}
+
+inline void setProbesReady(bool ready) {
+    probesReady.store(ready, std::memory_order_relaxed);
+}
+
 // Powers of two in microseconds. Each sample updates one counter, without
 // locking or allocating on a media thread. A concurrent drain can attribute
 // samples near the interval boundary to either window, but never loses them.

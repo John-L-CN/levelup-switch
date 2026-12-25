@@ -184,6 +184,7 @@ extern "C" {
 struct srtp_ctx_t_;
 int __real_srtp_unprotect(srtp_ctx_t_*, void*, int*);
 int __wrap_srtp_unprotect(srtp_ctx_t_* ctx, void* data, int* len) {
+    if (!levelup::rx::probesEnabled()) return __real_srtp_unprotect(ctx, data, len);
     const auto start = armGetSystemTick();
     const int rc = __real_srtp_unprotect(ctx, data, len);
     levelup::rx::srtp.add(armTicksToNs(armGetSystemTick() - start) / 1000);
@@ -193,6 +194,7 @@ int __wrap_srtp_unprotect(srtp_ctx_t_* ctx, void* data, int* len) {
 
 decltype(recvfrom) __real_recvfrom;
 ssize_t __wrap_recvfrom(int fd, void* buf, size_t len, int flags, sockaddr* addr, socklen_t* size) {
+    if (!levelup::rx::probesEnabled()) return __real_recvfrom(fd, buf, len, flags, addr, size);
     using namespace levelup::rx;
     const auto start = armGetSystemTick();
     const auto rc = __real_recvfrom(fd, buf, len, flags, addr, size);
@@ -210,7 +212,7 @@ ssize_t __wrap_recvfrom(int fd, void* buf, size_t len, int flags, sockaddr* addr
 decltype(setsockopt) __real_setsockopt;
 int __wrap_setsockopt(int fd, int level, int opt, const void* data, socklen_t len) {
     const int rc = __real_setsockopt(fd, level, opt, data, len);
-    if (level == SOL_SOCKET && opt == SO_RCVBUF && data && len == sizeof(int)) {
+    if (levelup::rx::probesEnabled() && level == SOL_SOCKET && opt == SO_RCVBUF && data && len == sizeof(int)) {
         const int saved = errno;
         int wanted = 0, actual = -1, type = -1;
         std::memcpy(&wanted, data, sizeof(wanted));
@@ -239,6 +241,7 @@ int __wrap_setsockopt(int fd, int level, int opt, const void* data, socklen_t le
 //   6 MMSG_IPC:   a=nowNs b=ipcNs c=receivedCount(0 if empty/err) d=convertedErrno(if n<0)
 //   7 MMSG_MODE:  a=nowNs b=mmsgEnabled(0/1) c=wireBytes
 void switch_rx_probe(int kind, uint64_t a, uint64_t b, uint64_t c, uint64_t d) {
+    if (!levelup::rx::probesEnabled()) return;
     using namespace levelup::rx;
     captureRxThread();
     switch (kind) {
