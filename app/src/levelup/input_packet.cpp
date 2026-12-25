@@ -115,11 +115,13 @@ std::vector<uint8_t> buildGamepadPacket(uint32_t seq,
                                         uint64_t tsMs,
                                         uint16_t vpadId,
                                         const GamepadState& st,
-                                        uint16_t activeControllerCount) {
+                                        uint16_t activeGamepadMask) {
     // inner = 34 bytes before 12-byte tail -> 46 bytes total inside wrapPacket -> 54 bytes total with 8-byte header
-    // Matches Android PacketCreator.a(short s=activeControllerCount, short s2=vpadId, ...):
-    //   inner[10..11] = activeControllerCount (1 for solo, 2 for dual-pad)
-    //   inner[12..13] = vpadId (assigned per pad: 1 for P1, 2 for P2, ...)
+    // Layout follows the physical gamepad capture documented in the sibling Go reference
+    // implementation go-client/internal/input/input.go:227-234 (GameSir-Nova Lite capture):
+    //   00 00 00 1e | 0c 00 00 00 | 1a 00 | <vpadId> | 01 00 | 14 00 | <buttons> ...
+    //   inner[10..11] = vpadId (controller id assigned by GameResource pre-allocation, e.g. 1..4)
+    //   inner[12..13] = activeGamepadMask (bit0 = P1; 0x0001 for solo, 0x0003 for P1+P2)
     std::vector<uint8_t> inner;
     inner.reserve(46);
 
@@ -136,11 +138,11 @@ std::vector<uint8_t> buildGamepadPacket(uint32_t seq,
     inner.push_back(26);
     inner.push_back(0);
 
-    inner.push_back(static_cast<uint8_t>(activeControllerCount & 0xFFU));
-    inner.push_back(static_cast<uint8_t>((activeControllerCount >> 8U) & 0xFFU));
-
     inner.push_back(static_cast<uint8_t>(vpadId & 0xFFU));
     inner.push_back(static_cast<uint8_t>((vpadId >> 8U) & 0xFFU));
+
+    inner.push_back(static_cast<uint8_t>(activeGamepadMask & 0xFFU));
+    inner.push_back(static_cast<uint8_t>((activeGamepadMask >> 8U) & 0xFFU));
 
     inner.push_back(20);
     inner.push_back(0);

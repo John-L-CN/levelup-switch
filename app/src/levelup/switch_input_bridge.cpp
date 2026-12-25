@@ -944,10 +944,11 @@ void SwitchInputBridge::setPaused(bool paused) {
             GamepadState zero;
             const uint64_t ts = static_cast<uint64_t>(unixMillisNow());
             const uint16_t vpad2 = m_vpadId2.load();
-            const uint16_t activeCount = (m_p2Connected.load() && vpad2 > 0) ? 2U : 1U;
-            fn(buildGamepadPacket(nextSeq(), ts, m_vpadId.load(), zero, activeCount));
+            // activeGamepadMask bit0=P1, bit1=P2 (single pad 0x0001 matches Go capture).
+            const uint16_t activeGamepadMask = (m_p2Connected.load() && vpad2 > 0) ? 3U : 1U;
+            fn(buildGamepadPacket(nextSeq(), ts, m_vpadId.load(), zero, activeGamepadMask));
             if (vpad2 > 0 && m_p2Connected.load()) {
-                fn(buildGamepadPacket(nextSeq(), ts, vpad2, zero, activeCount));
+                fn(buildGamepadPacket(nextSeq(), ts, vpad2, zero, activeGamepadMask));
             }
         }
     }
@@ -1450,13 +1451,14 @@ void SwitchInputBridge::workerLoop() {
             const uint16_t vpad1 = m_vpadId.load();
             const uint16_t vpad2 = m_vpadId2.load();
             const bool p2Active = routing.p2Connected() && vpad2 > 0;
-            const uint16_t activeCount = p2Active ? 2U : 1U;
+            // activeGamepadMask bit0=P1, bit1=P2 (single pad 0x0001 matches Go capture).
+            const uint16_t activeGamepadMask = p2Active ? 3U : 1U;
 
             if (gamepadChangedSignificantly(cur, lastState) || (nowMs - lastSendMs) >= 100) {
                 lastState = cur;
                 lastSendMs = nowMs;
                 if (sendPkt(buildGamepadPacket(
-                        nextSeq(), static_cast<uint64_t>(nowMs), vpad1, cur, activeCount))) {
+                        nextSeq(), static_cast<uint64_t>(nowMs), vpad1, cur, activeGamepadMask))) {
                     const auto sendUs = std::chrono::duration_cast<std::chrono::microseconds>(
                         std::chrono::steady_clock::now() - captureDone).count();
                     const uint64_t clampedSend = static_cast<uint64_t>(std::clamp<int64_t>(sendUs, 1, 999999));
@@ -1474,7 +1476,7 @@ void SwitchInputBridge::workerLoop() {
                     lastSendMs2 = nowMs;
                     wasP2Sending = true;
                     sendPkt(buildGamepadPacket(
-                        nextSeq(), static_cast<uint64_t>(nowMs), vpad2, cur2, activeCount));
+                        nextSeq(), static_cast<uint64_t>(nowMs), vpad2, cur2, activeGamepadMask));
                 }
             } else if (wasP2Sending) {
                 wasP2Sending = false;
