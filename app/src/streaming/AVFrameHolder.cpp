@@ -133,6 +133,53 @@ AVFrame* AVFrameQueue::pop(bool* consumed) {
     }
 
     if (lowLatencyLatestWins) {
+        if (llPacingMode == levelup::av::LlMode::Adaptive) {
+            const int64_t nowUs = std::chrono::duration_cast<std::chrono::microseconds>(
+                now.time_since_epoch()).count();
+            int64_t frontAgeUs = 0;
+            if (!enqueueTimes.empty()) {
+                frontAgeUs = std::chrono::duration_cast<std::chrono::microseconds>(
+                    now - enqueueTimes.front()).count();
+            }
+            const auto action = adaptivePolicy.next(queue.size(), bufferFrame != nullptr, nowUs);
+            if (action == levelup::av::AdaptivePacingPolicy::Action::Stale) {
+                consecutiveBacklogPops = 0;
+                if (bufferFrame) {
+                    fakeFrameUsedStat++;
+                    emptyQueueStat++;
+                }
+                return bufferFrame;
+            }
+            if (action == levelup::av::AdaptivePacingPolicy::Action::Hold) {
+                scheduledHoldStat++;
+                return bufferFrame;
+            }
+            recycleFrame(freeQueue, bufferFrame);
+            std::chrono::steady_clock::time_point pickedEnqueueTime = now;
+            for (size_t i = adaptivePolicy.excessToDrop(queue.size(), frontAgeUs); i > 0; --i) {
+                AVFrame* dropped = queue.front();
+                queue.pop();
+                if (!enqueueTimes.empty()) enqueueTimes.pop();
+                recycleFrame(freeQueue, dropped);
+                framesDroppedStat++;
+                pacingSkipStat++;
+            }
+            bufferFrame = queue.front();
+            queue.pop();
+            if (!enqueueTimes.empty()) {
+                pickedEnqueueTime = enqueueTimes.front();
+                enqueueTimes.pop();
+            }
+            const auto waitUs = std::chrono::duration_cast<std::chrono::microseconds>(now - pickedEnqueueTime).count();
+            const uint64_t sampleUs = static_cast<uint64_t>(std::clamp<int64_t>(waitUs, 0, 999999));
+            renderQueueWaitEmaUs = (renderQueueWaitEmaUs == 0) ? sampleUs : ((renderQueueWaitEmaUs * 7ULL + sampleUs) / 8ULL);
+            adaptivePolicy.onConsumed(nowUs);
+            if (consumed) {
+                *consumed = true;
+            }
+            localClockPacedFrameStat++;
+            return bufferFrame;
+        }
         if (llPacingMode == levelup::av::LlMode::Eager) {
             if (queue.empty()) {
                 consecutiveBacklogPops = 0;
@@ -423,10 +470,12 @@ void AVFrameQueue::configure(
     playoutResyncNeeded = true;
     consecutiveBacklogPops = 0;
     reservePolicy.reset();
+    adaptivePolicy.reset();
 #if defined(LEVELUP_RX_PROFILE)
     llPacingMode = levelup::av::selectLlMode(
         levelup::rx::flagExists("rx-pace-legacy.flag"),
-        levelup::rx::flagExists("rx-pace-hold.flag"));
+        levelup::rx::flagExists("rx-pace-hold.flag"),
+        levelup::rx::flagExists("rx-pace-eager.flag"));
 #else
     // Release builds use the same eager latest-wins pacing validated in the
     // 9017 RX build. Legacy zero-buffer pacing is only reachable through the
@@ -446,6 +495,7 @@ void AVFrameQueue::setLowLatencyMode(bool enabled) {
     lowLatencyLatestWins = enabled;
     consecutiveBacklogPops = 0;
     reservePolicy.reset();
+    adaptivePolicy.reset();
     if (enabled) {
         limit = (limit > 0) ? std::min<size_t>(limit, 4) : 4;
         targetBufferedFrames = 0;
@@ -538,6 +588,21 @@ size_t AVFrameQueue::getPlayoutResyncStat() const {
 double AVFrameQueue::getEstimatedSourceFps() const {
     std::lock_guard<std::mutex> lock(m_mutex);
     return estimatedSourceFps;
+}
+
+bool AVFrameQueue::getAdaptiveReserveActive() const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return adaptivePolicy.reserveActive();
+}
+
+size_t AVFrameQueue::getAdaptiveReserveBuilds() const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return adaptivePolicy.builds();
+}
+
+size_t AVFrameQueue::getAdaptiveReserveReleases() const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return adaptivePolicy.releases();
 }
 
 AVFrame* AVFrameQueue::acquireFrameLocked() {
@@ -698,5 +763,6 @@ void AVFrameQueue::cleanup() {
     freeQueue = {};
     consecutiveBacklogPops = 0;
     reservePolicy.reset();
+    adaptivePolicy.reset();
     renderQueueWaitEmaUs = 0;
 }

@@ -45,6 +45,9 @@ public:
     [[nodiscard]] size_t getLocalClockPacedFrameStat() const;
     [[nodiscard]] size_t getPlayoutResyncStat() const;
     [[nodiscard]] double getEstimatedSourceFps() const;
+    [[nodiscard]] bool getAdaptiveReserveActive() const;
+    [[nodiscard]] size_t getAdaptiveReserveBuilds() const;
+    [[nodiscard]] size_t getAdaptiveReserveReleases() const;
 
     void cleanup();
 
@@ -68,6 +71,7 @@ private:
     size_t consecutiveBacklogPops = 0;
     levelup::av::LlReservePolicy reservePolicy;
     levelup::av::EagerDropPolicy eagerPolicy;
+    levelup::av::AdaptivePacingPolicy adaptivePolicy;
     uint64_t renderQueueWaitEmaUs = 0;
     int streamFps = 0;
     std::chrono::nanoseconds adaptiveFrameInterval{0};
@@ -167,6 +171,9 @@ class AVFrameHolder : public Singleton<AVFrameHolder> {
     [[nodiscard]] size_t getFrameQueueLocalClockPacedFrameStat() const { return m_frame_queue.getLocalClockPacedFrameStat(); }
     [[nodiscard]] size_t getFrameQueuePlayoutResyncStat() const { return m_frame_queue.getPlayoutResyncStat(); }
     [[nodiscard]] double getFrameQueueEstimatedSourceFps() const { return m_frame_queue.getEstimatedSourceFps(); }
+    [[nodiscard]] bool getAdaptiveReserveActive() const { return m_frame_queue.getAdaptiveReserveActive(); }
+    [[nodiscard]] size_t getAdaptiveReserveBuilds() const { return m_frame_queue.getAdaptiveReserveBuilds(); }
+    [[nodiscard]] size_t getAdaptiveReserveReleases() const { return m_frame_queue.getAdaptiveReserveReleases(); }
 
   private:
     AVFrameQueue m_frame_queue;
