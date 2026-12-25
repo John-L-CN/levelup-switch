@@ -1324,7 +1324,13 @@ void SessionOrchestrator::runLifecycle(SessionLaunchConfig cfg) {
                     " pskip=" + std::to_string(avh.getFrameQueuePacingSkipStat()) +
                     " hold=" + std::to_string(avh.getFrameQueueScheduledHoldStat()) +
                     " burst=" + std::to_string(avh.getFrameQueueMaxPushBurstStat()) +
-                    " fps=" + std::to_string(static_cast<int>(avh.getFrameQueueEstimatedSourceFps() + 0.5)) + ")";
+                    " fps=" + std::to_string(static_cast<int>(avh.getFrameQueueEstimatedSourceFps() + 0.5))
+#ifdef LEVELUP_RX_PROFILE
+                    + " adp=" + std::to_string(avh.getAdaptiveReserveActive() ? 1 : 0) +
+                    " ab=" + std::to_string(avh.getAdaptiveReserveBuilds()) +
+                    " ar=" + std::to_string(avh.getAdaptiveReserveReleases())
+#endif
+                    + ")";
 #endif
 #ifdef LEVELUP_RX_PROFILE
             perf += " pad(count=" + std::to_string(ip.padRoute & 0xffff) +
