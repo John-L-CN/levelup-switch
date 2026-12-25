@@ -8,15 +8,15 @@
 
 ## 0. 当前状态速览（每轮必须更新此块）
 
-- **最新交接时间**：2026-12-25（9009 轮：按用户要求落地「上游做法」大 UDP 缓冲池 + MMSG32 不可卡死硬回退）。
-- **当前首选真机测试包**：`LevelUp-NX-v0.4.9009.nro`（诊断 RX PROFILE=ON；默认同时启用 **MMSG32 v3 批收** 和 **上游 1 MiB 探测大 UDP 池**；MMSG 出任何非 EAGAIN 错误或连续 64 轮 POLLIN 零投递会自动当轮永久切回旧 `recvfrom`，不再卡死等首帧）。
-  - 交付路径：`Switch/dist/rx-test/9009-upstream-pool-mmsg-safe/LevelUp-NX-v0.4.9009.nro`（同目录 `symbols-v0.4.9009/` 内有匹配 ELF 与 `verification.json`）。
-  - 本地构建提交/tag：`ef59a9c2d1bb4ed2c2f1562d21c445251425e6ac` / 本地 tag `v0.4.9009`（**不推送 tag**）；分支 `feat/rx-upstream-pool-mmsg-safe-9009`，[PR #30](https://github.com/John-L-CN/levelup-switch/pull/30)；基线 `origin/main` = `af26e81`。
-  - Build ID：`d523f6f68a839f013ee8090f85beb3ecad048a77`；NRO 21,524,361 B，SHA-256 `f5122ec89a004b2a0f3fc2704936c6af38460363bb05b9ecd33cc7df83c96b54`；NACP/APP 版本 `0.4.9009`。
-  - **真机验证状态：已编译并完成主机/静态核验，待用户真机验证。** 尚未宣称达成 1020 MHz 最终流畅门槛。
-- **9007 / 9008 状态备注**：9007 首包 `strcmp` 崩溃禁用；9008 修了崩溃后，`rx-single.flag`（逐包）能进游戏但高动态 ~21–24 Mbps 段实测严重卡顿，无 `rx-single.flag`（MMSG32）卡「等待云端首帧 H.264 解码」——**9008 MMSG-on 失败日志已于 2026-12-25 12:40 轮拿到并定案**：9008 把 wire 里的 iov 容量 `dataLen`（恒 4096 B）当包长传给 `agent_conn_recv`，STUN 包被按 4096 B 长度在 `agent_input` 内部静默丢弃，ICE 永远停在 `checking`（详见文末「9008 MMSG-on 首帧卡死日志定案」追加条目）。9009 取代 9008 作为首选测试包（9009 的 `rx_mmsg_effective_data_len` 正是针对该长度字段缺陷，真机效果待验证）。
+- **最新交接时间**：2026-12-25（9010 轮：修 9009 `userAppInit` 早期 `__wrap_setsockopt` 调未初始化 `brls::Logger`（`logOut=NULL`）导致进程序即 `0x4A8` 崩溃；保留 9009 的大 UDP 池默认 + MMSG32 v3 有效长度/NO-STALL）。
+- **当前首选真机测试包**：`LevelUp-NX-v0.4.9010.nro`（诊断 RX PROFILE=ON；保留 9009 默认 **上游 1 MiB UDP 池 + MMSG32 v3 有效长度 `msgLen` 与 NO-STALL 回退**，修复 9009 启动即崩缺陷：新增 `inline constinit std::atomic<bool> probesReady` 门控，在 `main` 完成 Logger 初始化前，`__wrap_setsockopt`/`__wrap_recvfrom`/`__wrap_srtp_unprotect`/`switch_rx_probe` 全部纯透传，不碰 C++ 计数、`std::string` 或 `brls::Logger`）。
+  - 交付路径：`Switch/dist/rx-test/9010-early-probe-gate/LevelUp-NX-v0.4.9010.nro`（同目录 `symbols-v0.4.9010/` 内有匹配 ELF 与 `verification.json`）。
+  - 本地构建提交/tag：`ab9c3922c70fb66021490a678579891f9c3bb82e` / 本地 tag `v0.4.9010`（**不推送 tag**）；分支 `fix/rx-early-init-probe-gate-9010`，[PR #32](https://github.com/John-L-CN/levelup-switch/pull/32)；基线 `origin/main` = `e59c248`。
+  - Build ID：`c91052dd3c2708ba393354218eb6c1cfa39a0e87`；NRO 21,524,361 B，SHA-256 `f88df59db61cf9a9c5ab6ac815ffa0a093ec9dffa531e27a00be34f2e998d095`；匹配 ELF SHA-256 `9e9d16963a1113bf2802d4a5a17488487de241b8b41efad0a7a8a8005436b721`；NACP/APP 版本 `0.4.9010`。
+  - **真机验证状态：已编译并完成主机/静态核验，待用户真机验证（首要看能否正常进主界面、大池探测结果与 MMSG `first-batch` 后能否过 ICE 出首帧）。** 尚未宣称达成 1020 MHz 最终流畅门槛。
+- **9009 / 9008 状态备注**：9007 首包 `strcmp` 崩溃禁用；**9009 真机启动即崩禁用（已证实，两份崩溃报告 Build ID 均为 `d523f6f6…4A77`，PC `_fwrite_r+0x48` 空 `FILE*` 解引用）**，根因是 `userAppInit` 在 `__libc_init_array` 之前跑大池探测 `setsockopt`，撞上未门控的 `__wrap_setsockopt` 打 `brls::Logger`（`logOut` 尚未构造仍为 `NULL`），**不是 1 MiB 缓冲池参数本身不兼容**。9008 `rx-single.flag` 逐包能进游戏但高动态 ~21–24 Mbps 严重卡顿；9008 MMSG-on 已定为 `dataLen=4096` 容量误作包长导致 STUN 被 `agent_input` 丢弃。
 - **两个独立 SD A/B 开关（不要混淆，默认两个都不要建）**：
-  1. 收包方式 `sdmc:/switch/levelup-nx/rx-single.flag`：**有** = 旧逐包 `recvfrom`（启动 `SWITCH-RX-MMSG32 init enabled=0`，`[RX4] mmsgMode=0`）；**无** = MMSG32 v3（启动 `... ver=3 enabled=1`）。9009 若 MMSG 自动回退，日志会出现 `SWITCH-RX-MMSG32 disable -> legacy recvfrom reason=<1..5> detail=...` 且 `[RX4] mmsgMode` 变为 `0`（9009 已让运行时停用同步更新 `mmsgMode`）。
+  1. 收包方式 `sdmc:/switch/levelup-nx/rx-single.flag`：**有** = 旧逐包 `recvfrom`（启动 `SWITCH-RX-MMSG32 init enabled=0`，`[RX4] mmsgMode=0`）；**无** = MMSG32 v3（启动 `... ver=3 enabled=1`）。9009/9010 若 MMSG 自动回退，日志会出现 `SWITCH-RX-MMSG32 disable -> legacy recvfrom reason=<1..5> detail=...` 且 `[RX4] mmsgMode` 变为 `0`（9009 已让运行时停用同步更新 `mmsgMode`）。
   2. 内核缓冲池 `sdmc:/switch/levelup-nx/udp-pool-default.flag`：**有** = 强制旧默认 `udp_rx_buf_size=0xA500`（启动日志 `[BOOT] udp pool size=42240 mode=-1 probeErr=0`）；**无** = 上游同款 `1 MiB → 512 KiB → 256 KiB` 探测降级池（预期 `size=1048576 mode=1 probeErr=0`）。
 - **回退基线包**：`dist/rx-test/LevelUp-NX-v0.4.9005.nro`（逐包收 + prio38/core1，已知可进游戏）或 9009 加 `rx-single.flag`；9007 崩溃包与 9004 禁用；`dist/rx-test/LevelUp-NX-v0.4.9006.nro` 与 `9006-250ms/` 同名包**不可混用 ELF**。
 
@@ -336,6 +336,53 @@
      - 若 MMSG 正常且 `mmsgMode=1` 但仍卡/丢包 → 再按 9009 原计划单变量加 `udp-pool-default.flag` 分离 1 MiB 大池与 MMSG 的贡献。
   3. 回退：9007 永久禁用；9008 MMSG-on 已确认失败勿再裸测（要测 9008 只能加 `rx-single.flag`）；已知可进游戏的兜底包为 `dist/rx-test/LevelUp-NX-v0.4.9005.nro`。
 - 产物路径、SD A/B 标志与回退包：本轮不产新包；首选测试包 `E:\AICode\lianzidashi\levelup\Switch\dist\rx-test\9009-upstream-pool-mmsg-safe\LevelUp-NX-v0.4.9009.nro`（SHA-256 `f5122ec89a004b2a0f3fc2704936c6af38460363bb05b9ecd33cc7df83c96b54`，Build ID `d523f6f68a839f013ee8090f85beb3ecad048a77`），匹配 ELF 在同目录 `symbols-v0.4.9009\`；SD 开关 `sdmc:/switch/levelup-nx/rx-single.flag`（切逐包）与 `udp-pool-default.flag`（切旧 `0xA500` 池）默认都不建；回退包 `E:\AICode\lianzidashi\levelup\Switch\dist\rx-test\LevelUp-NX-v0.4.9005.nro`。
+
+### 9010 · 修复 9009 启动期大池探测触发 `__wrap_setsockopt` 空 Logger 崩溃
+
+- 日期：2026-12-25
+- 版本 / 本地 tag / 源码 commit / 合并 PR 与 squash commit：
+  - 被修复包 9009：本地 tag `v0.4.9009`、源码 commit `ef59a9c2d1bb4ed2c2f1562d21c445251425e6ac`（PR #30 合并 `ba2a6ad`），真机启动即崩，**9009 包禁用**。
+  - 本轮 9010：本地 tag `v0.4.9010`（未推远端 tag），源码构建 commit `ab9c3922c70fb66021490a678579891f9c3bb82e`，分支 `fix/rx-early-init-probe-gate-9010`（从 `origin/main` `e59c248` 新建），PR #32（squash 合并哈希在本地 `RX-ROUNDS.md` 与本节末尾回写）。
+- Build ID / NRO 字节数与 SHA-256 / 匹配 ELF 绝对路径：
+  - ON Build ID `c91052dd3c2708ba393354218eb6c1cfa39a0e87`；NRO 21524361 B，SHA-256 `f88df59db61cf9a9c5ab6ac815ffa0a093ec9dffa531e27a00be34f2e998d095`；NACP `0.4.9010`。
+  - 匹配 ELF（勿拷 SD）：`E:\AICode\lianzidashi\levelup\Switch\dist\rx-test\9010-early-probe-gate\symbols-v0.4.9010\LevelUp-NX-v0.4.9010.elf`（SHA-256 `9e9d16963a1113bf2802d4a5a17488487de241b8b41efad0a7a8a8005436b721`）。
+  - OFF 构建 NACP `0.4.22`（既有 CMake 非 PROFILE 分支逻辑，非错误），Build ID `a3325bb0c4a7e42dca766b2f63b423d32f227d33`。
+- 基线 commit / 独立 worktree / 独立依赖前缀（其它 `.a` 哈希是否不变）：
+  - 基线 `origin/main` `e59c248`（已含 PR #31 的 9008 MMSG-on 定案文档）；独立 worktree `E:\AICode\lianzidashi\levelup\Switch-9010-work`，子模块已递归初始化（跳过未用的 `extern/vcpkg`）。主目录 `Switch/` 用户未提交改动未触碰。
+  - 独立依赖前缀 `E:\AICode\lianzidashi\levelup\Switch-9010-deps`（复制自 `Switch-9005-deps` 并更新 `build_libjuice.sh` 内路径，libjuice 源码同步为 9009 已验证的 `b89c792` + probe + sched + MMSG v3 补丁树，与 `Switch-9009-deps/src/libjuice/src` `diff -rq` 为空，全量删 `.o` 重编 `libjuice.a`）。核验：`libjuice.a` 的 **21 个 `.o` 成员内容与 9009 已验证 `libjuice.a` 逐字节一致**（归档容器头元数据不同导致整体归档 SHA 不同，`a9658694…`），除 `libjuice.a` 外所有 `.a` SHA-256 与 9005 前缀完全一致。
+- 本轮输入证据（原始崩溃报告持久路径、Module Id、PC/LR、复现方式）：
+  - 用户提供两份 Atmosphère 崩溃报告（9009 进不去程序、直接报错），持久副本：
+    - `E:\AICode\lianzidashi\levelup\handoff-9003\01798260506_0100f8d01a06e000.log`（12,338 B；Process `hbloader` `0100f8d01a06e000`，栈上时间 `12:48:26.077`）
+    - `E:\AICode\lianzidashi\levelup\handoff-9003\01798260471_05fcc94744bbb000.log`（12,441 B；Process `Application` 前端标题 `05fcc94744bbb000`，栈上时间 `12:47:50.076`）
+  - 两份报告指纹完全相同：Result `0x4A8 (2168-0002)`、`Type: Data Abort`、Fault Address `0xb0`（Address 字段 `0xb0`/`0x0` 区域，寄存器 `X4=0` 即 `FILE*` 指针为 NULL）；Module 00 `Name: Moonlight`、Module Id `D523F6F68A839F013EE8090F85BEB3ECAD048A77...` = 9009 Build ID `d523f6f68a839f013ee8090f85beb3ecad048a77`；PC `Moonlight+0xe88de8`、LR `Moonlight+0xdd8064`、栈回溯 `+0xdd812c/+0x17b924/+0x1e94d8/+0x22f77c/+0x2fdb28/+0xdcf014`。
+  - 原始 `levelup.log` 未附（进程在 `userAppInit` 阶段即死，`main` 里打开 `sdmc:/switch/levelup-nx/levelup.log` 的代码尚未执行，因此 SD 上只可能残留上一轮 9008 旧日志——这也是为什么本次崩在进主界面之前、旧 `levelup.log` 不会被本次启动覆盖）。
+- 本轮唯一主改动（根因与未改动部分）：
+  - 根因（已由匹配 9009 ELF 的 `addr2line -i` 与反汇编闭环证实）：libnx `__libnx_init`（`init.c:188`，`0xdcf014`）先 `bl __appInit` 再尾跳转 `__libc_init_array`（反汇编实测 `0xdceff0–0xdcf018`：`bl __appInit` at `0xdcf010`，`b __libc_init_array` at `0xdcf018`），故 `userAppInit` 跑在所有 C++ 全局构造函数之前。9009 在 `userAppInit` 的 `levelup_socketInitializeLargeUdp` → `levelup_udpProbe`（`switch_wrapper.c:80/116/150`）首个探测 socket 调 `setsockopt(SO_RCVBUF, 1MiB)`，被链接器 `--wrap=setsockopt` 导进 `__wrap_setsockopt`（`rx_profile.cpp:223`，`0x22f5c0`，在 `0x22f778` `bl brls::Logger::info` 返回地址 `0x22f77c` 即栈上 ReturnAddress[04]）。`brls::Logger::logOut`（`logger.hpp:177` 的 `inline static std::FILE *logOut = stdout;`）依赖 `.init_array` 动态初始化从 `stdout` 取值，此时仍是零初始化的 `NULL`，于是 `fmt::print(NULL, ...)` → `fmt::print`/`fwrite`（`0xdd812c`/`0xdd8064`）→ `_fwrite_r`（`0xe88da0`）在 `e88de8: ldr w0, [x19, #176]`（`x19=x4=0`，`176=0xb0`）空指针解引用，读 `[0xb0]` 触发 Data Abort `0x4A8`。崩溃时寄存器 `X4=0`、`X2=1`、`X3=0x58`（88 字节日志文本长度）完全吻合。
+  - 结论属性：**9009 崩在启动探测的日志包装器，1 MiB UDP 缓冲池参数本身从未被测试到，MMSG v3 更未运行**。不能用 9009 崩溃推断「上游 1 MiB 大池在 Switch 上不可用」。
+  - 9010 唯一修复（其余 9009 逻辑一字不改）：`rx_profile.hpp` 新增 `inline constinit std::atomic<bool> probesReady{false};`（`constinit` 编译期强制无动态初始化器）与内联 `probesEnabled()`/`setProbesReady(bool)`；`rx_profile.cpp` 的 `__wrap_srtp_unprotect`、`__wrap_recvfrom` 在函数首行未就绪时直接 `return __real_*`（不计数、不读全局时钟对象），`__wrap_setsockopt` 只在 `probesEnabled()` 为真时才进入 `SO_RCVBUF` 的 `getsockopt`+`logInfo` 分支（未就绪时连 `getsockopt` 都不多发），`switch_rx_probe` 首行 `if (!probesEnabled()) return;`。`main.cpp` 在 `main` 的 `brls::Logger::setLogOutput(log)` 设置之后、`[BOOT] 1` 日志之前调 `levelup::rx::setProbesReady(true)`（`main` 执行必然已过 `__libc_init_array`，`logOut` 已构造）。libjuice MMSG v3、wire 解析、`udp_rx_buf_size` 1M/512K/256K 探测池、prio=38/core1、NACK/RTCP/解码均未改。
+- 主机测试与 ON/OFF 构建核验原文：
+  - Python 回归：`python -m unittest tools.test_rx_early_probe_gate tools.test_rx_mmsg_patch tools.test_borealis_udp_pool tools.test_rx_report tools.test_rx_mmsg_report` → `Ran 11 tests` `OK`（新增 `test_rx_early_probe_gate` 3 项断言：`constinit` 声明存在；4 个入口 `probesEnabled()` 均早于计数/`__real_` 或 `logInfo`/`to_string`；`main` 中 `setProbesReady(true)` 位于 `setLogOutput` 之后且在 `[BOOT] 1` 之前）。
+  - MSVC 主机测试（VS 18 BuildTools `/std:c++20`）：`test_rx_profile: ALL PASSED`（普通 `/DLEVELUP_HOST_TEST` 与 `/fsanitize=address` ASan 各一遍均通过，含新增开关默认 false/切换断言）；`test_m3_video_rtp: ALL PASSED`。
+  - libjuice 交叉严格单编：`aarch64-none-elf-gcc ... -Wall -Wextra -Werror -c src/libjuice/src/conn_poll.c` → `STRICT_WERROR_OK`；`conn_poll.o` 反汇编含 `bsdRecvMMsg`、无 `recvmmsg` 调用、无 `tpidr_el0`。
+  - `build/verify_9010.py` 全量核验末行 `ALL_9010_VERIFICATION_PASSED`：ON NACP `0.4.9010` 且 NRO/ELF `readelf -n` Build ID 一致；ELF 含 `switch_rx_probe`、`levelup_udp_pool_*`、`__wrap_*`；`readelf -sW`/`nm` 确认 `probesReady` 为单个 WEAK OBJECT 位于 `.bss`（无运行时构造）；`objdump -dr` 对 `rx_profile.o` 逐函数核验 `__wrap_setsockopt` 内 `probesReady` 引用早于所有 `brls::Logger`/`to_string`/`operator new` 重定位且真实 `setsockopt` 调用在其前，其余 3 个包装器/`switch_rx_probe` 均引用 `probesReady` 门控且无 `tpidr_el0`；`main.o` 含写 `probesReady` 重定位；`conn_poll_process_udp` 保留 `devoptab_list` 数组直接索引 + `strcmp` + `bsdRecvMMsg` + 旧 `recvfrom` 兜底且无 `recvmmsg`/`tpidr_el0`；非 juice 前缀库哈希与 9005 一致、libjuice 成员与 9009 一致；OFF NRO NACP `0.4.22`、含大池字符串、无 `[RX2]/[RX3]/[RX4]` 字符串与探针/`__wrap_*` 符号。产物经 `python scripts/ci/collect_release.py v0.4.9010 build/ON <OUT>`（位置参数）生成。
+- 真机结果：**已编译并完成主机/静态核验，待真机验证**（9009 两份报告只覆盖「进主界面前崩」这一事实，9010 尚未上机）。
+- 本轮新排除的假设 / 新证实的事实 / 仍未证实的假设：
+  - 新证实：9009 启动崩溃 100% 复现于两条启动路径（hbloader 直接启动 `.nro` 与桌面标题前端启动），同一 Build ID、同一 PC/LR；根因是 C++ 动态初始化顺序（`__appInit`/`userAppInit` 早于 `__libc_init_array`）叠加链接期包装器里未门控的 `brls::Logger` 调用，与 `dataLen/msgLen`、MMSG、Wi-Fi、云端账号均无关。
+  - 新排除/更正：「9009 启动崩说明 1 MiB `udp_rx_buf_size` 内核池不被支持」不成立——崩溃发生在第一个探测 socket 的 `setsockopt` 拦截日志处，`levelup_udpProbe` 尚未做 bind/loopback 测试，池是否兼容仍未被真机检验。
+  - 仍未证实：9010 修复后 `userAppInit` 大池探测能否通过（预期 `[BOOT] udp pool size=1048576 mode=1` 或自动降档 `mode=2/3`）；9009 引入的 MMSG `rx_mmsg_effective_data_len` 取 `msgLen` 后能否让 ICE 连通并出首帧；批收在 30 Mbps 下的真实吞吐与 1 MiB 池对流畅度的贡献（全部待真机）。
+- 下一轮判读条件与决策分支：
+  1. 测 9010 默认配置（`rx-single.flag` 与 `udp-pool-default.flag` 都不建），1020/307/1331 MHz、1080P profile=3。先确认能进主界面不崩。
+  2. 进同一游戏：若出画面跑 ≥90 s（最好 3 分钟高动态）；若仍卡首帧等 40–60 s 后退出。**先正常退出客户端再另存 `levelup.log`**（9010 已能执行到 `main` 打开日志，下次启动会截断旧日志）。
+  3. 日志分支判读：
+     - 看到 `[BOOT] udp pool size=... mode=...`（`mode=1/2/3` 表示池探测通过，`-1` 表示误建池 flag，`0` 表示池探测失败落回默认池）→ 9010 启动门控生效、大池初始化完成。
+     - 若 ICE 连通并出首帧 → 检查 `SWITCH-RX-MMSG32 first-batch` 的 `dLen/msgLen/effLen/dataHex`（预期 `dLen=4096`、`msgLen/effLen` 为真实小长度）、`mmsgMode=1` 下的 `mmsgPktsPerIpc`、`mmsgIpcUs` 摊销、`recvUs`/`avq`/`lost`/RTT 与主观流畅度；流畅则继续做 5 分钟均值实际呈现 ≥58 FPS 与 15 分钟热稳定验收。
+     - 若仍卡首帧但有 `first-batch` → 把 `first-batch` 行与 `disable -> legacy recvfrom reason=...`（如有）发回：若 `msgLen` 也是 4096/0 或 `dataHex` 非预期首字节，下一轮直接按真实 wire 字段修长度/解析；若出现 `disable reason` 且 `mmsgMode=0` 能进游戏，则说明硬回退按预期保住了可用性。
+     - 若启动仍崩 → 保留 `sdmc:/atmosphere/crash_reports/` 最新报告与本包匹配 ELF（Build ID 核对）回传，不叠盲目补丁；临时回退 `dist/rx-test/LevelUp-NX-v0.4.9005.nro`（或 9008 + `rx-single.flag` 已知能进游戏）。
+- 产物路径、SD A/B 标志文件与回退包：
+  - NRO：`E:\AICode\lianzidashi\levelup\Switch\dist\rx-test\9010-early-probe-gate\LevelUp-NX-v0.4.9010.nro`（拷到 SD `sdmc:/switch/` 保留版本名）。
+  - 说明：`dist/rx-test/9010-early-probe-gate/9010-README-测试说明.md`。
+  - SD 标志：`rx-single.flag`（有=逐包 `mmsgMode=0`；无=MMSG v3，默认无）与 `udp-pool-default.flag`（有=旧 `0xA500` 池 `mode=-1`；无=1M/512K/256K 探测池）彼此独立，默认都不建。
+  - 回退包：`E:\AICode\lianzidashi\levelup\Switch\dist\rx-test\LevelUp-NX-v0.4.9005.nro`。9007、9009 包均禁用；9008 不裸测 MMSG-on。
 
 ### 下轮追加模板（复制到本节末尾填写，不要删模板）
 

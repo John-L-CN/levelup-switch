@@ -8,6 +8,12 @@
 #include <vector>
 
 int main() {
+    assert(!levelup::rx::probesEnabled());
+    levelup::rx::setProbesReady(true);
+    assert(levelup::rx::probesEnabled());
+    levelup::rx::setProbesReady(false);
+    assert(!levelup::rx::probesEnabled());
+
     levelup::rx::ArrivalClock clock;
     assert(clock.advance(100) == 0);
     assert(clock.advance(150) == 50);
