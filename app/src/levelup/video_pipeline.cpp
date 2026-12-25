@@ -227,9 +227,8 @@ void VideoPipeline::start(int initialWidth, int initialHeight, int targetFps, bo
         AVFrameHolder::instance().prepare(fps, true, 6, false, 2);
     }
 #ifdef LEVELUP_RX_PROFILE
-    logInfo(std::string("[RX] pacing llReserveOne=") +
-            (AVFrameHolder::instance().isReservePacingEnabled() ? "1" : "0") +
-            " flag=rx-pace-legacy.flag");
+    logInfo(std::string("[RX] pacing mode=") + AVFrameHolder::instance().pacingModeName() +
+            " flag=rx-pace-legacy.flag,flag=rx-pace-hold.flag");
 #endif
 #else
     (void)targetFps;

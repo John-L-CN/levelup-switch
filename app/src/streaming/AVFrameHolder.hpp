@@ -26,7 +26,7 @@ public:
     void recycleWriteFrame(AVFrame*& frame);
     void configure(size_t queueLimit, int streamFps, bool transferOwnershipEnabled, size_t capacityLimit = 0);
     void setLowLatencyMode(bool enabled);
-    [[nodiscard]] bool isReservePacingEnabled() const;
+    [[nodiscard]] const char* pacingModeName() const;
     static size_t capacityFor(size_t configuredQueueSize);
 
     [[nodiscard]] size_t size() const;
@@ -63,10 +63,11 @@ private:
     AVFrame* bufferFrame = nullptr;
     bool transferOwnership = false;
     bool lowLatencyLatestWins = false;
-    bool llReserveOne = false;
+    levelup::av::LlMode llPacingMode = levelup::av::LlMode::Legacy;
     size_t targetBufferedFrames = 0;
     size_t consecutiveBacklogPops = 0;
     levelup::av::LlReservePolicy reservePolicy;
+    levelup::av::EagerDropPolicy eagerPolicy;
     uint64_t renderQueueWaitEmaUs = 0;
     int streamFps = 0;
     std::chrono::nanoseconds adaptiveFrameInterval{0};
@@ -150,7 +151,7 @@ class AVFrameHolder : public Singleton<AVFrameHolder> {
 
     [[nodiscard]] uint32_t getRenderQueueWaitUs() const { return m_frame_queue.getRenderQueueWaitUs(); }
     [[nodiscard]] bool isLowLatencyMode() const { return m_frame_queue.isLowLatencyMode(); }
-    [[nodiscard]] bool isReservePacingEnabled() const { return m_frame_queue.isReservePacingEnabled(); }
+    [[nodiscard]] const char* pacingModeName() const { return m_frame_queue.pacingModeName(); }
 
     [[nodiscard]] size_t getFakeFrameStat() const { return m_frame_queue.getFakeFrameUsage(); }
     [[nodiscard]] size_t getFrameDropStat() const { return m_frame_queue.getFramesDropStat(); }

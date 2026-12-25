@@ -4,6 +4,35 @@
 
 namespace levelup::av {
 
+enum class LlMode { Legacy = 0, Reserve = 1, Eager = 2 };
+
+// RX ON defaults to Eager (consume any available frame immediately, drop only
+// on deep backlog) which keeps latency near legacy while avoiding legacy's
+// aggressive drop rules. rx-pace-hold.flag restores the 9016 Reserve policy;
+// rx-pace-legacy.flag restores the 9015 zero-buffer Legacy policy.
+inline LlMode selectLlMode(bool legacyFlag, bool holdFlag) {
+    if (legacyFlag) return LlMode::Legacy;
+    if (holdFlag) return LlMode::Reserve;
+    return LlMode::Eager;
+}
+
+inline const char* llModeName(LlMode mode) {
+    switch (mode) {
+        case LlMode::Legacy: return "legacy";
+        case LlMode::Reserve: return "hold";
+        default: return "eager";
+    }
+}
+
+struct EagerDropPolicy {
+    static constexpr size_t kDropThreshold = 4;
+    static constexpr size_t kKeepBeforePop = 2;
+
+    size_t excessToDrop(size_t queueSize) const {
+        return queueSize >= kDropThreshold ? (queueSize - kKeepBeforePop) : 0;
+    }
+};
+
 // Pure decision logic for the experimental 1-frame jitter reserve in the
 // low-latency latest-wins frame queue. Header-only so host tests can cover it
 // without FFmpeg or AVFrame.

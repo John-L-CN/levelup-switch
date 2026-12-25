@@ -133,7 +133,42 @@ AVFrame* AVFrameQueue::pop(bool* consumed) {
     }
 
     if (lowLatencyLatestWins) {
-        if (llReserveOne) {
+        if (llPacingMode == levelup::av::LlMode::Eager) {
+            if (queue.empty()) {
+                consecutiveBacklogPops = 0;
+                if (bufferFrame) {
+                    fakeFrameUsedStat++;
+                    emptyQueueStat++;
+                }
+                return bufferFrame;
+            }
+            consecutiveBacklogPops = 0;
+            recycleFrame(freeQueue, bufferFrame);
+            std::chrono::steady_clock::time_point pickedEnqueueTime = now;
+            for (size_t i = eagerPolicy.excessToDrop(queue.size()); i > 0; --i) {
+                AVFrame* dropped = queue.front();
+                queue.pop();
+                if (!enqueueTimes.empty()) enqueueTimes.pop();
+                recycleFrame(freeQueue, dropped);
+                framesDroppedStat++;
+                pacingSkipStat++;
+            }
+            bufferFrame = queue.front();
+            queue.pop();
+            if (!enqueueTimes.empty()) {
+                pickedEnqueueTime = enqueueTimes.front();
+                enqueueTimes.pop();
+            }
+            const auto waitUs = std::chrono::duration_cast<std::chrono::microseconds>(now - pickedEnqueueTime).count();
+            const uint64_t sampleUs = static_cast<uint64_t>(std::clamp<int64_t>(waitUs, 0, 999999));
+            renderQueueWaitEmaUs = (renderQueueWaitEmaUs == 0) ? sampleUs : ((renderQueueWaitEmaUs * 7ULL + sampleUs) / 8ULL);
+            if (consumed) {
+                *consumed = true;
+            }
+            localClockPacedFrameStat++;
+            return bufferFrame;
+        }
+        if (llPacingMode == levelup::av::LlMode::Reserve) {
             const auto action = reservePolicy.next(queue.size(), bufferFrame != nullptr);
             if (action == levelup::av::LlReservePolicy::Action::Stale) {
                 consecutiveBacklogPops = 0;
@@ -389,16 +424,18 @@ void AVFrameQueue::configure(
     consecutiveBacklogPops = 0;
     reservePolicy.reset();
 #if defined(LEVELUP_RX_PROFILE)
-    llReserveOne = !levelup::rx::flagExists("rx-pace-legacy.flag");
+    llPacingMode = levelup::av::selectLlMode(
+        levelup::rx::flagExists("rx-pace-legacy.flag"),
+        levelup::rx::flagExists("rx-pace-hold.flag"));
 #else
-    llReserveOne = false;
+    llPacingMode = levelup::av::LlMode::Legacy;
 #endif
     renderQueueWaitEmaUs = 0;
 }
 
-bool AVFrameQueue::isReservePacingEnabled() const {
+const char* AVFrameQueue::pacingModeName() const {
     std::lock_guard<std::mutex> lock(m_mutex);
-    return llReserveOne;
+    return levelup::av::llModeName(llPacingMode);
 }
 
 void AVFrameQueue::setLowLatencyMode(bool enabled) {
@@ -546,7 +583,7 @@ size_t AVFrameQueue::llKeepFramesLocked() const {
     if (!lowLatencyLatestWins) {
         return targetBufferedFrames + 1;
     }
-    return llReserveOne ? 2 : 1;
+    return llPacingMode == levelup::av::LlMode::Legacy ? 1 : 2;
 }
 
 void AVFrameQueue::recordArrivalLocked(
