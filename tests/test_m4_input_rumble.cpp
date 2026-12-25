@@ -717,6 +717,56 @@ int main() {
         assert(std::memcmp(raw, vec.data(), kGamepadPacketBytes) == 0);
     }
 
+    // 13. SwitchInputBridge::start() must preserve pre-assigned vPad IDs (9012 regression:
+    //     pre-allocated P1 vPad id=4 was reset to 1 by start(), so id!=1 games ignored input)
+    {
+        std::vector<std::vector<uint8_t>> sent;
+        SwitchInputBridge bridge;
+        assert(bridge.vpadId() == 1);
+        assert(bridge.playerVPadId(1) == 0);
+
+        bridge.setPlayerVPadId(0, 4);
+        bridge.setPlayerVPadId(1, 5);
+        assert(bridge.vpadId() == 4);
+        assert(bridge.playerVPadId(1) == 5);
+
+        bridge.setSendCallback([&](const std::vector<uint8_t>& pkt) {
+            sent.push_back(pkt);
+            return true;
+        });
+
+        bridge.start();
+        assert(bridge.vpadId() == 4);
+        assert(bridge.playerVPadId(1) == 5);
+        bridge.stop();
+
+        bool sawP1Vpad4 = false;
+        bool sawP2Vpad5 = false;
+        for (const auto& pkt : sent) {
+            if (pkt.size() != 54) continue;
+            const uint16_t vpad = readU16LE(pkt.data() + 20);
+            const uint16_t count = readU16LE(pkt.data() + 18);
+
+            if (vpad == 4 && count == 1) sawP1Vpad4 = true;
+            if (vpad == 5 && count == 1) sawP2Vpad5 = true;
+        }
+        assert(sawP1Vpad4);
+        assert(sawP2Vpad5);
+    }
+
+    // Exercise the controller stack buffer with unequal count and ID.
+    for (uint16_t id : {1, 3, 4}) {
+        for (uint16_t count : {1, 2}) {
+            uint8_t bytes[kGamepadPacketBytes]{};
+            GamepadState pad{};
+            pad.buttons = kPadA;
+            fillGamepadPacket(bytes, 4, 8, id, pad, count);
+            const uint8_t expected[] = {26, 0, uint8_t(count), 0, uint8_t(id), 0, 20, 0};
+            assert(std::memcmp(bytes + 16, expected, sizeof(expected)) == 0);
+            assert(readU16LE(bytes + 24) == kPadA);
+        }
+    }
+
     std::cout << "test_m4_input_rumble: ALL PASSED\n";
     return 0;
 }

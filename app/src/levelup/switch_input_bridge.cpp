@@ -896,8 +896,8 @@ void SwitchInputBridge::start() {
     m_paused.store(false);
     m_bgPowerSave.store(false);
     m_overlayRectDirty.store(true, std::memory_order_release);
-    m_vpadId.store(1);
-    m_vpadId2.store(0);
+    // SessionOrchestrator already supplies both slots before start().
+    // Keep the preassigned virtual IDs, including non-1 P1 and an absent P2.
     m_p2Connected.store(false);
     m_seq.store(0);
     m_pollIntervalUs.store(0, std::memory_order_relaxed);
