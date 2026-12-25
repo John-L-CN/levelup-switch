@@ -531,7 +531,7 @@
 ### 9011 真机结果回写（手柄第二 bug：`start()` 重置 vpadId=1；cap=128 降轮时长但 1020 排空仍卡；新网络环境 RTT 抬高）
 
 - 日期：2026-12-25。
-- 版本 / 本地 tag / 源码 commit / 合并 PR 与 squash commit：被测包为 **9011**（本地 tag `v0.4.9011`，源码 commit `94d70abad024e90c53f6516ceae3fc216673aef5`，PR #35 squash `ccedc9b`）；本轮纯日志分析，无新构建、无新 tag。文档分支 `docs/rx-9011-field-results-vpad-reset`（从 `origin/main` `2285bbc` 新建），PR 号与 squash 合并哈希见本地 `RX-ROUNDS.md` 与本条回写。
+- 版本 / 本地 tag / 源码 commit / 合并 PR 与 squash commit：被测包为 **9011**（本地 tag `v0.4.9011`，源码 commit `94d70abad024e90c53f6516ceae3fc216673aef5`，PR #35 squash `ccedc9b`）；本轮纯日志分析，无新构建、无新 tag。文档分支 `docs/rx-9011-field-results-vpad-reset`（从 `origin/main` `2285bbc` 新建），PR [#37](https://github.com/John-L-CN/levelup-switch/pull/37)，squash 合并 `758c2c7`。
 - Build ID / NRO 字节数与 SHA-256 / 匹配 ELF 绝对路径：9011 ON Build ID `4ce15df7a7357f897443ed8c7574129cc5983212`，NRO 21,528,457 B，SHA-256 `b149a0e7e3a96177988bb73b8d9e7d4a0e4df59d031f2962608798b60eee2575`；匹配 ELF `E:\AICode\lianzidashi\levelup\Switch\dist\rx-test\9011-gamepad-order-faircap\symbols-v0.4.9011\LevelUp-NX-v0.4.9011.elf`（SHA-256 `6f12ceea37a6e9058141939fc441373e0d7ae19c2c2f24af5a111ee58cb66264`）。无新崩溃报告。
 - 基线 commit / 独立 worktree / 独立依赖前缀：本轮不改代码、不重编；源码只读核对使用本地 `main` worktree（`Switch/.agents/worktrees/dsh-e58e5bbc-2bc8`，`2285bbc`）与 `Switch-9011-work`（`ccedc9b`）；文档 worktree `E:\AICode\lianzidashi\levelup\Switch-9011-result-doc-work`。主目录 `Switch/`（detached `2623505` + 用户未提交改动）未触碰。依赖/构建沿用 9011 基线（`Switch-9011-deps`）。
 - 本轮输入证据（原始日志持久路径、模式自检行、时长、频率/画质/场景）：
