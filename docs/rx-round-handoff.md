@@ -11,7 +11,7 @@
 - **最新交接时间**：2026-12-25（9010 轮：修 9009 `userAppInit` 早期 `__wrap_setsockopt` 调未初始化 `brls::Logger`（`logOut=NULL`）导致进程序即 `0x4A8` 崩溃；保留 9009 的大 UDP 池默认 + MMSG32 v3 有效长度/NO-STALL）。
 - **当前首选真机测试包**：`LevelUp-NX-v0.4.9010.nro`（诊断 RX PROFILE=ON；保留 9009 默认 **上游 1 MiB UDP 池 + MMSG32 v3 有效长度 `msgLen` 与 NO-STALL 回退**，修复 9009 启动即崩缺陷：新增 `constinit std::atomic<bool> probesReady` 门控，在 `main` 完成 Logger 初始化前，`__wrap_setsockopt`/`__wrap_recvfrom`/`__wrap_srtp_unprotect`/`switch_rx_probe` 全部纯透传，不碰 C++ 计数、`std::string` 或 `brls::Logger`）。
   - 交付路径：`Switch/dist/rx-test/9010-early-probe-gate/LevelUp-NX-v0.4.9010.nro`（同目录 `symbols-v0.4.9010/` 内有匹配 ELF 与 `verification.json`）。
-  - 本地构建提交/tag：`ab9c3922c70fb66021490a678579891f9c3bb82e` / 本地 tag `v0.4.9010`（**不推送 tag**）；分支 `fix/rx-early-init-probe-gate-9010`，[PR #__PR_NUM__](https://github.com/John-L-CN/levelup-switch/pull/__PR_NUM__)；基线 `origin/main` = `e59c248`。
+  - 本地构建提交/tag：`ab9c3922c70fb66021490a678579891f9c3bb82e` / 本地 tag `v0.4.9010`（**不推送 tag**）；分支 `fix/rx-early-init-probe-gate-9010`，[PR #32](https://github.com/John-L-CN/levelup-switch/pull/32)；基线 `origin/main` = `e59c248`。
   - Build ID：`c91052dd3c2708ba393354218eb6c1cfa39a0e87`；NRO 21,524,361 B（21524361 B），SHA-256 `f88df59db61cf9a9c5ab6ac815ffa0a093ec9dffa531e27a00be34f2e998d095`；匹配 ELF SHA-256 `9e9d16963a1113bf2802d4a5a17488487de241b8b41efad0a7a8a8005436b721`；NACP/APP 版本 `0.4.9010`。
   - **真机验证状态：已编译并完成主机/静态核验，待用户真机验证（首要看能否正常进主界面、大池探测结果与 MMSG `first-batch` 后能否过 ICE 出首帧）。** 尚未宣称达成 1020 MHz 最终流畅门槛。
 - **9009 / 9008 状态备注**：9007 首包 `strcmp` 崩溃禁用；**9009 真机启动即崩禁用（已证实，两份崩溃报告 Build ID 均为 `d523f6f6…4A77`，PC `_fwrite_r+0x48` 空 `FILE*` 解引用）**，根因是 `userAppInit` 在 `__libc_init_array` 之前跑大池探测 `setsockopt`，撞上未门控的 `__wrap_setsockopt` 打 `brls::Logger`（`logOut` 尚未构造仍为 `NULL`），**不是 1 MiB 缓冲池参数本身不兼容**。9008 `rx-single.flag` 逐包能进游戏但高动态 ~21–24 Mbps 严重卡顿；9008 MMSG-on 已定为 `dataLen=4096` 容量误作包长导致 STUN 被 `agent_input` 丢弃。
@@ -342,7 +342,7 @@
 - 日期：2026-12-25
 - 版本 / 本地 tag / 源码 commit / 合并 PR 与 squash commit：
   - 被修复包 9009：本地 tag `v0.4.9009`、源码 commit `ef59a9c2d1bb4ed2c2f1562d21c445251425e6ac`（PR #30 合并 `ba2a6ad`），真机启动即崩，**9009 包禁用**。
-  - 本轮 9010：本地 tag `v0.4.9010`（未推远端 tag），源码构建 commit `ab9c3922c70fb66021490a678579891f9c3bb82e`，分支 `fix/rx-early-init-probe-gate-9010`（从 `origin/main` `e59c248` 新建），PR #__PR_NUM__（squash 合并哈希在本地 `RX-ROUNDS.md` 与本节末尾回写）。
+  - 本轮 9010：本地 tag `v0.4.9010`（未推远端 tag），源码构建 commit `ab9c3922c70fb66021490a678579891f9c3bb82e`，分支 `fix/rx-early-init-probe-gate-9010`（从 `origin/main` `e59c248` 新建），PR #32（squash 合并哈希在本地 `RX-ROUNDS.md` 与本节末尾回写）。
 - Build ID / NRO 字节数与 SHA-256 / 匹配 ELF 绝对路径：
   - ON Build ID `c91052dd3c2708ba393354218eb6c1cfa39a0e87`；NRO 21524361 B，SHA-256 `f88df59db61cf9a9c5ab6ac815ffa0a093ec9dffa531e27a00be34f2e998d095`；NACP `0.4.9010`。
   - 匹配 ELF（勿拷 SD）：`E:\AICode\lianzidashi\levelup\Switch\dist\rx-test\9010-early-probe-gate\symbols-v0.4.9010\LevelUp-NX-v0.4.9010.elf`（SHA-256 `9e9d16963a1113bf2802d4a5a17488487de241b8b41efad0a7a8a8005436b721`）。
