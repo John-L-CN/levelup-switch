@@ -293,11 +293,15 @@ struct InputPerfSnapshot {
     uint32_t inputToSendUs = 0;
     uint32_t maxPollGapUs = 0;
     uint64_t packetsSent = 0;
+#ifdef LEVELUP_RX_PROFILE
+    uint32_t padRoute = 0, padChanges = 0, padPressed = 0;
+#endif
 };
 
 class SwitchInputBridge {
   public:
     using SendPacketFn = std::function<bool(const std::vector<uint8_t>& pkt)>;
+    using SendBytesFn = std::function<bool(const uint8_t* data, size_t len)>;
     using OverlayComboFn = std::function<void()>;
     using Player2PresenceFn = std::function<void(bool connected)>;
     using RoutingChangedFn = std::function<void(const DualPadRouting& routing)>;
@@ -309,6 +313,7 @@ class SwitchInputBridge {
     SwitchInputBridge& operator=(const SwitchInputBridge&) = delete;
 
     void setSendCallback(SendPacketFn fn);
+    void setSendBytesCallback(SendBytesFn fn);
     void setOverlayComboCallback(OverlayComboFn fn);
     void setPlayer2PresenceCallback(Player2PresenceFn fn);
     void setRoutingChangedCallback(RoutingChangedFn fn);
@@ -317,6 +322,7 @@ class SwitchInputBridge {
     void stop();
 
     void setPaused(bool paused);
+    void setBackgroundPowerSave(bool enabled);
     void setVPadId(uint16_t vpadId);
     void setPlayerVPadId(size_t playerIndex, uint16_t vpadId);
     void setDualPadAuto(bool enabled);
@@ -347,12 +353,14 @@ class SwitchInputBridge {
 
     mutable std::mutex m_cbMu;
     SendPacketFn m_sendFn;
+    SendBytesFn m_sendBytesFn;
     OverlayComboFn m_overlayCb;
     Player2PresenceFn m_p2PresenceCb;
     RoutingChangedFn m_routingCb;
 
     std::atomic<bool> m_running{false};
     std::atomic<bool> m_paused{false};
+    std::atomic<bool> m_bgPowerSave{false};
     std::atomic<uint16_t> m_vpadId{1};  // P1 controller (default 1 until assigned)
     std::atomic<uint16_t> m_vpadId2{0}; // P2 controller (0 until 2nd vPad is allocated)
     std::atomic<bool> m_p2Connected{false};
@@ -371,8 +379,12 @@ class SwitchInputBridge {
     std::atomic<uint32_t> m_inputToSendUs{0};
     std::atomic<uint32_t> m_maxPollGapUs{0};
     std::atomic<uint64_t> m_packetsSent{0};
+#ifdef LEVELUP_RX_PROFILE
+    std::atomic<uint32_t> m_padRoute{0}, m_padChanges{0}, m_padPressed{0};
+#endif
 
     std::mutex m_overlayRectMu;
+    std::atomic<bool> m_overlayRectDirty{true};
     bool m_overlayButtonsVisible = false;
     TouchHitRect m_overlayLeftBtn{};
     TouchHitRect m_overlayRightBtn{};

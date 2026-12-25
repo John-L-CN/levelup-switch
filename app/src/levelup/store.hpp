@@ -78,6 +78,7 @@ struct AppConfig {
     bool invertStickY = false;   // default false (libnx +Y is up)
     int abxyLayoutMode = kAbxySwitch; // 0=NS, 1=Game Xbox / UI NS, 2=Both Xbox
     bool showStatsHud = false;   // default false
+    bool lowLatencyMode = true;  // default true (低延迟渲染：VSync 单帧在途 + Smart Latest-Frame-Wins)
     int audioVolume = 100;       // 0..100
     int touchMouseMode = kTouchMouseClick;
     int gyroMode = kGyroOff;

@@ -13,6 +13,16 @@ cmake_dependent_option(USE_SYSTEM_TINYXML2 "" OFF "NOT USE_SHARED_LIB" ON)
 option(LEVELUP_ENABLE_WEBRTC "Build Switch 1 with LevelUp libdatachannel WebRTC stack" OFF)
 set(LEVELUP_SWITCH_DEPS_PREFIX "${CMAKE_CURRENT_SOURCE_DIR}/build/deps/switch"
     CACHE PATH "Prefix containing cross-compiled Switch 1 MbedTLS 3 + libdatachannel")
+set(LEVELUP_SWITCH_FFMPEG_PREFIX "${CMAKE_CURRENT_SOURCE_DIR}/build/deps/switch-ffmpeg-min"
+    CACHE PATH "Prefix containing minimal H.264 NVDEC-only FFmpeg static libs for Switch 1")
+
+set(LEVELUP_USE_MIN_FFMPEG OFF)
+if (PLATFORM_SWITCH AND NOT PLATFORM_SWITCH2 AND LEVELUP_ENABLE_WEBRTC AND
+    EXISTS "${LEVELUP_SWITCH_FFMPEG_PREFIX}/lib/libavcodec.a" AND
+    EXISTS "${LEVELUP_SWITCH_FFMPEG_PREFIX}/lib/libavutil.a")
+    set(LEVELUP_USE_MIN_FFMPEG ON)
+    message(STATUS "Using minimal Switch 1 FFmpeg NVDEC libs from ${LEVELUP_SWITCH_FFMPEG_PREFIX}")
+endif ()
 
 if (APPLE AND PLATFORM_DESKTOP)
     option(BUNDLE_MACOS_APP "Bundle a app for macOS" ON)
@@ -44,7 +54,7 @@ else ()
 endif ()
 
 set(SUPPORT_UPSCALING OFF)
-if (ENABLE_UPSCALING)
+if (ENABLE_UPSCALING AND NOT LEVELUP_ENABLE_WEBRTC)
     message(STATUS "Use ENABLE_UPSCALING")
     if (PLATFORM_SWITCH AND USE_DEKO3D_RENDERER)
         set(SUPPORT_UPSCALING ON)
@@ -78,16 +88,19 @@ set(VERSION_MAJOR "1")
 set(VERSION_MINOR "6")
 set(VERSION_ALTER "0")
 set(VERSION_BUILD "1")
-set(LEVELUP_VERSION "0.4.22") # 必须与对外发布的 git tag（vX.Y.Z）一致
-option(LEVELUP_RX_PROFILE "Measure Switch 1 WebRTC receive and decode latency" OFF)
+set(LEVELUP_VERSION "0.4.23") # 必须与对外发布的 git tag（vX.Y.Z）一致
+option(LEVELUP_RX_PROFILE "Instrument the Switch 1 receive and heartbeat path" OFF)
 if (LEVELUP_RX_PROFILE AND PLATFORM_SWITCH AND NOT PLATFORM_SWITCH2 AND LEVELUP_ENABLE_WEBRTC)
     execute_process(COMMAND git describe --tags --exact-match --match "v[0-9]*"
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" OUTPUT_VARIABLE _rx_tag
         OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
-    if (_rx_tag MATCHES "^v([0-9]+[.][0-9]+[.][0-9]+)$")
-        set(LEVELUP_VERSION "${CMAKE_MATCH_1}")
+    if (NOT _rx_tag MATCHES "^v([0-9]+[.][0-9]+[.][0-9]+)$")
+        message(FATAL_ERROR "RX profile requires a local vX.Y.Z tag at HEAD")
     endif ()
+    set(LEVELUP_VERSION "${CMAKE_MATCH_1}")
+    set(LEVELUP_RX_ACTIVE ON)
 endif ()
+
 if (LEVELUP_ENABLE_WEBRTC)
     set(MOONLIGHT_APP_VERSION "${LEVELUP_VERSION}")
 else ()
@@ -225,25 +238,36 @@ if ((PLATFORM_IOS OR PLATFORM_VISIONOS) AND TARGET borealis)
 endif ()
 
 # setting src and include
-#file(GLOB_RECURSE MAIN_SRC app/src/*.cpp )
-file(GLOB MAIN_SRC CONFIGURE_DEPENDS
-    app/src/*.cpp
-    app/src/crypto/*.cpp
-    app/src/gestures/*.cpp
-    app/src/keyboards/*.cpp
-    app/src/libgamestream/*.cpp
-    app/src/streaming/*.cpp
-    app/src/streaming/audio/*.cpp
-    app/src/streaming/ffmpeg/*.cpp
-    app/src/streaming/switch/*.cpp
-    app/src/views/*.cpp
-    app/src/utils/*.cpp)
-
-if (LEVELUP_ENABLE_WEBRTC)
+if (LEVELUP_ENABLE_WEBRTC AND PLATFORM_SWITCH AND NOT PLATFORM_SWITCH2)
+    set(MAIN_SRC
+        app/src/main.cpp
+        app/src/forwarder_maker.cpp
+        app/src/streaming/AVFrameHolder.cpp)
     file(GLOB LEVELUP_SRC CONFIGURE_DEPENDS
         app/src/levelup/*.cpp
         app/src/levelup/ui/*.cpp)
     list(APPEND MAIN_SRC ${LEVELUP_SRC})
+else ()
+    #file(GLOB_RECURSE MAIN_SRC app/src/*.cpp )
+    file(GLOB MAIN_SRC CONFIGURE_DEPENDS
+        app/src/*.cpp
+        app/src/crypto/*.cpp
+        app/src/gestures/*.cpp
+        app/src/keyboards/*.cpp
+        app/src/libgamestream/*.cpp
+        app/src/streaming/*.cpp
+        app/src/streaming/audio/*.cpp
+        app/src/streaming/ffmpeg/*.cpp
+        app/src/streaming/switch/*.cpp
+        app/src/views/*.cpp
+        app/src/utils/*.cpp)
+
+    if (LEVELUP_ENABLE_WEBRTC)
+        file(GLOB LEVELUP_SRC CONFIGURE_DEPENDS
+            app/src/levelup/*.cpp
+            app/src/levelup/ui/*.cpp)
+        list(APPEND MAIN_SRC ${LEVELUP_SRC})
+    endif ()
 endif ()
 
 if (MOONLIGHT_APPLE_MOBILE_USE_MULTI_SDK)
@@ -307,12 +331,6 @@ endif ()
 # building target
 program_target(${PROJECT_NAME} "${MAIN_SRC}")
 set_target_properties(${PROJECT_NAME} PROPERTIES CXX_STANDARD 20)
-if (LEVELUP_RX_PROFILE AND PLATFORM_SWITCH AND NOT PLATFORM_SWITCH2 AND LEVELUP_ENABLE_WEBRTC)
-    target_compile_definitions(${PROJECT_NAME} PRIVATE LEVELUP_RX_PROFILE=1)
-    foreach (symbol recvfrom setsockopt srtp_unprotect)
-        target_link_options(${PROJECT_NAME} PRIVATE "-Wl,--wrap=${symbol}")
-    endforeach ()
-endif ()
 if (PLATFORM_SWITCH2)
     target_compile_definitions(${PROJECT_NAME} PRIVATE USE_VULKAN_RENDERER VK_USE_PLATFORM_VI_NN)
     target_include_directories(${PROJECT_NAME} PRIVATE app/src/streaming/video/Vulkan ${CMAKE_CURRENT_SOURCE_DIR}/build/switch2-generated)
@@ -477,16 +495,51 @@ elseif (PLATFORM_SWITCH)
             COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_levelup_launcher_nro}" "${CMAKE_BINARY_DIR}/resources/levelup/launcher.nro"
         )
     endif ()
-    add_custom_target(${MOONLIGHT_NRO_NAME}.nro DEPENDS ${_moonlight_nro_deps}
-        COMMAND ${NX_NACPTOOL_EXE} --create "${MOONLIGHT_NACP_NAME}" "${MOONLIGHT_NACP_AUTHOR}" "${MOONLIGHT_NACP_VERSION}" ${PROJECT_NAME}.nacp --titleid=${PROJECT_TITLEID}
-        COMMAND ${CMAKE_COMMAND} -E remove_directory ${CMAKE_BINARY_DIR}/resources
-        COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_RESOURCES} ${CMAKE_BINARY_DIR}/resources
-        COMMAND ${CMAKE_COMMAND} -E remove_directory ${CMAKE_BINARY_DIR}/resources/font
-        ${_moonlight_copy_launcher_cmd}
-        COMMAND ${NX_ELF2NRO_EXE} ${PROJECT_NAME}.elf ${MOONLIGHT_NRO_NAME}.nro --icon=${PROJECT_ICON} --nacp=${PROJECT_NAME}.nacp --romfsdir=${CMAKE_BINARY_DIR}/resources
-    )
+    if (LEVELUP_ENABLE_WEBRTC AND NOT PLATFORM_SWITCH2)
+        add_custom_target(${MOONLIGHT_NRO_NAME}.nro DEPENDS ${_moonlight_nro_deps}
+            COMMAND ${NX_NACPTOOL_EXE} --create "${MOONLIGHT_NACP_NAME}" "${MOONLIGHT_NACP_AUTHOR}" "${MOONLIGHT_NACP_VERSION}" ${PROJECT_NAME}.nacp --titleid=${PROJECT_TITLEID}
+            COMMAND ${CMAKE_COMMAND} -E remove_directory ${CMAKE_BINARY_DIR}/resources
+            COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/resources/levelup
+            COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/resources/forwarder/control
+            COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/resources/forwarder/exefs
+            COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/resources/img/sys
+            COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/resources/material
+            COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/resources/shaders
+            COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/resources/i18n/zh-Hans
+            COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/resources/i18n/en-US
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${PROJECT_RESOURCES}/levelup/games_library.json ${CMAKE_BINARY_DIR}/resources/levelup/games_library.json
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${PROJECT_RESOURCES}/forwarder/control/icon_AmericanEnglish.dat ${CMAKE_BINARY_DIR}/resources/forwarder/control/icon_AmericanEnglish.dat
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${PROJECT_RESOURCES}/forwarder/exefs/main ${CMAKE_BINARY_DIR}/resources/forwarder/exefs/main
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${PROJECT_RESOURCES}/forwarder/exefs/main.npdm ${CMAKE_BINARY_DIR}/resources/forwarder/exefs/main.npdm
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${PROJECT_RESOURCES}/img/levelup_96.png ${CMAKE_BINARY_DIR}/resources/img/levelup_96.png
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${PROJECT_RESOURCES}/img/levelup_icon.jpg ${CMAKE_BINARY_DIR}/resources/img/levelup_icon.jpg
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${PROJECT_RESOURCES}/img/sys/cursor.png ${CMAKE_BINARY_DIR}/resources/img/sys/cursor.png
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${PROJECT_RESOURCES}/material/MaterialIcons-Regular.ttf ${CMAKE_BINARY_DIR}/resources/material/MaterialIcons-Regular.ttf
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${PROJECT_RESOURCES}/shaders/basic_vsh.dksh ${CMAKE_BINARY_DIR}/resources/shaders/basic_vsh.dksh
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${PROJECT_RESOURCES}/shaders/texture_fsh.dksh ${CMAKE_BINARY_DIR}/resources/shaders/texture_fsh.dksh
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${PROJECT_RESOURCES}/shaders/color_fsh.dksh ${CMAKE_BINARY_DIR}/resources/shaders/color_fsh.dksh
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${PROJECT_RESOURCES}/shaders/fill_vsh.dksh ${CMAKE_BINARY_DIR}/resources/shaders/fill_vsh.dksh
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${PROJECT_RESOURCES}/shaders/fill_fsh.dksh ${CMAKE_BINARY_DIR}/resources/shaders/fill_fsh.dksh
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${PROJECT_RESOURCES}/shaders/fill_aa_fsh.dksh ${CMAKE_BINARY_DIR}/resources/shaders/fill_aa_fsh.dksh
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${PROJECT_RESOURCES}/i18n/zh-Hans/main.json ${CMAKE_BINARY_DIR}/resources/i18n/zh-Hans/main.json
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${PROJECT_RESOURCES}/i18n/en-US/main.json ${CMAKE_BINARY_DIR}/resources/i18n/en-US/main.json
+            ${_moonlight_copy_launcher_cmd}
+            COMMAND ${NX_ELF2NRO_EXE} ${PROJECT_NAME}.elf ${MOONLIGHT_NRO_NAME}.nro --icon=${PROJECT_ICON} --nacp=${PROJECT_NAME}.nacp --romfsdir=${CMAKE_BINARY_DIR}/resources
+        )
+    else ()
+        add_custom_target(${MOONLIGHT_NRO_NAME}.nro DEPENDS ${_moonlight_nro_deps}
+            COMMAND ${NX_NACPTOOL_EXE} --create "${MOONLIGHT_NACP_NAME}" "${MOONLIGHT_NACP_AUTHOR}" "${MOONLIGHT_NACP_VERSION}" ${PROJECT_NAME}.nacp --titleid=${PROJECT_TITLEID}
+            COMMAND ${CMAKE_COMMAND} -E remove_directory ${CMAKE_BINARY_DIR}/resources
+            COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_RESOURCES} ${CMAKE_BINARY_DIR}/resources
+            COMMAND ${CMAKE_COMMAND} -E remove_directory ${CMAKE_BINARY_DIR}/resources/font
+            ${_moonlight_copy_launcher_cmd}
+            COMMAND ${NX_ELF2NRO_EXE} ${PROJECT_NAME}.elf ${MOONLIGHT_NRO_NAME}.nro --icon=${PROJECT_ICON} --nacp=${PROJECT_NAME}.nacp --romfsdir=${CMAKE_BINARY_DIR}/resources
+        )
+    endif ()
     if (PLATFORM_SWITCH2)
         list(APPEND APP_PLATFORM_LIB ZLIB::ZLIB)
+    elseif (LEVELUP_USE_MIN_FFMPEG)
+        list(APPEND APP_PLATFORM_LIB z)
     else ()
         list(APPEND APP_PLATFORM_LIB dav1d z)
     endif ()
@@ -596,16 +649,25 @@ target_compile_options(${PROJECT_NAME} PRIVATE
 if(PLATFORM_SWITCH AND NOT PLATFORM_SWITCH2)
     if (LEVELUP_ENABLE_WEBRTC)
         set(_levelup_ffmpeg_inc "${CMAKE_CURRENT_BINARY_DIR}/switch-ffmpeg-include")
+        if (LEVELUP_USE_MIN_FFMPEG)
+            set(_levelup_ffmpeg_src_inc "${LEVELUP_SWITCH_FFMPEG_PREFIX}/include")
+            set(_levelup_ffmpeg_inc_dirs libavcodec libavutil)
+            # Clean stale include directory to avoid header/ABI mismatch when switching to minimal FFmpeg
+            file(REMOVE_RECURSE "${_levelup_ffmpeg_inc}")
+        else ()
+            set(_levelup_ffmpeg_src_inc "${CMAKE_CURRENT_SOURCE_DIR}/lib/switch/include")
+            set(_levelup_ffmpeg_inc_dirs libavcodec libavformat libavutil libswresample)
+        endif ()
         file(MAKE_DIRECTORY "${_levelup_ffmpeg_inc}")
-        foreach (_ffmpeg_dir IN ITEMS libavcodec libavformat libavutil libswresample)
+        foreach (_ffmpeg_dir IN LISTS _levelup_ffmpeg_inc_dirs)
             if (NOT EXISTS "${_levelup_ffmpeg_inc}/${_ffmpeg_dir}")
                 file(CREATE_LINK
-                    "${CMAKE_CURRENT_SOURCE_DIR}/lib/switch/include/${_ffmpeg_dir}"
+                    "${_levelup_ffmpeg_src_inc}/${_ffmpeg_dir}"
                     "${_levelup_ffmpeg_inc}/${_ffmpeg_dir}"
                     SYMBOLIC
                     RESULT _ffmpeg_link_res)
                 if (NOT _ffmpeg_link_res EQUAL 0)
-                    file(COPY "${CMAKE_CURRENT_SOURCE_DIR}/lib/switch/include/${_ffmpeg_dir}"
+                    file(COPY "${_levelup_ffmpeg_src_inc}/${_ffmpeg_dir}"
                         DESTINATION "${_levelup_ffmpeg_inc}")
                 endif ()
             endif ()
@@ -623,6 +685,16 @@ endif ()
 
 if (LEVELUP_ENABLE_WEBRTC)
     target_compile_definitions(${PROJECT_NAME} PRIVATE LEVELUP_ENABLE_WEBRTC=1 LEVELUP_USE_BRLS_LOG=1)
+    if (PLATFORM_SWITCH AND NOT PLATFORM_SWITCH2)
+        target_compile_definitions(${PROJECT_NAME} PRIVATE LEVELUP_SRTP_RECOVERY=1)
+        target_link_options(${PROJECT_NAME} PRIVATE
+            "-Wl,--wrap=srtp_unprotect"
+            "-Wl,--wrap=srtp_unprotect_rtcp")
+    endif()
+    if (LEVELUP_RX_ACTIVE)
+        target_compile_definitions(${PROJECT_NAME} PRIVATE LEVELUP_RX_PROFILE=1)
+        target_link_options(${PROJECT_NAME} PRIVATE "-Wl,--wrap=recvfrom")
+    endif()
     target_include_directories(${PROJECT_NAME} PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/app/src
         ${CMAKE_CURRENT_SOURCE_DIR}/app/src/levelup
@@ -662,7 +734,7 @@ else ()
         find_package(Jansson MODULE REQUIRED)
         find_package(EXPAT MODULE REQUIRED)
         find_package(PNG MODULE REQUIRED)
-    else ()
+    elseif (NOT (PLATFORM_SWITCH AND LEVELUP_ENABLE_WEBRTC))
         find_package(Jansson REQUIRED)
         find_package(EXPAT REQUIRED)
         find_package(PNG REQUIRED)
@@ -672,11 +744,22 @@ else ()
     message("opus: ${OPUS_LIBRARY}")
 
     if(PLATFORM_SWITCH AND NOT PLATFORM_SWITCH2)
-        list(APPEND MOONLIGHT_APP_FFMPEG_LIBS
-            ${CMAKE_CURRENT_SOURCE_DIR}/lib/switch/libavcodec.a
-            ${CMAKE_CURRENT_SOURCE_DIR}/lib/switch/libavformat.a
-            ${CMAKE_CURRENT_SOURCE_DIR}/lib/switch/libavutil.a
-            ${CMAKE_CURRENT_SOURCE_DIR}/lib/switch/libswresample.a)
+        if (LEVELUP_USE_MIN_FFMPEG)
+            list(APPEND MOONLIGHT_APP_FFMPEG_LIBS
+                ${LEVELUP_SWITCH_FFMPEG_PREFIX}/lib/libavcodec.a
+                ${LEVELUP_SWITCH_FFMPEG_PREFIX}/lib/libavutil.a)
+        elseif (LEVELUP_ENABLE_WEBRTC)
+            list(APPEND MOONLIGHT_APP_FFMPEG_LIBS
+                ${CMAKE_CURRENT_SOURCE_DIR}/lib/switch/libavcodec.a
+                ${CMAKE_CURRENT_SOURCE_DIR}/lib/switch/libavutil.a
+                ${CMAKE_CURRENT_SOURCE_DIR}/lib/switch/libswresample.a)
+        else ()
+            list(APPEND MOONLIGHT_APP_FFMPEG_LIBS
+                ${CMAKE_CURRENT_SOURCE_DIR}/lib/switch/libavcodec.a
+                ${CMAKE_CURRENT_SOURCE_DIR}/lib/switch/libavformat.a
+                ${CMAKE_CURRENT_SOURCE_DIR}/lib/switch/libavutil.a
+                ${CMAKE_CURRENT_SOURCE_DIR}/lib/switch/libswresample.a)
+        endif ()
     else()
         find_library(AVCODEC_LIBRARY avcodec)
         message("avcodec: ${AVCODEC_LIBRARY}")
@@ -770,12 +853,18 @@ else ()
 
     find_library(ZSTD_LIBRARY zstd)
     message("zstd: ${ZSTD_LIBRARY}")
-    list(APPEND MOONLIGHT_APP_MISC_LIBS
-        Jansson::Jansson
-        EXPAT::EXPAT
-        ${ZSTD_LIBRARY}
-        ${OPUS_LIBRARY}
-        PNG::PNG)
+    if (PLATFORM_SWITCH AND NOT PLATFORM_SWITCH2 AND LEVELUP_ENABLE_WEBRTC)
+        list(APPEND MOONLIGHT_APP_MISC_LIBS
+            ${ZSTD_LIBRARY}
+            ${OPUS_LIBRARY})
+    else ()
+        list(APPEND MOONLIGHT_APP_MISC_LIBS
+            Jansson::Jansson
+            EXPAT::EXPAT
+            ${ZSTD_LIBRARY}
+            ${OPUS_LIBRARY}
+            PNG::PNG)
+    endif ()
 endif ()
 
 # Recompiled CURL with Mbedtls support for Switch
@@ -789,16 +878,45 @@ endif ()
 
 target_link_libraries(${PROJECT_NAME} PRIVATE
         borealis
-        moonlight-common-c
         ${MOONLIGHT_APP_MISC_LIBS}
         ${MOONLIGHT_APP_FFMPEG_LIBS}
         ${MOONLIGHT_APP_SDL_LIBS}
         ${APP_PLATFORM_LIB})
 
-if (MULTICAST_DISABLED)
+if (NOT (LEVELUP_ENABLE_WEBRTC AND PLATFORM_SWITCH AND NOT PLATFORM_SWITCH2))
+    target_link_libraries(${PROJECT_NAME} PRIVATE moonlight-common-c)
+    if (MULTICAST_DISABLED)
+        add_definitions(-DMULTICAST_DISABLED)
+    else ()
+        target_link_libraries(${PROJECT_NAME} PRIVATE mdns)
+    endif ()
+elseif (MULTICAST_DISABLED)
     add_definitions(-DMULTICAST_DISABLED)
-else ()
-    target_link_libraries(${PROJECT_NAME} PRIVATE mdns)
+endif ()
+
+if (PLATFORM_SWITCH AND NOT PLATFORM_SWITCH2 AND LEVELUP_ENABLE_WEBRTC)
+    target_link_options(${PROJECT_NAME} PRIVATE "-Wl,--gc-sections")
+    # Tiered Release optimization: -Os for large cold UI/HTTP/installer TUs to shrink .nro
+    # and protect Cortex-A57 48KB L1 I-Cache; -O3 for per-packet / per-frame hot paths.
+    set_source_files_properties(
+        app/src/levelup/ui/lobby_activity.cpp
+        app/src/levelup/updater.cpp
+        app/src/levelup/store.cpp
+        app/src/forwarder_maker.cpp
+        app/src/levelup/api_client.cpp
+        app/src/levelup/ytcx_client.cpp
+        PROPERTIES COMPILE_OPTIONS "$<$<CONFIG:Release>:-Os>"
+    )
+    set_source_files_properties(
+        app/src/levelup/h264_depacketizer.cpp
+        app/src/levelup/video_pipeline.cpp
+        app/src/levelup/audio_player.cpp
+        app/src/levelup/switch_input_bridge.cpp
+        app/src/levelup/input_packet.cpp
+        app/src/streaming/AVFrameHolder.cpp
+        app/src/streaming/video/deko3d/DKVideoRenderer.cpp
+        PROPERTIES COMPILE_OPTIONS "$<$<CONFIG:Release>:-O3>"
+    )
 endif ()
 
 if (LEVELUP_ENABLE_WEBRTC)

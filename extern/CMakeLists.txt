@@ -38,25 +38,27 @@ if (PLATFORM_SWITCH)
         message(WARNING "borealis audio hook & dpad fix skipped: target files not found")
     endif ()
 
-    # Upstream XITRIX Moonlight-Switch large UDP receive pool (1 MiB/512 KiB/256 KiB
-    # probe-verified in switch_wrapper.c userAppInit). Required single-variable
-    # hypothesis for 9009; fail configure loudly if the anchor no longer matches.
-    set(_levelup_borealis_wrapper
-        "${CMAKE_CURRENT_SOURCE_DIR}/borealis/library/lib/platforms/switch/switch_wrapper.c")
-    if (EXISTS "${_levelup_borealis_wrapper}")
+    set(_levelup_borealis_video_hpp
+        "${CMAKE_CURRENT_SOURCE_DIR}/borealis/library/include/borealis/platforms/switch/switch_video.hpp")
+    set(_levelup_borealis_video_cpp
+        "${CMAKE_CURRENT_SOURCE_DIR}/borealis/library/lib/platforms/switch/switch_video.cpp")
+    if (EXISTS "${_levelup_borealis_input}" AND EXISTS "${_levelup_borealis_video_hpp}" AND EXISTS "${_levelup_borealis_video_cpp}")
         execute_process(
-            COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/patch_borealis_udp_pool.py"
-                    "${_levelup_borealis_wrapper}"
-            RESULT_VARIABLE _levelup_borealis_udp_pool_rc
-            OUTPUT_VARIABLE _levelup_borealis_udp_pool_out
-            ERROR_VARIABLE _levelup_borealis_udp_pool_err)
-        string(STRIP "${_levelup_borealis_udp_pool_out}" _levelup_borealis_udp_pool_out)
-        message(STATUS "borealis large UDP pool: ${_levelup_borealis_udp_pool_out}${_levelup_borealis_udp_pool_err}")
-        if (NOT _levelup_borealis_udp_pool_rc EQUAL 0)
-            message(FATAL_ERROR "patch_borealis_udp_pool.py failed rc=${_levelup_borealis_udp_pool_rc}")
+            COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/patch_borealis_power.py"
+                    "${_levelup_borealis_input}"
+                    "${_levelup_borealis_video_hpp}"
+                    "${_levelup_borealis_video_cpp}"
+            RESULT_VARIABLE _levelup_borealis_power_rc
+            OUTPUT_VARIABLE _levelup_borealis_power_out
+            ERROR_VARIABLE _levelup_borealis_power_err)
+        string(STRIP "${_levelup_borealis_power_out}" _levelup_borealis_power_out)
+        if (_levelup_borealis_power_rc EQUAL 0)
+            message(STATUS "borealis power hooks: ${_levelup_borealis_power_out}${_levelup_borealis_power_err}")
+        else ()
+            message(WARNING "borealis power hooks failed (rc=${_levelup_borealis_power_rc}): ${_levelup_borealis_power_out}${_levelup_borealis_power_err}")
         endif ()
     else ()
-        message(FATAL_ERROR "borealis switch_wrapper.c not found for large UDP pool patch")
+        message(WARNING "borealis power hooks skipped: target files not found")
     endif ()
 endif ()
 
@@ -70,9 +72,11 @@ if (USE_MBEDTLS_CRYPTO)
     set(USE_MBEDTLS ON)
 endif ()
 
-add_subdirectory(moonlight-common-c)
+if (NOT (LEVELUP_ENABLE_WEBRTC AND PLATFORM_SWITCH AND NOT PLATFORM_SWITCH2))
+    add_subdirectory(moonlight-common-c)
 
-if (NOT MULTICAST_DISABLED)
-    set(MDNS_BUILD_EXAMPLE OFF)
-    add_subdirectory(mdns)
+    if (NOT MULTICAST_DISABLED)
+        set(MDNS_BUILD_EXAMPLE OFF)
+        add_subdirectory(mdns)
+    endif ()
 endif ()

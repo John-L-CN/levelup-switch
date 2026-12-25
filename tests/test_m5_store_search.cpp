@@ -23,6 +23,7 @@ int main() {
         assert(c1.videoProfile == AppConfig::kQuality1080High);
         assert(c1.touchMouseMode == AppConfig::kTouchMouseClick);
         assert(c1.vqFirst == true);
+        assert(c1.lowLatencyMode == true);
         assert(c1.rumbleEnabled == true && c1.rumbleStrength == 100);
 
         c1.cred.sessionKey = "s1";
@@ -33,14 +34,21 @@ int main() {
         c1.videoProfile = AppConfig::kQuality1080Native;
         c1.touchMouseMode = AppConfig::kTouchMouseTrackpad;
         c1.vqFirst = false;
+        c1.lowLatencyMode = false;
         assert(store.saveConfig(c1));
 
         auto c2 = store.loadConfig();
         assert(c2.deviceId == c1.deviceId);
         assert(c2.cred.sessionKey == "s1" && c2.cred.userId == 4242);
         assert(c2.rumbleStrength == 75 && c2.vqFirst == false);
+        assert(c2.lowLatencyMode == false);
         assert(c2.videoProfile == AppConfig::kQuality1080Native);
         assert(c2.touchMouseMode == AppConfig::kTouchMouseTrackpad);
+
+        c2.lowLatencyMode = true;
+        assert(store.saveConfig(c2));
+        auto cLowLatOn = store.loadConfig();
+        assert(cLowLatOn.lowLatencyMode == true);
 
         // 第三种触屏鼠标模式：鼠标锁定（2）持久化和越界值回落
         assert(normalizeTouchMouseMode(AppConfig::kTouchMouseLocked) == AppConfig::kTouchMouseLocked);

@@ -9,6 +9,9 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#ifdef LEVELUP_RX_PROFILE
+#include "levelup/rx_field.hpp"
+#endif
 #include <functional>
 #include <memory>
 #include <string>
@@ -67,6 +70,7 @@ class LevelUpStreamView : public brls::Box {
     void drawModeToast(NVGcontext* vg, float x, float y, float width, float height);
     std::pair<int, int> detectTargetResolution() const;
     void pollDockOperationMode();
+    void updateBorealisPowerHooks();
 
     GameEntry m_game;
     AppConfig m_cfg;
@@ -99,11 +103,14 @@ class LevelUpStreamView : public brls::Box {
     int m_targetWidth = 1280;
     int m_targetHeight = 720;
     bool m_lastDocked = false;
+    std::chrono::steady_clock::time_point m_lastDockPollTime{};
 
     // 视频实际绘制的像素尺寸（= 内容单位 × Application::windowScale）。底座下 windowScale=1.5
     // 而内容区仍是 1280x720，直接用内容单位当像素会把视频挤到 1920x1080 framebuffer 左上角。
     int m_videoSurfaceW = 0;
     int m_videoSurfaceH = 0;
+    int m_lastVideoFrameW = 0;
+    int m_lastVideoFrameH = 0;
 
     struct LossBucket {
         uint64_t lost = 0;
@@ -111,6 +118,9 @@ class LevelUpStreamView : public brls::Box {
     };
     static constexpr size_t kLossWindowBuckets = 10; // 10 x 500ms = 5s 实时丢包窗口
 
+#ifdef LEVELUP_RX_PROFILE
+    field::DrawWindow m_drawWindow;
+#endif
     std::chrono::steady_clock::time_point m_lastHudUpdate{};
     uint64_t m_prevDecodedFrames = 0;
     uint64_t m_prevRtpBytesRecv = 0;
@@ -141,6 +151,7 @@ class LevelUpStreamView : public brls::Box {
     brls::Image* m_lowBalanceQr = nullptr;
     brls::Label* m_lowBalanceRemainLabel = nullptr;
     int64_t m_lowBalanceTotalSec = 0;
+    int64_t m_lowBalanceShownSec = -1;
     std::chrono::steady_clock::time_point m_lowBalanceShownAt{};
     std::chrono::steady_clock::time_point m_lowBalanceHideAt{};
     std::chrono::steady_clock::time_point m_lowBalanceBPressStart{};

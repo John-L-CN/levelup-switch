@@ -2,9 +2,6 @@
 
 #include "levelup/crypto_util.hpp"
 #include "levelup/log.hpp"
-#ifdef LEVELUP_RX_PROFILE
-#include "levelup/rx_profile.hpp"
-#endif
 
 #include <algorithm>
 #include <chrono>
@@ -85,6 +82,12 @@ CroppedUvResult computeCroppedUvTransform(int codedWidth,
 namespace {
 
 constexpr size_t kMaxEncodedQueue = 64;
+constexpr size_t kAvInputPaddingBytes = 64;
+
+#if defined(__SWITCH__) && !defined(LEVELUP_HOST_TEST)
+static_assert(kAvInputPaddingBytes >= AV_INPUT_BUFFER_PADDING_SIZE,
+              "kAvInputPaddingBytes must cover AV_INPUT_BUFFER_PADDING_SIZE");
+#endif
 
 int64_t steadyMicrosNow() {
     return std::chrono::duration_cast<std::chrono::microseconds>(
@@ -130,7 +133,32 @@ void configureDecodeThreadScheduling() {
 
 } // namespace
 
-VideoPipeline::VideoPipeline() = default;
+VideoPipeline::VideoPipeline() {
+    m_reorderCb.deliver = [this](const uint8_t* pl,
+                                 size_t plen,
+                                 bool m,
+                                 uint32_t rts,
+                                 uint16_t rseq,
+                                 uint8_t) {
+        m_depack.pushUnlocked(pl, plen, m, rts, rseq, [this](DepackedFrame&& df) {
+            onDepacked(std::move(df));
+        });
+    };
+    m_reorderCb.onGap = [this](const std::string& reason, uint16_t) {
+        m_depack.markLossUnlocked();
+        requestRecoveryKeyFrame(reason);
+    };
+    m_reorderCb.onNackNeeded = [this](const std::vector<uint16_t>& missingSeqs) {
+        NackRequestCallback cb;
+        {
+            std::lock_guard lock(m_cbMu);
+            cb = m_reqNackCb;
+        }
+        if (cb) {
+            cb(missingSeqs);
+        }
+    };
+}
 
 VideoPipeline::~VideoPipeline() {
     stop();
@@ -156,7 +184,7 @@ void VideoPipeline::setBeforeCodecCloseCallback(BeforeCodecCloseCallback cb) {
     m_beforeCodecCloseCb = std::move(cb);
 }
 
-void VideoPipeline::start(int initialWidth, int initialHeight, int targetFps) {
+void VideoPipeline::start(int initialWidth, int initialHeight, int targetFps, bool lowLatencyMode) {
     stop();
 
     m_width.store(initialWidth);
@@ -171,17 +199,11 @@ void VideoPipeline::start(int initialWidth, int initialHeight, int targetFps) {
     {
         std::lock_guard lock(m_healMu);
         m_heal.reset();
-#ifdef LEVELUP_RX_PROFILE
-        m_recoveryStartMs = 0;
-#endif
     }
     {
         std::lock_guard lock(m_queueMu);
         m_frameQueue.clear();
     }
-#ifdef LEVELUP_RX_PROFILE
-    rx::lossRing.reset();
-#endif
 
     m_framesDepacked.store(0);
     m_lostFrames.store(0);
@@ -198,16 +220,34 @@ void VideoPipeline::start(int initialWidth, int initialHeight, int targetFps) {
     m_width.store(initialWidth);
 
 #if defined(__SWITCH__) && !defined(LEVELUP_HOST_TEST) && defined(BOREALIS_USE_DEKO3D)
-    Settings::instance().set_frames_queue_size(2);
-    AVFrameHolder::instance().prepare(targetFps > 0 ? targetFps : 60, true, 6, false);
+    const int fps = targetFps > 0 ? targetFps : 60;
+    if (lowLatencyMode) {
+        AVFrameHolder::instance().prepare(fps, true, 4, true, 1);
+    } else {
+        AVFrameHolder::instance().prepare(fps, true, 6, false, 2);
+    }
+#ifdef LEVELUP_RX_PROFILE
+    logInfo(std::string("[RX] pacing mode=") + AVFrameHolder::instance().pacingModeName() +
+            " flag=rx-pace-legacy.flag,flag=rx-pace-hold.flag");
+#endif
 #else
     (void)targetFps;
+    (void)lowLatencyMode;
 #endif
 
     m_paused.store(false, std::memory_order_relaxed);
     m_running.store(true);
     m_decodeThread = std::thread([this]() { decodeLoop(); });
     m_watchdogThread = std::thread([this]() { watchdogLoop(); });
+}
+
+void VideoPipeline::setLowLatencyMode(bool enabled) {
+#if defined(__SWITCH__) && !defined(LEVELUP_HOST_TEST) && defined(BOREALIS_USE_DEKO3D)
+    AVFrameHolder::instance().setLowLatencyMode(enabled);
+    logInfo("[Video] low-latency render queue = " + std::string(enabled ? "on" : "off"));
+#else
+    (void)enabled;
+#endif
 }
 
 void VideoPipeline::stop() {
@@ -224,6 +264,7 @@ void VideoPipeline::stop() {
     {
         std::lock_guard lock(m_queueMu);
         m_frameQueue.clear();
+        m_frameBufferPool.clear();
     }
 #if defined(__SWITCH__) && !defined(LEVELUP_HOST_TEST) && defined(BOREALIS_USE_DEKO3D)
     AVFrameHolder::instance().cleanup();
@@ -246,14 +287,7 @@ void VideoPipeline::requestRecoveryKeyFrame(const std::string& reason) {
     bool entered = false;
     {
         std::lock_guard lock(m_healMu);
-        const auto now = unixMillisNow();
-        entered = m_heal.enterNeedKey(now);
-#ifdef LEVELUP_RX_PROFILE
-        if (entered) m_recoveryStartMs = now;
-#endif
-        if (!entered && m_heal.onWatchdogTick(now) != SelfHealPolicy::WatchdogAction::RequestKeyFrame) {
-            return;
-        }
+        entered = m_heal.enterNeedKey(unixMillisNow());
     }
     if (entered) {
         logWarn("[Video] reference broken (" + reason + "): stopping P-frames until next IDR");
@@ -321,89 +355,79 @@ void VideoPipeline::pushRtp(uint16_t seq,
         return;
     }
 
-    ReorderCallbacks rcb;
-    rcb.deliver = [this](const uint8_t* pl, size_t plen, bool m, uint32_t rts, uint16_t rseq, uint8_t) {
-#ifdef LEVELUP_RX_PROFILE
-        const auto depackStart = armGetSystemTick();
-#endif
-        m_depack.push(pl, plen, m, rts, rseq, [this](DepackedFrame&& df) {
-            onDepacked(std::move(df));
-        });
-#ifdef LEVELUP_RX_PROFILE
-        rx::depack.add(armTicksToNs(armGetSystemTick() - depackStart) / 1000);
-#endif
-    };
-    rcb.onGap = [this](const std::string& reason, uint16_t) {
-#ifdef LEVELUP_RX_PROFILE
-        rx::lossRing.markEvidence(rx::nowNs());
-#endif
-        m_depack.markLoss();
-        requestRecoveryKeyFrame(reason);
-    };
-    rcb.onNackNeeded = [this](const std::vector<uint16_t>& missingSeqs) {
-#ifdef LEVELUP_RX_PROFILE
-        rx::lossRing.markEvidence(rx::nowNs());
-#endif
-        NackRequestCallback cb;
-        {
-            std::lock_guard lock(m_cbMu);
-            cb = m_reqNackCb;
-        }
-        if (cb) {
-            cb(missingSeqs);
-        }
-    };
-
-#ifdef LEVELUP_RX_PROFILE
-    const auto entryTick = armGetSystemTick();
-#endif
+    const int64_t nowMs = unixMillisNow();
     std::lock_guard lock(m_rtpMu);
     if (m_reorder.packetsReceived() == 0) {
         logInfo("[Video] first pushRtp entering reorder seq=" + std::to_string(seq) +
                 " pt=" + std::to_string(pt) + " len=" + std::to_string(len));
     }
-#ifdef LEVELUP_RX_PROFILE
-    const auto rxStart = armGetSystemTick();
-    const uint64_t lockWaitUs64 = armTicksToNs(rxStart - entryTick) / 1000;
-    const uint32_t lockWaitUs = lockWaitUs64 > UINT32_MAX ? UINT32_MAX : static_cast<uint32_t>(lockWaitUs64);
-    rx::lockWait.add(lockWaitUs);
-    rx::maxLockWait.add(lockWaitUs);
-    rx::videoGap.add(armTicksToNs(rx::videoClock.advance(rxStart)) / 1000);
-#endif
-    m_reorder.push(seq, pt, payload, len, marker, ts, unixMillisNow(), rcb);
-#ifdef LEVELUP_RX_PROFILE
-    const auto rxEnd = armGetSystemTick();
-    const uint64_t inLockUs64 = armTicksToNs(rxEnd - rxStart) / 1000;
-    const uint32_t inLockUs = inLockUs64 > UINT32_MAX ? UINT32_MAX : static_cast<uint32_t>(inLockUs64);
-    rx::pending.add(m_reorder.pendingSize());
-    rx::callback.add(inLockUs);
-    rx::lossRing.noteVideoCallback(armTicksToNs(rxEnd), lockWaitUs, inLockUs);
-#endif
+    m_reorder.push(seq, pt, payload, len, marker, ts, nowMs, m_reorderCb);
+}
+
+std::vector<uint8_t> VideoPipeline::acquireFrameBuffer(size_t minCap) {
+    std::vector<uint8_t> buf;
+    {
+        std::lock_guard lock(m_queueMu);
+        if (!m_frameBufferPool.empty()) {
+            buf = std::move(m_frameBufferPool.back());
+            m_frameBufferPool.pop_back();
+        }
+    }
+    buf.clear();
+    if (buf.capacity() < minCap) {
+        buf.reserve(minCap);
+    }
+    return buf;
+}
+
+void VideoPipeline::recycleFrameBuffer(std::vector<uint8_t>&& buf) {
+    constexpr size_t kMaxPoolBuffers = 8;
+    constexpr size_t kMaxRetainedBytes = 1024 * 1024;
+    if (buf.capacity() == 0 || buf.capacity() > kMaxRetainedBytes) {
+        return;
+    }
+    buf.clear();
+    std::lock_guard lock(m_queueMu);
+    if (m_frameBufferPool.size() < kMaxPoolBuffers) {
+        m_frameBufferPool.push_back(std::move(buf));
+    }
 }
 
 void VideoPipeline::onDepacked(DepackedFrame&& df) {
     m_framesDepacked.fetch_add(1);
+    // Donate a pooled pre-allocated buffer back to the depacketizer for the next frame.
+    m_depack.donateBufferUnlocked(acquireFrameBuffer(128 * 1024));
+
     if (df.dropped) {
         m_lostFrames.fetch_add(1);
         m_paramPrefix.clear();
+        recycleFrameBuffer(std::move(df.annexb));
         requestRecoveryKeyFrame("RTP/FU-A frame dropped");
         return;
     }
 
     if (!hasVclNalu(df.annexb.data(), df.annexb.size())) {
         // Standalone SPS/PPS/SEI access unit: prepend to the next VCL frame rather than feeding alone
+        recycleFrameBuffer(std::move(m_paramPrefix));
         m_paramPrefix = std::move(df.annexb);
         return;
     }
 
-    std::vector<uint8_t> frameData = std::move(df.annexb);
+    std::vector<uint8_t> frameData;
+    size_t dataLen = 0;
     if (!m_paramPrefix.empty()) {
-        std::vector<uint8_t> merged;
-        merged.reserve(m_paramPrefix.size() + frameData.size());
-        merged.insert(merged.end(), m_paramPrefix.begin(), m_paramPrefix.end());
-        merged.insert(merged.end(), frameData.begin(), frameData.end());
-        m_paramPrefix.clear();
-        frameData = std::move(merged);
+        dataLen = m_paramPrefix.size() + df.annexb.size();
+        frameData = acquireFrameBuffer(dataLen + kAvInputPaddingBytes);
+        frameData.resize(dataLen + kAvInputPaddingBytes);
+        std::memcpy(frameData.data(), m_paramPrefix.data(), m_paramPrefix.size());
+        std::memcpy(frameData.data() + m_paramPrefix.size(), df.annexb.data(), df.annexb.size());
+        std::memset(frameData.data() + dataLen, 0, kAvInputPaddingBytes);
+        recycleFrameBuffer(std::move(m_paramPrefix));
+        recycleFrameBuffer(std::move(df.annexb));
+    } else {
+        frameData = std::move(df.annexb);
+        dataLen = frameData.size();
+        frameData.resize(dataLen + kAvInputPaddingBytes, 0);
     }
 
     const int64_t nowMs = unixMillisNow();
@@ -415,6 +439,7 @@ void VideoPipeline::onDepacked(DepackedFrame&& df) {
 
     if (needKeyNow && !df.keyframe) {
         m_skippedFrames.fetch_add(1);
+        recycleFrameBuffer(std::move(frameData));
         SelfHealPolicy::WatchdogAction act = SelfHealPolicy::WatchdogAction::None;
         {
             std::lock_guard lock(m_healMu);
@@ -430,12 +455,6 @@ void VideoPipeline::onDepacked(DepackedFrame&& df) {
     {
         std::lock_guard lock(m_healMu);
         flushBeforeFeed = m_heal.onQueuedVclFrame(df.keyframe, nowMs);
-#ifdef LEVELUP_RX_PROFILE
-        if (flushBeforeFeed && m_recoveryStartMs) {
-            if (nowMs >= m_recoveryStartMs) rx::recoveryMs.add(nowMs - m_recoveryStartMs);
-            m_recoveryStartMs = 0;
-        }
-#endif
     }
 
     bool droppedQueueFull = false;
@@ -443,13 +462,22 @@ void VideoPipeline::onDepacked(DepackedFrame&& df) {
         std::lock_guard qLock(m_queueMu);
         if (flushBeforeFeed) {
             // Recovery IDR: discard stale pre-recovery queued frames so DPB is never poisoned after Flush
-            m_frameQueue.clear();
+            while (!m_frameQueue.empty()) {
+                auto stale = std::move(m_frameQueue.front().annexb);
+                m_frameQueue.pop_front();
+                if (stale.capacity() > 0 && stale.capacity() <= 1024 * 1024 &&
+                    m_frameBufferPool.size() < 8) {
+                    stale.clear();
+                    m_frameBufferPool.push_back(std::move(stale));
+                }
+            }
         }
         if (m_frameQueue.size() >= kMaxEncodedQueue) {
             droppedQueueFull = true;
         } else {
             m_frameQueue.push_back(FrameItem{
                 std::move(frameData),
+                dataLen,
                 df.keyframe,
                 df.pts,
                 flushBeforeFeed,
@@ -459,6 +487,7 @@ void VideoPipeline::onDepacked(DepackedFrame&& df) {
     }
 
     if (droppedQueueFull) {
+        recycleFrameBuffer(std::move(frameData));
         m_queueFullDrops.fetch_add(1);
         requestRecoveryKeyFrame("decode queue full");
         return;
@@ -474,9 +503,6 @@ void VideoPipeline::watchdogLoop() {
     int ticks = 0;
     while (m_running.load()) {
         ticks++;
-#ifdef LEVELUP_RX_PROFILE
-        rx::maybeLogFirstLoss();
-#endif
         if (m_paused.load(std::memory_order_relaxed)) {
             std::unique_lock lock(m_wdMu);
             m_wdCv.wait_for(lock, std::chrono::milliseconds(1000),
@@ -564,9 +590,6 @@ void VideoPipeline::decodeLoop() {
         if (item.queuedAtUs > 0) {
             const int64_t qWait = steadyMicrosNow() - item.queuedAtUs;
             const uint64_t sampleQ = static_cast<uint64_t>(std::clamp<int64_t>(qWait, 0, 999999));
-#ifdef LEVELUP_RX_PROFILE
-            rx::queue.add(sampleQ);
-#endif
             decQueueWaitEmaUs =
                 (decQueueWaitEmaUs == 0) ? sampleQ : ((decQueueWaitEmaUs * 7ULL + sampleQ) / 8ULL);
             m_decodeQueueWaitUs.store(static_cast<uint32_t>(decQueueWaitEmaUs), std::memory_order_relaxed);
@@ -587,6 +610,7 @@ void VideoPipeline::decodeLoop() {
             }
             if (cb) cb();
         }
+        recycleFrameBuffer(std::move(item.annexb));
     }
 #else
     configureDecodeThreadScheduling();
@@ -594,7 +618,6 @@ void VideoPipeline::decodeLoop() {
     AVBufferRef* hwDeviceCtx = nullptr;
     AVCodecContext* codecCtx = nullptr;
     AVPacket* pkt = av_packet_alloc();
-    std::vector<uint8_t> paddedBuf;
     std::vector<uint8_t> curSps;
     int64_t ptsCounter = 0;
     uint64_t decodeEmaUs = 0;
@@ -681,9 +704,6 @@ void VideoPipeline::decodeLoop() {
         if (item.queuedAtUs > 0) {
             const int64_t qWait = steadyMicrosNow() - item.queuedAtUs;
             const uint64_t sampleQ = static_cast<uint64_t>(std::clamp<int64_t>(qWait, 0, 999999));
-#ifdef LEVELUP_RX_PROFILE
-            rx::queue.add(sampleQ);
-#endif
             decQueueWaitEmaUs =
                 (decQueueWaitEmaUs == 0) ? sampleQ : ((decQueueWaitEmaUs * 7ULL + sampleQ) / 8ULL);
             m_decodeQueueWaitUs.store(static_cast<uint32_t>(decQueueWaitEmaUs), std::memory_order_relaxed);
@@ -696,11 +716,14 @@ void VideoPipeline::decodeLoop() {
         }
         if (needKeyNow && !item.isKey) {
             m_skippedFrames.fetch_add(1);
+            recycleFrameBuffer(std::move(item.annexb));
             continue;
         }
 
         std::vector<uint8_t> sps;
-        const bool hasSps = findFirstSpsNalu(item.annexb.data(), item.annexb.size(), sps);
+        const bool hasSps =
+            (item.isKey || !codecCtx) &&
+            findFirstSpsNalu(item.annexb.data(), item.dataLen, sps);
         if (codecCtx && hasSps && !curSps.empty() && sps != curSps) {
             logInfo("[NVDEC] SPS changed; reopening decoder");
             closeCodec();
@@ -718,6 +741,7 @@ void VideoPipeline::decodeLoop() {
                 curSps = sps;
             }
             if (!openCodec(initW, initH)) {
+                recycleFrameBuffer(std::move(item.annexb));
                 requestRecoveryKeyFrame("NVDEC init failed");
                 continue;
             }
@@ -730,13 +754,8 @@ void VideoPipeline::decodeLoop() {
             m_decoderResets.fetch_add(1);
         }
 
-        const size_t dataLen = item.annexb.size();
-        paddedBuf.resize(dataLen + AV_INPUT_BUFFER_PADDING_SIZE);
-        std::memcpy(paddedBuf.data(), item.annexb.data(), dataLen);
-        std::memset(paddedBuf.data() + dataLen, 0, AV_INPUT_BUFFER_PADDING_SIZE);
-
-        pkt->data = paddedBuf.data();
-        pkt->size = static_cast<int>(dataLen);
+        pkt->data = item.annexb.data();
+        pkt->size = static_cast<int>(item.dataLen);
         pkt->pts = ++ptsCounter;
 
         m_fedFrames.fetch_add(1);
@@ -787,6 +806,7 @@ void VideoPipeline::decodeLoop() {
         }
 
         const int totalOut = std::max(0, drained) + std::max(0, drained2);
+        recycleFrameBuffer(std::move(item.annexb));
         if (decodeErr) {
             m_decodeErrors.fetch_add(1);
         } else if (totalOut == 0) {
@@ -796,9 +816,6 @@ void VideoPipeline::decodeLoop() {
                 std::chrono::steady_clock::now() - decodeStart).count();
             const uint64_t sampleUs = static_cast<uint64_t>(
                 std::clamp<int64_t>(elapsedUs / std::max(1, totalOut), 0, 999999));
-#ifdef LEVELUP_RX_PROFILE
-            rx::decode.add(sampleUs);
-#endif
             decodeEmaUs = (decodeEmaUs == 0) ? sampleUs : ((decodeEmaUs * 7ULL + sampleUs) / 8ULL);
             m_decodeTimeUs.store(static_cast<uint32_t>(decodeEmaUs), std::memory_order_relaxed);
             m_decodedFrames.fetch_add(static_cast<uint64_t>(totalOut));

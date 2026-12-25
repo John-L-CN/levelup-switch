@@ -93,6 +93,13 @@ void installBackgroundFrameLimiter();
 ///   - false（串流）：AppletFocusHandlingMode_NoSuspend，保持 WebRTC/心跳不断连
 void setBackgroundSuspendAllowed(bool allow);
 
+/// 查询当前是否处于大厅（SuspendHomeSleep）模式；串流（NoSuspend）模式下返回 false。
+bool isBackgroundSuspendAllowed();
+
+/// 控制大厅空闲自适应限帧：true 时大厅降至 20fps，交互瞬间恢复 vsync(0)；
+/// 串流（NoSuspend）模式下忽略此标志。
+void setLobbyIdleFrameLimit(bool idle);
+
 /// 按当前 suspend 模式与系统实际焦点状态（appletGetFocusState）校正限帧设置，
 /// 防止长休眠唤醒后回到大厅仍停留在后台 2 fps 限帧。
 void syncFrameLimiter();

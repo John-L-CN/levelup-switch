@@ -197,7 +197,10 @@ void SessionOrchestrator::start(const SessionLaunchConfig& cfg) {
 }
 
 void SessionOrchestrator::stop() {
-    m_stopRequested.store(true);
+    {
+        std::lock_guard lock(m_stateMu);
+        m_stopRequested.store(true);
+    }
     m_stopCv.notify_all();
 
     // Immediately cut rumble motors and game inputs before waiting on network teardown
@@ -399,6 +402,7 @@ void SessionOrchestrator::stop() {
     m_video.setNackRequester(nullptr);
     m_video.setFirstFrameCallback(nullptr);
     m_input.setSendCallback(nullptr);
+    m_input.setSendBytesCallback(nullptr);
 
     m_active.store(false);
     SessionPhase curPhase;
@@ -609,21 +613,15 @@ void SessionOrchestrator::runLifecycle(SessionLaunchConfig cfg) {
         m_tid = startInfo.tid;
     }
     writePendingRelease(cfg.gameId, startInfo.pkgName);
+    // startGame's `resolution` is an informational server-side marker, not the
+    // user's billing choice: 720p 准原生 (1x) can report 1 as well. The account
+    // config was already synced through setUserConfig above, so never abort the
+    // session solely because this marker differs from billingTier.
     const int actualTier = startInfo.resolution == 1 ? 1 : 0;
     if (actualTier != (cfg.billingTier == 1 ? 1 : 0)) {
-        logWarn("[Session] startGame tier mismatch expected=" +
+        logWarn("[Session] startGame resolution marker differs expected=" +
                 std::to_string(cfg.billingTier) + " got=" + std::to_string(actualTier) +
-                " resolution=" + std::to_string(startInfo.resolution));
-        std::string stopErr;
-        const bool released =
-            localApi->stopGame(cfg.gameId, &stopErr, &m_stopRequested, 10L, false);
-        if (released) {
-            m_gameStarted.store(false);
-            clearPendingRelease();
-        }
-        setPhase(SessionPhase::Failed, "画质档位校验失败",
-                 "云端返回的档位与所选画质不一致，请重试");
-        return;
+                " resolution=" + std::to_string(startInfo.resolution) + " (continuing)");
     }
     logInfo("[Session] startGame OK pkg=" + std::to_string(startInfo.pkgName) +
             " user=" + startInfo.userId + " tier=" + std::to_string(actualTier) +
@@ -984,7 +982,7 @@ void SessionOrchestrator::runLifecycle(SessionLaunchConfig cfg) {
         }
     });
 
-    m_video.start(cfg.width, cfg.height, cfg.maxFps);
+    m_video.start(cfg.width, cfg.height, cfg.maxFps, cfg.lowLatencyMode);
 
     m_audio.setVolume(cfg.audioVolumePercent);
     m_audio.start();
@@ -1012,10 +1010,16 @@ void SessionOrchestrator::runLifecycle(SessionLaunchConfig cfg) {
     });
     m_input.setPlayer2PresenceCallback([this](bool connected) {
         logInfo(std::string("[Input] P2 controller ") + (connected ? "connected" : "disconnected"));
+        {
+            std::lock_guard lock(m_stateMu);
+        }
         m_stopCv.notify_all();
     });
     m_input.setSendCallback([&rtcPtr = *rtcSess](const std::vector<uint8_t>& pkt) {
         return rtcPtr.sendControlPacket(pkt);
+    });
+    m_input.setSendBytesCallback([&rtcPtr = *rtcSess](const uint8_t* data, size_t len) {
+        return rtcPtr.sendControlPacket(data, len);
     });
     m_input.setOverlayComboCallback([this]() {
         OverlayComboCallback cb;
@@ -1247,7 +1251,7 @@ void SessionOrchestrator::runLifecycle(SessionLaunchConfig cfg) {
                     m_vpad2Denied.store(false);
                 }
                 std::unique_lock lock(m_stateMu);
-                m_stopCv.wait_for(lock, std::chrono::milliseconds(500), [this]() {
+                m_stopCv.wait(lock, [this]() {
                     return m_stopRequested.load() || m_input.isPlayer2Connected();
                 });
                 continue;
@@ -1277,7 +1281,7 @@ void SessionOrchestrator::runLifecycle(SessionLaunchConfig cfg) {
             }
 
             std::unique_lock lock(m_stateMu);
-            m_stopCv.wait_for(lock, std::chrono::milliseconds(500), [this]() {
+            m_stopCv.wait(lock, [this]() {
                 return m_stopRequested.load() || !m_input.isPlayer2Connected();
             });
         }
@@ -1287,7 +1291,7 @@ void SessionOrchestrator::runLifecycle(SessionLaunchConfig cfg) {
     int monitorTicks = 0;
     while (!aborted()) {
         monitorTicks++;
-        if ((monitorTicks % 20) == 0 && m_firstFrame.load()) {
+        if ((monitorTicks % 60) == 0 && m_firstFrame.load()) {
             const auto vst = m_video.stats();
             const auto ip = m_input.perfStats();
             std::string perf = "[Perf] aud(dec=" + std::to_string(m_audio.decodedPackets()) +
@@ -1318,8 +1322,15 @@ void SessionOrchestrator::runLifecycle(SessionLaunchConfig cfg) {
                     " resync=" + std::to_string(avh.getFrameQueuePlayoutResyncStat()) +
                     " ovf=" + std::to_string(avh.getFrameQueueOverflowDropStat()) +
                     " pskip=" + std::to_string(avh.getFrameQueuePacingSkipStat()) +
+                    " hold=" + std::to_string(avh.getFrameQueueScheduledHoldStat()) +
                     " burst=" + std::to_string(avh.getFrameQueueMaxPushBurstStat()) +
                     " fps=" + std::to_string(static_cast<int>(avh.getFrameQueueEstimatedSourceFps() + 0.5)) + ")";
+#endif
+#ifdef LEVELUP_RX_PROFILE
+            perf += " pad(count=" + std::to_string(ip.padRoute & 0xffff) +
+                    " id=" + std::to_string(ip.padRoute >> 16) +
+                    " changes=" + std::to_string(ip.padChanges) +
+                    " pressedPkts=" + std::to_string(ip.padPressed) + ")";
 #endif
             logInfo(perf);
         }
@@ -1335,7 +1346,7 @@ void SessionOrchestrator::runLifecycle(SessionLaunchConfig cfg) {
             setPhase(SessionPhase::Failed, "连接中断", deadReason);
             break;
         }
-        if (!sleepInterruptible(250)) {
+        if (!sleepInterruptible(500)) {
             break;
         }
     }
@@ -1353,6 +1364,11 @@ void SessionOrchestrator::setPausedForOverlay(bool paused) {
 void SessionOrchestrator::setBackgroundPowerSave(bool enabled) {
     m_video.setPaused(enabled);
     m_audio.setPaused(enabled);
+    m_input.setBackgroundPowerSave(enabled);
+}
+
+void SessionOrchestrator::setLowLatencyMode(bool enabled) {
+    m_video.setLowLatencyMode(enabled);
 }
 
 void SessionOrchestrator::setRumbleEnabled(bool enabled) {

@@ -1,36 +1,36 @@
 {
   "schema_version": 1,
-  "version": "0.4.22",
-  "tag": "v0.4.22",
-  "filename": "LevelUp-NX-v0.4.22.nro",
-  "size": 21472441,
-  "sha256": "e6982fc71111422397f1ac63760b668d1b1851962c9609cc6414d6de0e54bef0",
-  "published_at": "2026-12-24T05:30:51Z",
-  "changelog": "- 代码回滚至 v0.4.19：恢复 v0.4.19 的串流与界面实现，修复 v0.4.20、v0.4.21 引入的云游戏闪退及部分画质档位有声音无画面问题。\n- 本版本的功能与操作方式与 v0.4.19 一致。",
+  "version": "0.4.23",
+  "tag": "v0.4.23",
+  "filename": "LevelUp-NX-v0.4.23.nro",
+  "size": 8716485,
+  "sha256": "1f2e33be7128cf8cff664e5b0cb33b5058ec05be0d9ba7f090e144f82a730707",
+  "published_at": "2026-12-25T13:14:30Z",
+  "changelog": "- 安装包精简：客户端体积从约 21.5 MB 降到约 8.3 MB，下载和更新更快、占用存储更少。\n- 串流更流畅更跟手：重做低延迟渲染的帧调度，高动态画面保持流畅的同时减少画面排队延迟，操作更跟手。\n- 修复部分游戏手柄无响应：修复预分配手柄编号在启动时被重置、导致个别游戏无法操作的问题。\n- 弱网画面卡死自动恢复：网络抖动导致视频长时间卡住时自动恢复画面，无需退出重进。",
   "mirrors": [
     {
       "name": "Cloudflare CDN (主节点 · 压缩)",
-      "url": "https://levelup.niujuyan.de5.net/releases/v0.4.22/LevelUp-NX-v0.4.22.nro.zst",
+      "url": "https://levelup.niujuyan.de5.net/releases/v0.4.23/LevelUp-NX-v0.4.23.nro.zst",
       "encoding": "zstd",
-      "download_size": 8872412
+      "download_size": 3212135
     },
     {
       "name": "GitHub 加速节点 1 (gh-proxy · 压缩)",
-      "url": "https://gh-proxy.com/https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.22/LevelUp-NX-v0.4.22.nro.zst",
+      "url": "https://gh-proxy.com/https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.23/LevelUp-NX-v0.4.23.nro.zst",
       "encoding": "zstd",
-      "download_size": 8872412
+      "download_size": 3212135
     },
     {
       "name": "GitHub 加速节点 2 (ghproxy.net · 压缩)",
-      "url": "https://ghproxy.net/https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.22/LevelUp-NX-v0.4.22.nro.zst",
+      "url": "https://ghproxy.net/https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.23/LevelUp-NX-v0.4.23.nro.zst",
       "encoding": "zstd",
-      "download_size": 8872412
+      "download_size": 3212135
     },
     {
       "name": "GitHub 官方直连 (压缩)",
-      "url": "https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.22/LevelUp-NX-v0.4.22.nro.zst",
+      "url": "https://github.com/John-L-CN/levelup-switch/releases/download/v0.4.23/LevelUp-NX-v0.4.23.nro.zst",
       "encoding": "zstd",
-      "download_size": 8872412
+      "download_size": 3212135
     }
   ]
 }

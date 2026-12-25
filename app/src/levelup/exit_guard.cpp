@@ -38,16 +38,17 @@ std::atomic<bool> g_hookInstalled{false};
 std::atomic<bool> g_deadlineArmed{false};
 std::atomic<bool> g_backgroundSuspendAllowed{true};
 std::atomic<bool> g_windowFocused{true};
+std::atomic<bool> g_lobbyIdle{false};
 std::atomic<int> g_appliedLimitedFps{-1};
 
 constexpr int kExitDeadlineMs = 3000;
 
 size_t computeTargetLimitedFps()
 {
-    // 大厅（SuspendHomeSleep）下切到后台会被系统直接挂起，不需要软件 2fps 限帧；
-    // 无条件保持 vsync（0），防止长休眠唤醒丢失 OnFocusState 后回到大厅卡死在 2fps。
+    // 大厅（SuspendHomeSleep）下空闲降为 20fps，交互瞬间恢复 vsync(0)；
+    // 串流（NoSuspend）下彻底忽略 g_lobbyIdle，聚焦保持 vsync(0)，后台降为 2fps。
     if (g_backgroundSuspendAllowed.load(std::memory_order_acquire)) {
-        return 0;
+        return g_lobbyIdle.load(std::memory_order_acquire) ? 20 : 0;
     }
     return g_windowFocused.load(std::memory_order_acquire) ? 0 : 2;
 }
@@ -61,13 +62,20 @@ void applyFrameLimiter(const char* reason)
         return;
     }
     brls::Application::setLimitedFPS(targetFps);
-    logInfo(std::string("[EXIT] frame limit = ") +
-            (targetFps == 0 ? "vsync" : (std::to_string(targetFps) + "fps")) +
-            " (reason=" + (reason ? reason : "?") +
-            ", suspendAllowed=" +
-            (g_backgroundSuspendAllowed.load(std::memory_order_acquire) ? "1" : "0") +
-            ", focused=" +
-            (g_windowFocused.load(std::memory_order_acquire) ? "1" : "0") + ")");
+    const std::string reasonStr = reason ? reason : "?";
+    const std::string line =
+        std::string("[EXIT] frame limit = ") +
+        (targetFps == 0 ? "vsync" : (std::to_string(targetFps) + "fps")) +
+        " (reason=" + reasonStr +
+        ", suspendAllowed=" +
+        (g_backgroundSuspendAllowed.load(std::memory_order_acquire) ? "1" : "0") +
+        ", focused=" +
+        (g_windowFocused.load(std::memory_order_acquire) ? "1" : "0") + ")";
+    if (reasonStr == "lobby-idle" || reasonStr == "lobby-active") {
+        logDebug(line);
+    } else {
+        logInfo(line);
+    }
 }
 
 #if defined(__SWITCH__)
@@ -145,6 +153,7 @@ void onExitAppletHook(AppletHookType hook, void* arg)
         const AppletFocusState fs = appletGetFocusState();
         const bool inFocus = (fs == AppletFocusState_InFocus);
         g_windowFocused.store(inFocus, std::memory_order_release);
+        g_lobbyIdle.store(false, std::memory_order_release);
         applyFrameLimiter("system-resume");
         logInfo("[POWER] OnResume received (epoch=" + std::to_string(resumeEpoch()) +
                 ", focusState=" + std::to_string(static_cast<int>(fs)) + ")");
@@ -198,6 +207,7 @@ void finishExitGuard()
 void setBackgroundSuspendAllowed(bool allow)
 {
     g_backgroundSuspendAllowed.store(allow, std::memory_order_release);
+    g_lobbyIdle.store(false, std::memory_order_release);
 #if defined(__SWITCH__)
     static int s_lastMode = -1;
     const int want = allow ? 1 : 0;
@@ -212,12 +222,27 @@ void setBackgroundSuspendAllowed(bool allow)
     applyFrameLimiter(allow ? "lobby-mode" : "stream-mode");
 }
 
+bool isBackgroundSuspendAllowed()
+{
+    return g_backgroundSuspendAllowed.load(std::memory_order_acquire);
+}
+
+void setLobbyIdleFrameLimit(bool idle)
+{
+    const bool prev = g_lobbyIdle.exchange(idle, std::memory_order_acq_rel);
+    if (prev == idle) {
+        return;
+    }
+    applyFrameLimiter(idle ? "lobby-idle" : "lobby-active");
+}
+
 void syncFrameLimiter()
 {
 #if defined(__SWITCH__)
     const AppletFocusState fs = appletGetFocusState();
     g_windowFocused.store(fs == AppletFocusState_InFocus, std::memory_order_release);
 #endif
+    g_lobbyIdle.store(false, std::memory_order_release);
     applyFrameLimiter("sync");
 }
 
