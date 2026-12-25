@@ -904,6 +904,9 @@ void SwitchInputBridge::start() {
     m_inputToSendUs.store(0, std::memory_order_relaxed);
     m_maxPollGapUs.store(0, std::memory_order_relaxed);
     m_packetsSent.store(0, std::memory_order_relaxed);
+#ifdef LEVELUP_RX_PROFILE
+    m_padRoute = m_padChanges = m_padPressed = 0;
+#endif
     m_running.store(true);
     m_thread = std::thread([this]() { workerLoop(); });
 }
@@ -914,6 +917,11 @@ InputPerfSnapshot SwitchInputBridge::perfStats() const {
     snap.inputToSendUs = m_inputToSendUs.load(std::memory_order_relaxed);
     snap.maxPollGapUs = m_maxPollGapUs.load(std::memory_order_relaxed);
     snap.packetsSent = m_packetsSent.load(std::memory_order_relaxed);
+#ifdef LEVELUP_RX_PROFILE
+    snap.padRoute = m_padRoute.load(std::memory_order_relaxed);
+    snap.padChanges = m_padChanges.load(std::memory_order_relaxed);
+    snap.padPressed = m_padPressed.load(std::memory_order_relaxed);
+#endif
     return snap;
 }
 
@@ -1182,7 +1190,15 @@ void SwitchInputBridge::workerLoop() {
                            uint16_t activeCount) -> bool {
         uint8_t pkt[kGamepadPacketBytes];
         fillGamepadPacket(pkt, seq, tsMs, vpadId, st, activeCount);
-        return sendBytes(pkt, kGamepadPacketBytes);
+        const bool sent = sendBytes(pkt, kGamepadPacketBytes);
+#ifdef LEVELUP_RX_PROFILE
+        if (sent && vpadId == m_vpadId.load()) {
+            const uint32_t route = uint32_t(pkt[18]) | (uint32_t(pkt[19]) << 8) |
+                (uint32_t(pkt[20]) << 16) | (uint32_t(pkt[21]) << 24);
+            m_padRoute.store(route, std::memory_order_relaxed);
+        }
+#endif
+        return sent;
     };
     auto seqFn = [this]() -> uint32_t { return nextSeq(); };
 
@@ -1595,6 +1611,10 @@ void SwitchInputBridge::workerLoop() {
                     sendEmaUs = (sendEmaUs == 0) ? clampedSend : ((sendEmaUs * 7ULL + clampedSend) / 8ULL);
                     m_inputToSendUs.store(static_cast<uint32_t>(sendEmaUs), std::memory_order_relaxed);
                     m_packetsSent.fetch_add(1, std::memory_order_relaxed);
+#ifdef LEVELUP_RX_PROFILE
+                    if (p1Changed) m_padChanges.fetch_add(1, std::memory_order_relaxed);
+                    if (cur.buttons) m_padPressed.fetch_add(1, std::memory_order_relaxed);
+#endif
                 }
             }
 

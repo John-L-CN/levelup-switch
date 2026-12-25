@@ -293,6 +293,9 @@ struct InputPerfSnapshot {
     uint32_t inputToSendUs = 0;
     uint32_t maxPollGapUs = 0;
     uint64_t packetsSent = 0;
+#ifdef LEVELUP_RX_PROFILE
+    uint32_t padRoute = 0, padChanges = 0, padPressed = 0;
+#endif
 };
 
 class SwitchInputBridge {
@@ -376,6 +379,9 @@ class SwitchInputBridge {
     std::atomic<uint32_t> m_inputToSendUs{0};
     std::atomic<uint32_t> m_maxPollGapUs{0};
     std::atomic<uint64_t> m_packetsSent{0};
+#ifdef LEVELUP_RX_PROFILE
+    std::atomic<uint32_t> m_padRoute{0}, m_padChanges{0}, m_padPressed{0};
+#endif
 
     std::mutex m_overlayRectMu;
     std::atomic<bool> m_overlayRectDirty{true};

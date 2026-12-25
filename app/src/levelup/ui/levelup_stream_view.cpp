@@ -646,6 +646,9 @@ void LevelUpStreamView::startSession() {
     m_modeToastTime = {};
     m_orchestrator.setOverlayButtonRects(false, {}, {});
 
+#ifdef LEVELUP_RX_PROFILE
+    m_drawWindow = {};
+#endif
     m_orchestrator.start(lcfg);
 }
 
@@ -852,6 +855,7 @@ void LevelUpStreamView::draw(NVGcontext* vg,
 
     const int surfaceWidth = m_videoSurfaceW;
     const int surfaceHeight = m_videoSurfaceH;
+    bool freshFrame = false;
     AVFrameHolder::instance().get([this, vg, surfaceWidth, surfaceHeight](AVFrame* frame) {
         if (frame && frame->width > 0 && frame->height > 0) {
             m_lastVideoFrameW = frame->width;
@@ -860,8 +864,21 @@ void LevelUpStreamView::draw(NVGcontext* vg,
         if (m_renderer) {
             m_renderer->draw(vg, surfaceWidth, surfaceHeight, frame, 0);
         }
-    });
+    }, &freshFrame);
+#ifdef LEVELUP_RX_PROFILE
+    const auto drawUs = std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    if (m_drawWindow.record(drawUs, freshFrame)) {
+        logInfo("[Draw] ms=" + std::to_string((drawUs - m_drawWindow.start) / 1000) +
+                " fresh=" + std::to_string(m_drawWindow.fresh) +
+                " draws=" + std::to_string(m_drawWindow.draws) +
+                " maxGapUs=" + std::to_string(m_drawWindow.maxGap) +
+                " gaps100ms=" + std::to_string(m_drawWindow.stalls));
+        m_drawWindow.advance(drawUs);
+    }
 #endif
+#endif
+
     updateBorealisPowerHooks();
 
     const bool firstFrameDecoded = m_orchestrator.hasFirstFrameDecoded();

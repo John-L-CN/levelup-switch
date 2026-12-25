@@ -9,6 +9,9 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#ifdef LEVELUP_RX_PROFILE
+#include "levelup/rx_field.hpp"
+#endif
 #include <functional>
 #include <memory>
 #include <string>
@@ -115,6 +118,9 @@ class LevelUpStreamView : public brls::Box {
     };
     static constexpr size_t kLossWindowBuckets = 10; // 10 x 500ms = 5s 实时丢包窗口
 
+#ifdef LEVELUP_RX_PROFILE
+    field::DrawWindow m_drawWindow;
+#endif
     std::chrono::steady_clock::time_point m_lastHudUpdate{};
     uint64_t m_prevDecodedFrames = 0;
     uint64_t m_prevRtpBytesRecv = 0;

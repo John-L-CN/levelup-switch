@@ -21,6 +21,11 @@
 #include <rtc/rtcpreceivingsession.hpp>
 #endif
 
+#if defined(LEVELUP_RX_PROFILE) && defined(__SWITCH__)
+#include "levelup/rtt_probe.hpp"
+#define LEVELUP_RTT_SWITCH 1
+#endif
+
 namespace levelup::net {
 
 std::string ensureCandidatePrefix(std::string s) {
@@ -781,6 +786,9 @@ struct RtcSession::Impl : std::enable_shared_from_this<RtcSession::Impl> {
     std::atomic<int64_t> lastBootPliMs{0};
     std::atomic<int64_t> lastKeyReqMs{0};
     std::atomic<int64_t> lastRttMs{-1};
+#ifdef LEVELUP_RTT_SWITCH
+    levelup::rtt::Window rttWindow;
+#endif
     std::atomic<uint64_t> dcRecvCount{0};
     std::atomic<uint64_t> dcPingEchoCount{0};
 
@@ -1277,7 +1285,11 @@ struct RtcSession::Impl : std::enable_shared_from_this<RtcSession::Impl> {
             const int64_t nowMs = unixMillisNow();
             const bool steadyState =
                 gotFirstFrame.load() && cursorKickIndex >= 5 && wsConnected.load() && iceConnected.load();
+#ifdef LEVELUP_RTT_SWITCH
+            const int64_t aliveIntervalMs = 5000;
+#else
             const int64_t aliveIntervalMs = steadyState ? 30000 : 5000;
+#endif
 
             // Liveness heartbeat: distinguishes "app hung" from "app crashed" when the
             // tail of levelup.log is all we get back from the console.
@@ -1311,6 +1323,10 @@ struct RtcSession::Impl : std::enable_shared_from_this<RtcSession::Impl> {
                            static_cast<uint64_t>(nowMs - prevAliveTs);
                 }
                 prevAliveBytes = bytesRecv;
+#ifdef LEVELUP_RTT_SWITCH
+                levelup::rtt::enabled.store(true, std::memory_order_relaxed);
+                logInfo(rttWindow.sample(nowMs));
+#endif
                 prevAliveTs = nowMs;
                 logInfo("[RTC] alive t=" + std::to_string(uptime) +
                         "ms ice=" + std::string(iceConnected.load() ? "1" : "0") +
@@ -1365,7 +1381,14 @@ struct RtcSession::Impl : std::enable_shared_from_this<RtcSession::Impl> {
                 prevHbMs = nowMs;
                 const uint64_t uptimeMs = static_cast<uint64_t>(std::max<int64_t>(0, nowMs - startMs.load()));
                 const auto hb = input::buildHeartbeatPacket(uptimeMs);
+#ifdef LEVELUP_RTT_SWITCH
+                levelup::rtt::peak(rttWindow.hbLagMs, std::max<int64_t>(0, unixMillisNow() - nowMs));
+                const auto sendTick = armGetSystemTick();
+#endif
                 sendControl(hb.data(), hb.size());
+#ifdef LEVELUP_RTT_SWITCH
+                levelup::rtt::peak(rttWindow.hbMaxUs, levelup::rtt::elapsedUs(sendTick));
+#endif
 
                 while (cursorKickIndex < 5 &&
                        static_cast<int64_t>(uptimeMs) >= kCursorKickMs[cursorKickIndex]) {
@@ -1793,6 +1816,13 @@ bool RtcSession::start(int timeoutMs, std::string* errOut, const std::atomic<boo
                 const uint64_t n = impl2->dcPingEchoCount.fetch_add(1) + 1;
                 const int64_t uptimeMs = std::max<int64_t>(0, unixMillisNow() - impl2->startMs.load());
                 const int64_t rtt = uptimeMs - static_cast<int64_t>(sentMs);
+#ifdef LEVELUP_RTT_SWITCH
+                if (rtt >= 0) {
+                    impl2->rttWindow.lastEcho.store(unixMillisNow());
+                    impl2->rttWindow.echoes.fetch_add(1);
+                    levelup::rtt::peak(impl2->rttWindow.echoMaxMs, rtt);
+                }
+#endif
                 if (rtt >= 0 && rtt < 10000) {
                     impl2->lastRttMs.store(rtt);
                 }
@@ -1886,6 +1916,9 @@ void RtcSession::close() {
     m_impl->bgCv.notify_all();
     if (m_impl->bgThread.joinable()) {
         m_impl->bgThread.join();
+#ifdef LEVELUP_RTT_SWITCH
+        levelup::rtt::enabled.store(false, std::memory_order_relaxed);
+#endif
     }
 
     std::shared_ptr<rtc::PeerConnection> pcToRetire;
@@ -1992,6 +2025,9 @@ void RtcSession::beginShutdown() {
     m_impl->bgCv.notify_all();
     if (m_impl->bgThread.joinable()) {
         m_impl->bgThread.join();
+#ifdef LEVELUP_RTT_SWITCH
+        levelup::rtt::enabled.store(false, std::memory_order_relaxed);
+#endif
     }
     m_impl->wsConnected.store(false);
 }
@@ -2018,7 +2054,14 @@ void RtcSession::requestKeyFrame() {
 
 void RtcSession::sendNack(const std::vector<uint16_t>& missingSeqs) {
     if (auto rh = m_impl->getRtcpHandler()) {
+#ifdef LEVELUP_RTT_SWITCH
+        const auto nackTick = armGetSystemTick();
+#endif
         rh->sendNack(missingSeqs);
+#ifdef LEVELUP_RTT_SWITCH
+        m_impl->rttWindow.nackCalls.fetch_add(1);
+        m_impl->rttWindow.nackUs.fetch_add(levelup::rtt::elapsedUs(nackTick));
+#endif
     }
 }
 

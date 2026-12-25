@@ -1325,6 +1325,12 @@ void SessionOrchestrator::runLifecycle(SessionLaunchConfig cfg) {
                     " burst=" + std::to_string(avh.getFrameQueueMaxPushBurstStat()) +
                     " fps=" + std::to_string(static_cast<int>(avh.getFrameQueueEstimatedSourceFps() + 0.5)) + ")";
 #endif
+#ifdef LEVELUP_RX_PROFILE
+            perf += " pad(count=" + std::to_string(ip.padRoute & 0xffff) +
+                    " id=" + std::to_string(ip.padRoute >> 16) +
+                    " changes=" + std::to_string(ip.padChanges) +
+                    " pressedPkts=" + std::to_string(ip.padPressed) + ")";
+#endif
             logInfo(perf);
         }
         std::string deadReason;
