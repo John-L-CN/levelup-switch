@@ -7,16 +7,35 @@ namespace levelup::av {
 
 enum class LlMode { Legacy = 0, Reserve = 1, Eager = 2, Capped = 3 };
 
+struct LlPolicy {
+    LlMode mode = LlMode::Capped;
+    int64_t maxAgeUs = 17000;  // Capped only: front age that may be dropped
+    size_t minQueue = 2;       // Capped only: minimum depth before age drops apply
+};
+
 // RX ON defaults to Capped (eager consume plus an age cap: while 2+ frames are
 // queued, a front frame older than one frame period is dropped so its latency
-// cannot accumulate). rx-pace-eager.flag restores the 9017 Eager policy
-// (no age cap), rx-pace-hold.flag restores the 9016 Reserve policy,
-// rx-pace-legacy.flag restores the 9015 zero-buffer Legacy policy.
+// cannot accumulate). Tuning flags for the 9019 A/B keep the same Capped
+// consume path and only vary the cap: rx-pace-cap24.flag / rx-pace-cap28.flag
+// raise the age cap to 24/28 ms, rx-pace-q3.flag keeps 17 ms but only drops
+// when 3+ frames are queued (so a drop still leaves two frames to consume).
+// rx-pace-eager.flag restores the 9017 Eager policy (no age cap),
+// rx-pace-hold.flag restores the 9016 Reserve policy, rx-pace-legacy.flag
+// restores the 9015 zero-buffer Legacy policy. Priority:
+// legacy > hold > eager > cap28 > cap24 > q3 > capped(17 ms, queue >= 2).
+inline LlPolicy selectLlPolicy(bool legacyFlag, bool holdFlag, bool eagerFlag,
+                               bool cap24Flag, bool cap28Flag, bool q3Flag) {
+    if (legacyFlag) return {LlMode::Legacy, 0, 0};
+    if (holdFlag) return {LlMode::Reserve, 0, 0};
+    if (eagerFlag) return {LlMode::Eager, 0, 0};
+    if (cap28Flag) return {LlMode::Capped, 28000, 2};
+    if (cap24Flag) return {LlMode::Capped, 24000, 2};
+    if (q3Flag) return {LlMode::Capped, 17000, 3};
+    return {LlMode::Capped, 17000, 2};
+}
+
 inline LlMode selectLlMode(bool legacyFlag, bool holdFlag, bool eagerFlag) {
-    if (legacyFlag) return LlMode::Legacy;
-    if (holdFlag) return LlMode::Reserve;
-    if (eagerFlag) return LlMode::Eager;
-    return LlMode::Capped;
+    return selectLlPolicy(legacyFlag, holdFlag, eagerFlag, false, false, false).mode;
 }
 
 inline const char* llModeName(LlMode mode) {
@@ -38,8 +57,10 @@ struct EagerDropPolicy {
     }
 };
 
-inline bool shouldDropStaleFront(size_t queueSize, int64_t frontAgeUs) {
-    return queueSize >= 2 && frontAgeUs >= EagerDropPolicy::kMaxQueueAgeUs;
+inline bool shouldDropStaleFront(size_t queueSize, int64_t frontAgeUs,
+                                 int64_t maxAgeUs = EagerDropPolicy::kMaxQueueAgeUs,
+                                 size_t minQueue = 2) {
+    return queueSize >= minQueue && frontAgeUs >= maxAgeUs;
 }
 
 // Pure decision logic for the experimental 1-frame jitter reserve in the

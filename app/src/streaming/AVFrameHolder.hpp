@@ -27,6 +27,8 @@ public:
     void configure(size_t queueLimit, int streamFps, bool transferOwnershipEnabled, size_t capacityLimit = 0);
     void setLowLatencyMode(bool enabled);
     [[nodiscard]] const char* pacingModeName() const;
+    [[nodiscard]] int64_t pacingCapAgeUs() const;
+    [[nodiscard]] size_t pacingCapMinQueue() const;
     static size_t capacityFor(size_t configuredQueueSize);
 
     [[nodiscard]] size_t size() const;
@@ -63,7 +65,7 @@ private:
     AVFrame* bufferFrame = nullptr;
     bool transferOwnership = false;
     bool lowLatencyLatestWins = false;
-    levelup::av::LlMode llPacingMode = levelup::av::LlMode::Legacy;
+    levelup::av::LlPolicy llPolicy;
     size_t targetBufferedFrames = 0;
     size_t consecutiveBacklogPops = 0;
     levelup::av::LlReservePolicy reservePolicy;
@@ -152,6 +154,8 @@ class AVFrameHolder : public Singleton<AVFrameHolder> {
     [[nodiscard]] uint32_t getRenderQueueWaitUs() const { return m_frame_queue.getRenderQueueWaitUs(); }
     [[nodiscard]] bool isLowLatencyMode() const { return m_frame_queue.isLowLatencyMode(); }
     [[nodiscard]] const char* pacingModeName() const { return m_frame_queue.pacingModeName(); }
+    [[nodiscard]] int64_t pacingCapAgeUs() const { return m_frame_queue.pacingCapAgeUs(); }
+    [[nodiscard]] size_t pacingCapMinQueue() const { return m_frame_queue.pacingCapMinQueue(); }
 
     [[nodiscard]] size_t getFakeFrameStat() const { return m_frame_queue.getFakeFrameUsage(); }
     [[nodiscard]] size_t getFrameDropStat() const { return m_frame_queue.getFramesDropStat(); }
