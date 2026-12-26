@@ -125,9 +125,10 @@ def build_manifest(
     raw_bytes: bytes,
     compressed_bytes: bytes,
     compressed_ext: str,
-    domain: str,
     repo: str,
     changelog: str,
+    domain: str = DEFAULT_DOMAIN,
+    include_cloudflare: bool = False,
     extra_mirrors: list[dict[str, object]] | None = None,
 ) -> dict[str, object]:
     m = TAG_PATTERN.fullmatch(tag)
@@ -138,16 +139,9 @@ def build_manifest(
     raw_sha256 = hashlib.sha256(raw_bytes).hexdigest()
     compressed_encoding = "zstd" if compressed_ext == ".zst" else "gzip"
     compressed_name = f"{filename}{compressed_ext}"
-    primary_url = f"https://{domain}/releases/{tag}/{compressed_name}"
     gh_compressed_url = f"https://github.com/{repo}/releases/download/{tag}/{compressed_name}"
 
     mirrors: list[dict[str, object]] = [
-        {
-            "name": "Cloudflare CDN (主节点 · 压缩)",
-            "url": primary_url,
-            "encoding": compressed_encoding,
-            "download_size": len(compressed_bytes),
-        },
         {
             "name": "GitHub 加速节点 1 (gh-proxy · 压缩)",
             "url": f"https://gh-proxy.com/{gh_compressed_url}",
@@ -167,6 +161,16 @@ def build_manifest(
             "download_size": len(compressed_bytes),
         },
     ]
+    if include_cloudflare:
+        mirrors.insert(
+            0,
+            {
+                "name": "Cloudflare CDN (主节点 · 压缩)",
+                "url": f"https://{domain}/releases/{tag}/{compressed_name}",
+                "encoding": compressed_encoding,
+                "download_size": len(compressed_bytes),
+            },
+        )
     if extra_mirrors:
         mirrors.extend(extra_mirrors)
 
@@ -582,6 +586,11 @@ def main() -> int:
         help="Also write update.json at repository root for GitHub/jsDelivr fallback",
     )
     parser.add_argument("--setup", action="store_true", help="Provision CF project/bucket, DNS, and Cache Rules")
+    parser.add_argument(
+        "--include-cloudflare",
+        action="store_true",
+        help="Prepend the Cloudflare mirror (transition release for older clients that check CF first)",
+    )
     parser.add_argument("--apply", action="store_true", help="Deploy artifact & update.json to Cloudflare")
     args = parser.parse_args()
 
@@ -607,9 +616,10 @@ def main() -> int:
         raw_bytes=raw_bytes,
         compressed_bytes=compressed_bytes,
         compressed_ext=compressed_ext,
-        domain=args.domain,
         repo=args.repo,
         changelog=changelog,
+        domain=args.domain,
+        include_cloudflare=args.include_cloudflare,
         extra_mirrors=extra,
     )
 
