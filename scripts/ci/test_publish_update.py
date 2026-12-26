@@ -9,7 +9,7 @@ from publish_update import build_manifest, compress_zstd, extract_readme_changel
 
 
 class PublishUpdateTests(unittest.TestCase):
-    def test_build_manifest_puts_cf_compressed_primary_first(self):
+    def test_build_manifest_lists_only_three_github_mirrors(self):
         raw = b"NRO0" + b"LevelUpPayload" * 1024
         compressed = compress_zstd(raw, level=9)
         self.assertLess(len(compressed), len(raw))
@@ -19,7 +19,6 @@ class PublishUpdateTests(unittest.TestCase):
             raw_bytes=raw,
             compressed_bytes=compressed,
             compressed_ext=".zst",
-            domain="levelup.niujuyan.de5.net",
             repo="John-L-CN/levelup-switch",
             changelog="test notes",
         )
@@ -30,24 +29,43 @@ class PublishUpdateTests(unittest.TestCase):
         self.assertEqual(manifest["sha256"], hashlib.sha256(raw).hexdigest())
 
         mirrors = manifest["mirrors"]
-        self.assertGreaterEqual(len(mirrors), 4)
+        self.assertEqual(len(mirrors), 3)
         self.assertEqual(
             mirrors[0]["url"],
-            "https://levelup.niujuyan.de5.net/releases/v0.3.4/LevelUp-NX-v0.3.4.nro.zst",
-        )
-        self.assertEqual(
-            mirrors[1]["url"],
             "https://gh-proxy.com/https://github.com/John-L-CN/levelup-switch/releases/download/v0.3.4/LevelUp-NX-v0.3.4.nro.zst",
         )
         self.assertEqual(
-            mirrors[2]["url"],
+            mirrors[1]["url"],
             "https://ghproxy.net/https://github.com/John-L-CN/levelup-switch/releases/download/v0.3.4/LevelUp-NX-v0.3.4.nro.zst",
         )
         self.assertEqual(
-            mirrors[3]["url"],
+            mirrors[2]["url"],
             "https://github.com/John-L-CN/levelup-switch/releases/download/v0.3.4/LevelUp-NX-v0.3.4.nro.zst",
         )
-        for mirror in mirrors[:4]:
+        for mirror in mirrors:
+            self.assertEqual(mirror["encoding"], "zstd")
+            self.assertEqual(mirror["download_size"], len(compressed))
+            self.assertNotIn("niujuyan.de5.net", mirror["url"])
+
+    def test_build_manifest_can_include_cloudflare_for_transition(self):
+        raw = b"NRO0" + b"LevelUpPayload" * 1024
+        compressed = compress_zstd(raw, level=9)
+        manifest = build_manifest(
+            tag="v0.4.24",
+            raw_bytes=raw,
+            compressed_bytes=compressed,
+            compressed_ext=".zst",
+            repo="John-L-CN/levelup-switch",
+            changelog="test notes",
+            include_cloudflare=True,
+        )
+        mirrors = manifest["mirrors"]
+        self.assertEqual(len(mirrors), 4)
+        self.assertEqual(
+            mirrors[0]["url"],
+            "https://levelup.niujuyan.de5.net/releases/v0.4.24/LevelUp-NX-v0.4.24.nro.zst",
+        )
+        for mirror in mirrors:
             self.assertEqual(mirror["encoding"], "zstd")
             self.assertEqual(mirror["download_size"], len(compressed))
 

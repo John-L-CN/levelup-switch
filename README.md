@@ -97,11 +97,24 @@ python scripts/ci/collect_release.py v0.2.0 build/switch dist
 
 # 发布：创建/复用 tag 对应 Release → 删除所有其它资源 → 上传 LevelUp-NX-v0.2.0.nro 与 .nro.zst → 校验只剩这两个文件
 python scripts/ci/publish_release.py --tag v0.2.0 --apply
+
+# OTA 清单（默认只含 GitHub 加速节点 1/2 与官方直连三个通道，不传 --apply 就不上传 Cloudflare）：
+python scripts/ci/publish_update.py --tag v0.2.0 --nro dist/LevelUp-NX-v0.2.0.nro --write-repo-manifest
+# 生成并核对根目录 update.json 后提交合并到 main，端内 OTA 即会拉到新版本。
+# 注意：旧版客户端默认第一个请求 Cloudflare 的 update.json 且查到旧版就停（不再试后面的源），
+# 所以向尚未去掉 CF 清单地址的旧版推送过渡版时，仍需带 --include-cloudflare --apply 发一次 CF，
+# 待旧版用户都升到该过渡版后再彻底不再发 CF。
 ```
 
 `publish_release.py` 的凭据取自 git 凭据管理器（`git credential fill`），不在任何文件里存 PAT；不带 `--apply` 时只做 dry-run；`--nro` 省略则自动取 `build/switch/` 下最新的 `LevelUp-NX*.nro`。打包逻辑有单测覆盖：`python -m unittest discover -s scripts/ci`。
 
 ### 变更记录
+
+#### v0.4.24（2026-12-27，**正式版 / stable**）
+
+- **新增「常见问题」说明**：大厅按 `+`（或点击右上角「菜单」）打开快捷菜单，新增「常见问题」，可随时查看各类连接报错和画面问题的可能原因与解决方法。
+- **报错弹窗直接给出解决办法**：连接异常弹窗内会直接显示当前报错对应的「可能原因」和「解决方法」，弹窗高度固定、内容支持滚动，文字再多也不会把按钮挤出屏幕。
+- **后续更新通道精简**：本次升级仍保留原有下载通道方便平滑更新；升级到本版后，后续自动更新只使用 GitHub 加速与官方直连通道。
 
 #### v0.4.23（2026-12-25，**正式版 / stable**）
 
