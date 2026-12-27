@@ -3493,7 +3493,7 @@ void LevelUpLobbyActivity::openControlsGuideModal() {
 
     auto* scroll = new AppleScrollingFrame(m_isDarkTheme);
     scroll->setGrow(1.0f);
-    scroll->setScrollingBehavior(brls::ScrollingBehavior::CENTERED);
+    scroll->setEdgeFocusScrollEnabled(true);
 
     auto* list = new brls::Box(brls::Axis::COLUMN);
     list->setHeight(brls::View::AUTO);
@@ -3526,7 +3526,7 @@ void LevelUpLobbyActivity::openControlsGuideModal() {
         for (size_t i = 0; i < entries.size(); ++i) {
             auto* row = new StyledSurfaceBox(brls::Axis::ROW);
             row->setPadding(8.0f, 8.0f, 8.0f, 8.0f);
-            row->setMarginBottom(i + 1 < entries.size() ? 4.0f : 0.0f);
+            row->setMarginBottom(i + 1 < entries.size() ? 6.0f : 0.0f);
             row->setAlignItems(brls::AlignItems::CENTER);
             row->setSurfaceRadius(10.0f);
             row->setSurfaceColors(nvgRGBA(0, 0, 0, 0), nvgRGBA(0, 0, 0, 0), pal.cardBorderFocused);
@@ -3534,11 +3534,6 @@ void LevelUpLobbyActivity::openControlsGuideModal() {
             row->setSurfaceBorderWidth(1.0f);
             row->setFocusable(true);
             row->setHideHighlight(true);
-            row->setFocusElevation(true, 0.0f, 1.0f, 1.35f, nvgRGBA(0, 0, 0, 0));
-            if (i > 0) {
-                row->setLineTop(1.0f);
-                row->setLineColor(pal.hairline);
-            }
 
             auto* keyCap = new StyledSurfaceBox(brls::Axis::ROW);
             keyCap->setWidth(212.0f);
@@ -3718,7 +3713,7 @@ void LevelUpLobbyActivity::openFaqModal() {
 
     auto* scroll = new AppleScrollingFrame(m_isDarkTheme);
     scroll->setGrow(1.0f);
-    scroll->setScrollingBehavior(brls::ScrollingBehavior::CENTERED);
+    scroll->setEdgeFocusScrollEnabled(true);
 
     auto* list = new brls::Box(brls::Axis::COLUMN);
     list->setHeight(brls::View::AUTO);
@@ -3752,7 +3747,7 @@ void LevelUpLobbyActivity::openFaqModal() {
         for (size_t i = 0; i < entries.size(); ++i) {
             auto* row = new StyledSurfaceBox(brls::Axis::COLUMN);
             row->setPadding(9.0f, 10.0f, 9.0f, 10.0f);
-            row->setMarginBottom(i + 1 < entries.size() ? 2.0f : 0.0f);
+            row->setMarginBottom(i + 1 < entries.size() ? 6.0f : 0.0f);
             row->setAlignItems(brls::AlignItems::STRETCH);
             row->setSurfaceRadius(10.0f);
             row->setSurfaceColors(nvgRGBA(0, 0, 0, 0), nvgRGBA(0, 0, 0, 0), pal.cardBorderFocused);
@@ -3760,11 +3755,6 @@ void LevelUpLobbyActivity::openFaqModal() {
             row->setSurfaceBorderWidth(1.0f);
             row->setFocusable(true);
             row->setHideHighlight(true);
-            row->setFocusElevation(true, 0.0f, 1.0f, 1.2f, nvgRGBA(0, 0, 0, 0));
-            if (i > 0) {
-                row->setLineTop(1.0f);
-                row->setLineColor(pal.hairline);
-            }
 
             auto* itemTitle = new brls::Label();
             itemTitle->setText(entries[i].titleText);
