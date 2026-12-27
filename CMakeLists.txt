@@ -88,7 +88,7 @@ set(VERSION_MAJOR "1")
 set(VERSION_MINOR "6")
 set(VERSION_ALTER "0")
 set(VERSION_BUILD "1")
-set(LEVELUP_VERSION "0.4.24") # 必须与对外发布的 git tag（vX.Y.Z）一致
+set(LEVELUP_VERSION "0.4.25") # 必须与对外发布的 git tag（vX.Y.Z）一致
 option(LEVELUP_RX_PROFILE "Instrument the Switch 1 receive and heartbeat path" OFF)
 if (LEVELUP_RX_PROFILE AND PLATFORM_SWITCH AND NOT PLATFORM_SWITCH2 AND LEVELUP_ENABLE_WEBRTC)
     execute_process(COMMAND git describe --tags --exact-match --match "v[0-9]*"
