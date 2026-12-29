@@ -270,6 +270,10 @@ else ()
     endif ()
 endif ()
 
+if (NOT LEVELUP_RX_ACTIVE)
+    list(REMOVE_ITEM MAIN_SRC ${CMAKE_CURRENT_SOURCE_DIR}/app/src/levelup/log_http.cpp ${CMAKE_CURRENT_SOURCE_DIR}/app/src/levelup/lan_update.cpp)
+endif()
+
 if (MOONLIGHT_APPLE_MOBILE_USE_MULTI_SDK)
     list(APPEND APP_PLATFORM_INCLUDE "${MOONLIGHT_APPLE_MOBILE_VCPKG_INCLUDE_DIR}")
 endif ()

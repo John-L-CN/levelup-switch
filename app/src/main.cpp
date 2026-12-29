@@ -50,7 +50,9 @@ unsigned int sceLibcHeapSize             = 24 * 1024 * 1024;
 #include <curl/curl.h>
 #include "forwarder_maker.hpp"
 #include "levelup/audren_hub.hpp"
+#if defined(__SWITCH__) && defined(LEVELUP_RX_PROFILE)
 #include "levelup/log_http.hpp"
+#endif
 #include "levelup/exit_guard.hpp"
 #include "levelup/rtc_session.hpp"
 #include "levelup/rumble_switch.hpp"
@@ -243,7 +245,7 @@ int main(int argc, char* argv[]) {
 #ifdef LEVELUP_ENABLE_WEBRTC
     brls::Logger::info("[BOOT] 3. brls::Application::init ok");
     levelup::logWebRtcBuildProbe();
-#ifdef __SWITCH__
+#if defined(__SWITCH__) && defined(LEVELUP_RX_PROFILE)
     // Local HTTP sidecar for the log file: started only when the log file exists.
     levelup::LogHttp logHttp;
     if (g_levelupLogFile &&
@@ -389,7 +391,7 @@ int main(int argc, char* argv[]) {
 
 #ifdef LEVELUP_ENABLE_WEBRTC
     brls::Logger::info("[EXIT] main loop returned, tearing down");
-#ifdef __SWITCH__
+#if defined(__SWITCH__) && defined(LEVELUP_RX_PROFILE)
     logHttp.stop();
 #endif
     levelup::net::silenceRtcLoggingForExit();
