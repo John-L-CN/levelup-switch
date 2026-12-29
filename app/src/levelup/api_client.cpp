@@ -198,7 +198,27 @@ bool performCurlRequest(const std::string& url,
         curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &outHttpCode);
         outBody = std::move(buf.data);
     } else if (errOut) {
-        *errOut = buf.overflow ? "response exceeded maxBytes" : curl_easy_strerror(outCurlCode);
+        std::string message =
+            buf.overflow ? "response exceeded maxBytes" : curl_easy_strerror(outCurlCode);
+#ifdef LEVELUP_RX_PROFILE
+        long osErrno = 0;
+        double nameLookupSec = 0.0;
+        double connectSec = 0.0;
+        double totalSec = 0.0;
+        char* primaryIp = nullptr;
+        curl_easy_getinfo(curl, CURLINFO_OS_ERRNO, &osErrno);
+        curl_easy_getinfo(curl, CURLINFO_NAMELOOKUP_TIME, &nameLookupSec);
+        curl_easy_getinfo(curl, CURLINFO_CONNECT_TIME, &connectSec);
+        curl_easy_getinfo(curl, CURLINFO_TOTAL_TIME, &totalSec);
+        curl_easy_getinfo(curl, CURLINFO_PRIMARY_IP, &primaryIp);
+        message += " [curl=" + std::to_string(static_cast<int>(outCurlCode)) +
+                   " osErrno=" + std::to_string(osErrno) +
+                   " ip=" + (primaryIp ? std::string(primaryIp) : std::string("-")) +
+                   " dnsMs=" + std::to_string(static_cast<long>(nameLookupSec * 1000.0)) +
+                   " connMs=" + std::to_string(static_cast<long>(connectSec * 1000.0)) +
+                   " totalMs=" + std::to_string(static_cast<long>(totalSec * 1000.0)) + "]";
+#endif
+        *errOut = std::move(message);
     }
 
     if (headers) {

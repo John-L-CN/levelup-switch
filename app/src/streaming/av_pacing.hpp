@@ -35,8 +35,11 @@ struct EagerDropPolicy {
         return queueSize >= kDropThreshold ? (queueSize - kKeepBeforePop) : 0;
     }
 
+    // A two-frame queue normally holds one frame of reserve, so its head is
+    // already one frame interval old. Dropping it there consumes the reserve
+    // and causes underflow draws; only trim once a third frame is queued.
     bool dropAged(size_t depth, int64_t waitUs) const {
-        return ageEnabled && depth >= 2 && waitUs >= 16667;
+        return ageEnabled && depth >= 3 && waitUs >= 16667;
     }
 };
 
