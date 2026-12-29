@@ -2,7 +2,9 @@
 
 ## 0. 当前状态速览
 
-- 2026-12-29 首选测试包 9029-pin-recv-core1，v0.4.9029 / a35f90b，Build ID d0b5b32104efc75259f602e514aed0882b036222，NACP 0.4.9029，8786117 B，NRO SHA-256 88463b26ac5010a60a1c4c783b70d40a8f7886dffc841546f11160903f3eb806，匹配 ELF b2a95fd6eca6c8b373e72482a276f50351f2f294ed36a71c3a864e0b71872e66。已编译，待真机验证。唯一行为改动（RX）：在首包到达时把 libdatachannel 媒体/track 线程固定到 core 1（prio 维持 0x22，低于输入 0x1F），与 UI/deko3d core0、解码 core2 隔离，并记录 core/oldPreferred。沿用两份密钥与 rx-age-off.flag，回退 9028。以下为历史状态。
+- 2026-12-29 首选测试包 9030-swap2，v0.4.9030 / 9f87b09，Build ID 3db743671ec4ea7c0b97ceb9ed72703a5e94971e，NACP 0.4.9030，8790213 B，NRO SHA-256 5f9f3799afc41541778893c91935eeef4f0361a26c4cca33fa02b26e41acfe47，匹配 ELF f28ed9aed272c9bd3986d33df26fd1dd1f0f8aeb715304085efc32080dbfe9e4。已编译，待真机验证。唯一行为改动（RX）：Deko3D swapchain 图片数由 3 降为 2（`rx-swap3.flag` 同包恢复 3 作 A/B；非 RX 构建保持 3 不变），日志 `[Swap] images=N`；目的是验证三缓冲显示队列是否额外增加一帧呈现延迟。沿用两份密钥与 rx-age-off.flag，回退 9028（9029 已被基线合并但真机未启动）。以下为历史状态。
+
+- 2026-12-29 历史 9029-pin-recv-core1，v0.4.9029 / a35f90b，Build ID d0b5b32104efc75259f602e514aed0882b036222，已合并 PR #61 但用户下一局仍在 9028 进程内（BOOT 0.4.9028），未取得 9029 真机数据；且 libjuice 收包线程已由 SWITCH-RX-SCHED 固定 core1，新增 pin 仅重复固定。以下为历史状态。
 
 - 2026-12-29 历史首选 9028-input-2ms，v0.4.9028 / ca5fdae，Build ID fd158d393bf84be82ca1e25e9dabed81d11ead04。9028 真机（华东 Edge 27.222.10.176）：2 ms 轮询生效（poll≈1989 µs），1581 段 RTT 30–41 ms、recv util 52.8%、input maxPollGap 2 ms；1020 段 RTT 风暴 215–253 ms、recv util 89.7–95.1%、input maxPollGap 最高 139.5 ms、30 broken；draw workEmaUs 43–78 µs、workMaxUs<250 µs。以下为历史状态。
 
@@ -234,3 +236,19 @@
 - 9029 指纹：分支 `perf/rx-9029-pin-recv-core1`，本地 tag v0.4.9029 / a35f90b（基线 19bd84e），ON Build ID d0b5b32104efc75259f602e514aed0882b036222、NACP 0.4.9029、NRO 8786117 B、SHA-256 88463b26…、ELF b2a95fd6…；OFF Build ID c4cbb2032f17d31ea43ce1fb8660c79caaf86ee6、NACP 0.4.25、无 LogHttp/lan_update、wrappers clean 2；`build/check_elf.py ON` → `LogHttp symbols OK, wrappers clean 3`。
 - 下一步验证：在默认 1020 同局跑 5 分钟，查看 `[RTC] media recv thread priority tuned ... core=` 是否显示 core=1、recv util 是否从 90–95% 降到 <80%、RTT 风暴与 maxPollGapUs 是否消失、broken/音频是否改善。若仍饱和，下一步单变量试 bsd UDP 接收缓冲扩大或进一步解耦 SCTP 锁；若改善，再进入 P3 present/VSync（workUs 已证明绘制端余量充足）。回退 9028。
 - 包路径 `Switch/dist/rx-test/9029-pin-recv-core1/LevelUp-NX-v0.4.9029.nro`，符号 `symbols-v0.4.9029/Moonlight.elf`。
+
+
+## 2026-12-29 · 9028 默认 1020 纯逐局回写、9029 未实际运行与 9030 双缓冲交换链
+
+- 证据（本机，不入 Git/PR/Release）：`E:\AICode\lianzidashi\levelup\handoff-9003\20261229-215028-060178-live-levelup.log`（123279 B，1070 行，SHA-256 6776f6c4a3f7bf5cff6eef6bea828b88dca84711088bfa01218883e037ada2a6）；同名 `.csv`（37771 B，456 行，SHA-256 b2c3d0e52b7e93f5e81d03141a450681a48483079d58f48705603e2e118128f0）。
+- 该日志含两局：21:29:59–21:34:38（前次 9028 跨频率对照，已记入上节）与 21:45:47–21:49:39（新局）。**BOOT 仅一条 `version=0.4.9028 launchPath=...v0.4.9028.nro`（21:29:51）**，无第二次 BOOT；两局同一进程。`[RTC] media recv thread priority tuned: prio=0x22 rc=0x0` 无 `core=/oldPreferred=` 字段，证明 9029 包的 RX 分支未运行。教训：LAN PUT 只落盘，不重启；下次须退出客户端再启动 `v0.4.9029/9030.nro` 并核对 BOOT 版本。
+- 9028 新局（21:45:47–21:49:39，46 个 RttPath 窗，全程 1020/307/1331，1080P profile=3，华东 Edge 27.222.10.164）：
+  - RTT 46 样本：中位 40 ms、p90 73 ms、max 302 ms、stdev 54.8 ms；正常段 26–82 ms，21:46:26–46:52 升至 82/76/53/54/47，21:47:02 缺口时 302 ms，末窗 21:49:38 再 297 ms；相对 1581 段（中位 32、max 41）波动明显。
+  - 接收：recvAvg 加权 236.6 µs、util 65.6%、recvMax 最大 28.6 ms、nackCalls≈300/5 s（累计 11602），`oob` 123670 / rtp 536733（约 23%，与 NACK 重传/前端乱序一致），lost 0。broken 7：21:46:52 FU-A、21:46:57 gap1+56、21:46:58 gap264、21:47:00 gap8、21:47:02 gap9，21:49:37 gap8；21:47:02 draw 窗仅 32.0 fps、maxGap 1083314 µs，其余 59–60 fps；全段 fresh 58.34（45 窗）。
+  - 呈现：Perf qwaitUs 7.3/16.9/24.5/24.0/23.4/11.5/22.9 ms；drop 7→229、empty 7→363、ovf 0→12、pskip 7→217、hold=0；workEmaUs 47–77 µs、workMaxUs 最高 10.1 ms（初始化），常规 <250 µs。**draw/render 本身不耗时，帧预算余量在 qwait 与 present/显示队列**。
+  - 输入：`in(poll=1978–1991us max=2004–13183us send=789–2253us)`，maxPollGap 本局仅 2–13 ms；`--` 无失败（LOGHTTP suspend/resume 正常）。音频 drop=0、plc 13、trim 105。
+  - 结论：默认 1020 下 RTT 不稳与“粘手感”同步出现，且接收线程均值 65% 已高于 1581 的 48%；本局进一步佐证 CPU/接收预算为主因之一。输入采样/本地发送本身本局未出现百毫秒级卡顿，剩余延迟重点转向显示队列/呈现（此前的 139 ms maxPollGap 出现在切频叠加的系统停顿窗）。
+- 9030 唯一行为改动（RX）：`scripts/patch_borealis_swap2.py` 幂等修改 `switch_video.cpp`，RX 构建（borealis 目标加 `LEVELUP_RX_PROFILE=1`）创建 swapchain 默认 **2 张图片**，存在 `rx-swap3.flag` 时恢复3 张；启动日志 `[Swap] images=2|3`。非 RX 构建无该分支（ON 独有 `[Swap] images=`/`rx-swap3.flag` 字符串，OFF 无）。目的：当前主循环 60 Hz 且 draw work ~50 µs，三缓冲可让应用提前 2 帧排队；改 2 缓冲验证“等待缓冲释放即 vblank 同步”能否减少约 1 帧（~16 ms）呈现延迟并缓解粘手感。
+- 9030 构建：分支 `perf/rx-9030-swap2`，本地 tag v0.4.9030 / 9f87b09（基线 8a3064a）；ON Build ID 3db743671ec4ea7c0b97ceb9ed72703a5e94971e、NACP 0.4.9030、NRO 8790213 B、SHA-256 5f9f3799…、ELF f28ed9ae…；OFF Build ID 02db41cf24d174f5b5fcb22e41da75f0efc65e98、NACP 0.4.25、无 LogHttp/lan_update、wrappers clean 2；`build/check_elf.py ON` → `LogHttp symbols OK, wrappers clean 3`；配置期输出 `borealis RX swap2 hook: patched`。
+- 判读：9029 未上机；9030 勿与 9028 混测——必须退出旧客户端后在 `/switch/` 选 `LevelUp-NX-v0.4.9030.nro`，确认 BOOT 0.4.9030 与 `[Swap] images=2`。先默认 1020 测 5 分钟：若粘手感明显减轻、draw 维持 59–60 fps 且无明显撕裂/跳帧，则保留并再做 `rx-swap3.flag` 同包对照；若出现掉帧/撕裂或输入仍粘，则回退 `rx-swap3.flag` 或 9028，并继续做输入线程体耗时、present 等待与 NACK 重传负载诊断。
+- 包路径 `Switch/dist/rx-test/9030-swap2/LevelUp-NX-v0.4.9030.nro`，符号 `symbols-v0.4.9030/Moonlight.elf`。
