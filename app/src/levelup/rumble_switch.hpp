@@ -118,6 +118,19 @@ class UiHapticScheduler {
     bool m_driving = false;
 };
 
+void setUiDualPadAuto(bool enabled);
+
+struct UiRumbleTargets {
+    bool handheld;
+    unsigned wirelessMask;
+};
+
+constexpr UiRumbleTargets uiRumbleTargets(bool dualAuto, unsigned connectedMask) {
+    if (dualAuto || !connectedMask) return {true, connectedMask};
+    // 与单人输入一致，选编号最小的已连接外接手柄。
+    return {false, connectedMask & (0u - connectedMask)};
+}
+
 /// 向当前已连接的 Switch 手柄触发一次短促界面微震动脉冲。
 void triggerUiHaptic(const UiHapticPulse& pulse);
 

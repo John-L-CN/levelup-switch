@@ -623,6 +623,15 @@ int main() {
         const bool w1[4] = {true, false, false, false};
         const auto hhPending = resolveDualPadRouting(true, w1, true, false);
         assert(hhPending.p1RumblesHandheld());
+        for (unsigned mask = 0; mask < 16; ++mask) {
+            const auto single = uiRumbleTargets(false, mask);
+            assert(single.handheld == (mask == 0));
+            unsigned first = 1;
+            while (first < 16 && !(mask & first)) first <<= 1;
+            assert(single.wirelessMask == (mask ? first : 0));
+            const auto dual = uiRumbleTargets(true, mask);
+            assert(dual.handheld && dual.wirelessMask == mask);
+        }
         const auto singlePro = resolveDualPadRouting(true, w1, false, false);
         assert(singlePro.p1HasHandheld && singlePro.p1WirelessSlot == 0);
         assert(!singlePro.p1RumblesHandheld() && !singlePro.p2Connected());
