@@ -2,6 +2,8 @@
 
 ## 0. 当前状态速览
 
+- 2026-12-29 首选测试包 9022-lan-age，本地 v0.4.9022 / 3aab9f7，Build ID 51045a1f003f9db8a436f5daf6985607638ae4e5。已编译，待真机验证。默认 eager-age，rx-age-off.flag 回退 eager，整包回退 9021 或正式 v0.4.25。以下为历史状态。
+
 - 2026-12-29 日志诊断首选 9021-log-http（本地 v0.4.9021 / 62fc732，Build ID 8cefcc1235e1ed483eb8649e8462d3a60a16d06c），已编译，待真机验证。用 log-http.key 启停，回退正式 v0.4.25。以下 9016 为历史记录。
 
 - 首选包仍为 dist/rx-test/9016-srtp-pacing/LevelUp-NX-v0.4.9016.nro（本地 tag v0.4.9016 / d50eb57d3befc4999a89f7058abd04e51e776790，Build ID 9fb87a97169be1534fcd0af22c46764a95082c27，NACP 0.4.9016，8728773 B，NRO SHA-256 94b41549…；匹配 ELF 949d5634…）。本轮为 9016 真机回写：无新构建、无新 tag、未改代码。
@@ -122,3 +124,12 @@
 - MSYS2 主机临时联测原文 `client + follow + truncate PASS`、`HTTP PASS stop ms 133`。已证实缺失、畸形密钥禁用，错误认证及非指定路径拒绝，支持完整和增量下载。未产生真机日志或 CSV，无新证伪的性能假设。
 - 已编译，待真机验证。运行 python tools/fetch_switch_log.py --init，将生成的 log-http.key 放到 sdmc:/switch/levelup-nx/ 并重启。仅可信局域网使用明文 HTTP。运行 python tools/fetch_switch_log.py SWITCH_IP --follow，端口 18080。删除 SD 密钥重启关闭。
 - 同一包对比关闭、空闲和跟踪三种状态，验证 SD 写入中可读、内容连续、退出正常。固定默认频率及 profile=3，核对 qwaitUs、输入轮询、fresh draw、最长间隔、丢帧及音频。未经五分钟动态和十五分钟热稳定验证，不判定延迟或卡顿改善。
+
+## 2026-12-29 · 9022 局域网升级与帧龄实验（PR #54）
+
+- 基线 main 0490911，独立工作树 Switch-log，feat/lan-update-pacing，局域网提交 2154a1e，帧龄提交 3aab9f7，后者为本地 tag v0.4.9022。沿用隔离 build/deps/switch、switch-ffmpeg-min（d15 副本，无依赖改动）。不发 OTA。
+- dist/rx-test/9022-lan-age/ 下 LevelUp-NX-v0.4.9022.nro SHA-256 60806bad01e2339c6570a1092464a96c430e630b6470e2d6a7c5a3dcb681f821，symbols-v0.4.9022/Moonlight.elf SHA-256 9ee4a4ec72cbdcc88b27f49833d11838a8c8e873b0ce563daca9bc396a2aadef。ON NACP 0.4.9022，Build ID 51045a1f003f9db8a436f5daf6985607638ae4e5。OFF NACP 0.4.25，Build ID 4fd6f3b519252f22a3ce676cbd6d081d6e28e939。readelf 与 NRO 一致，objdump 检查 ON/OFF 的 3/2 个 __wrap_* 无 TPIDR_EL0。
+- 唯一呈现变量为 RX Eager 的帧龄跳过。旧深积压处理后仍至少两帧且队头等待达到 16667 µs 时额外丢一帧，计入 pskip 和 drop。低延迟开启、无旧 pacing 标志时为 eager-age。在 sdmc:/switch/levelup-nx/ 新建 rx-age-off.flag 重进串流回到 eager。主线 OFF 不开启帧龄策略或上传接口。
+- 独立诊断工具在 RX 增加 PUT /update。首次手动放置 NRO 到 sdmc:/switch/ 和 log-http.key、lan-update.key 到 sdmc:/switch/levelup-nx/。电脑使用 python tools/push_switch_update.py --init 创建独立升级密钥，后续 python tools/push_switch_update.py SWITCH_IP NRO_PATH。只用可信局域网，HTTP 明文。只新增版本更高的文件，不覆盖运行文件，不自动重启。日志用 python tools/fetch_switch_log.py SWITCH_IP --follow。测试过程中不传包。
+- MSYS2 临时 SD 目录与主机版本 0.4.9020 联测。原文 `test_rx_9017: ALL PASSED`、`age policy PASS`、`client + follow + truncate PASS`、`stop during signed PUT cleaned staging PASS`、`LAN PASS auth, signature, version, traversal, duplicate, bad hash, invalid NRO, real 201, conflict, byte equality`。
+- 9021 直连 TCP 拒绝，无日志与 CSV。9022 已编译，待真机验证。先确认大厅 HTTP 提示及 GET，再固定 1020/307/1331、profile=3、约 30 Mbps 对比同包开关，记录 qwaitUs、fresh、pskip、drop、ovf、reference broken、最长呈现间隔及手感。未验证 5 分钟高动态和 15 分钟热稳定，未证实延迟改善。

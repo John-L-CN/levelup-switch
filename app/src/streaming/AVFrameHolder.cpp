@@ -153,6 +153,17 @@ AVFrame* AVFrameQueue::pop(bool* consumed) {
                 framesDroppedStat++;
                 pacingSkipStat++;
             }
+            if (eagerPolicy.ageEnabled && queue.size() >= 2 && !enqueueTimes.empty()) {
+                const auto headWaitUs = std::chrono::duration_cast<std::chrono::microseconds>(now - enqueueTimes.front()).count();
+                if (eagerPolicy.dropAged(queue.size(), headWaitUs)) {
+                    AVFrame* agedDropped = queue.front();
+                    queue.pop();
+                    enqueueTimes.pop();
+                    recycleFrame(freeQueue, agedDropped);
+                    framesDroppedStat++;
+                    pacingSkipStat++;
+                }
+            }
             bufferFrame = queue.front();
             queue.pop();
             if (!enqueueTimes.empty()) {
@@ -427,6 +438,7 @@ void AVFrameQueue::configure(
     llPacingMode = levelup::av::selectLlMode(
         levelup::rx::flagExists("rx-pace-legacy.flag"),
         levelup::rx::flagExists("rx-pace-hold.flag"));
+    eagerPolicy.ageEnabled = !levelup::rx::flagExists("rx-age-off.flag");
 #else
     // Release builds use the same eager latest-wins pacing validated in the
     // 9017 RX build. Legacy zero-buffer pacing is only reachable through the
@@ -438,6 +450,9 @@ void AVFrameQueue::configure(
 
 const char* AVFrameQueue::pacingModeName() const {
     std::lock_guard<std::mutex> lock(m_mutex);
+    if (llPacingMode == levelup::av::LlMode::Eager && eagerPolicy.ageEnabled) {
+        return "eager-age";
+    }
     return levelup::av::llModeName(llPacingMode);
 }
 
