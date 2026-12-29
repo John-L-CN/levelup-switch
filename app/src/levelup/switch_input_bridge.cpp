@@ -1690,18 +1690,11 @@ void SwitchInputBridge::workerLoop() {
         }
 
         // 200Hz (5ms) high-frequency HID polling aligned with Switch IMU native 200Hz cadence;
-        // relax to 16ms (~62Hz) when gyro is Off and idle for >= 3000ms (instant wake on any input),
-        // or 30ms while pause overlay / virtual keyboard is open.
+        // keep 5ms even when idle so the first press after a still period is not delayed by up
+        // to 16ms. 30ms only while pause overlay / virtual keyboard is open.
         const bool pausedNow = m_paused.load();
-        const bool idlePowerSave =
-            !pausedNow &&
-            m_gyroMode.load(std::memory_order_relaxed) == GyroMode::Off &&
-            !anyTouchDown &&
-            (nowMs - lastActivityMs) >= 3000;
-        const auto step = pausedNow
-                              ? std::chrono::milliseconds(30)
-                              : (idlePowerSave ? std::chrono::milliseconds(16)
-                                               : std::chrono::milliseconds(5));
+        const auto step = pausedNow ? std::chrono::milliseconds(30)
+                                    : std::chrono::milliseconds(5);
         nextTick += step;
         const auto nowSteady = std::chrono::steady_clock::now();
         if (nextTick + std::chrono::milliseconds(16) < nowSteady) {
