@@ -2,6 +2,8 @@
 
 ## 0. 当前状态速览
 
+- 2026-12-29 日志诊断首选 9021-log-http（本地 v0.4.9021 / 62fc732，Build ID 8cefcc1235e1ed483eb8649e8462d3a60a16d06c），已编译，待真机验证。用 log-http.key 启停，回退正式 v0.4.25。以下 9016 为历史记录。
+
 - 首选包仍为 dist/rx-test/9016-srtp-pacing/LevelUp-NX-v0.4.9016.nro（本地 tag v0.4.9016 / d50eb57d3befc4999a89f7058abd04e51e776790，Build ID 9fb87a97169be1534fcd0af22c46764a95082c27，NACP 0.4.9016，8728773 B，NRO SHA-256 94b41549…；匹配 ELF 949d5634…）。本轮为 9016 真机回写：无新构建、无新 tag、未改代码。
 - 9016 真机日志（2026-12-25 19:44–19:47，两局全程 1020/307/1331 未切频）：持久副本 E:\AICode\lianzidashi\levelup\handoff-9003/20261225-9016-defaultclock-levelup.log（62572 B，618 行，SHA-256 ff978dd6eb6555e914f64d5d795f3f130afb3150cd04e1b621cf57c2911b3c3f）；CSV 同目录 20261225-9016-defaultclock.csv（SHA-256 f8ef14f5787f9875382d286e86133cb84c1c3b135d425eb7577fe23a4d054f6d）。BOOT version=0.4.9016 launchPath=sdmc:/switch/LevelUp-NX-v0(1).4.9016.nro；启动自检 `[RX] srtp probe=1 autoReset=1 flag=rx-srtp-reset-off.flag`、`[RX] pacing llReserveOne=1 flag=rx-pace-legacy.flag`，未建任何 flag。原始日志含 UID/IP，禁入 Git/PR/Release。
 - rx_field_report.py：session=1 draw_windows=16 broken=2 fresh_draw_fps=57.00 max_gap_us=200076；session=2 draw_windows=14 broken=2 fresh_draw_fps=56.66 max_gap_us=1383311。玩家反馈：明显不卡了，手柄正常。
@@ -111,3 +113,12 @@
 - 已证实：1 帧储备把 1020 干净低载 fresh 从 41.67 提到 59.84（S1），S2 恢复后高载 58.45 fps；1020 高载在 util 65.2–71.7%、recvAvg 215–240 µs 下未崩（RTT 13–41 ms、echoMax ≤470 ms）；音频无缺口时 drop=0/plc=0/trim=0，缺口段 plc=16/trim=105 后不再恶化。
 - 未证实：SRTP 自动恢复有效性（未触发）；S1 高载仅 52.28 fps 的原因（S1 Edge 西南、RTT 37–41 ms 且 pskip 86/ovf 9、recvMax 209 ms；S2 华北 RTT 13–38 ms、NACK 0）；S2 92+38 包缺口/1.38 s gap 的成因；5 分钟与 15 分钟验收。
 - 下一轮候选：单变量把 reserve 丢弃阈值 4→5（或 push 溢出 keep 3）看 S1 高载 pskip/ovf 与 fresh（注意 qwaitUs 现为 34–39 ms）；继续观察 S2 缺口是否偶发；在 9015 同款高拥塞/高抖动环境复测 SRTP 自动恢复。回退 9015。
+
+## 2026-12-29 · 9021 局域网只读日志（PR #53）
+
+- 基线 main 8cc881a，feat/log-http，独立工作树 Switch-log，build/deps 复制 d15 的 switch 和 switch-ffmpeg-min，switch/lib/*.a 哈希一致。代码 62fc732，本地 tag v0.4.9021。只增加日志读取，不改变输入、接收或呈现策略。
+- dist/rx-test/9021-log-http/ 下 LevelUp-NX-v0.4.9021.nro SHA-256 e0778619632ca052c2ad85f90ecfef35b4c217287ea101cea6a3d36a732c0189，symbols-v0.4.9021/Moonlight.elf SHA-256 195b0cb3c7e89701bba21b8c8825aa672fb9e5844ec9bcba50c16fe67662a8cf。
+- devkitPro ON NACP 0.4.9021，Build ID 8cefcc1235e1ed483eb8649e8462d3a60a16d06c。OFF NACP 0.4.25，Build ID c9a1da1cd365184658637c5d61720a58b66b8a67。两者 readelf 与 NRO 一致，objdump 检查 __wrap_* 无 TPIDR_EL0。
+- MSYS2 主机临时联测原文 `client + follow + truncate PASS`、`HTTP PASS stop ms 133`。已证实缺失、畸形密钥禁用，错误认证及非指定路径拒绝，支持完整和增量下载。未产生真机日志或 CSV，无新证伪的性能假设。
+- 已编译，待真机验证。运行 python tools/fetch_switch_log.py --init，将生成的 log-http.key 放到 sdmc:/switch/levelup-nx/ 并重启。仅可信局域网使用明文 HTTP。运行 python tools/fetch_switch_log.py SWITCH_IP --follow，端口 18080。删除 SD 密钥重启关闭。
+- 同一包对比关闭、空闲和跟踪三种状态，验证 SD 写入中可读、内容连续、退出正常。固定默认频率及 profile=3，核对 qwaitUs、输入轮询、fresh draw、最长间隔、丢帧及音频。未经五分钟动态和十五分钟热稳定验证，不判定延迟或卡顿改善。
