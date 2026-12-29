@@ -2,7 +2,9 @@
 
 ## 0. 当前状态速览
 
-- 2026-12-29 首选测试包 9026-socket-budget，v0.4.9026 / 993daf8，Build ID b29fc255a31a6e0ebb9bf8d89a5f2be754125b4e，NACP 0.4.9026，8782021 B，NRO SHA-256 2de6dd590df50fc08ff231b52b17189ba776755db65af2d83bbfc42c28f96bff，匹配 ELF 0045db71ac665f5361dfd3da2cdc821bb1d7bdd61ad493c8f682227c452cd3ba。已编译，待真机验证。行为变量：串流期间暂停 LAN 日志监听（退出回大厅恢复）以释放套接字；RX curl 失败新增 error buffer 与 8 个 TCP socket 探针（errno/bsdErrno/bsdRes）。沿用两份密钥与 rx-age-off.flag，回退 9025 或 9024。以下为历史状态。
+- 2026-12-29 首选测试包 9027-input-fixed5，v0.4.9027 / 77af998，Build ID 6e2fc7531a31c7c94bed1bea4a79357e63c92269，NACP 0.4.9027，8782021 B，NRO SHA-256 e689ca62b558c0c5dc51f95cf6803bdc167a7eb8d9150728a7b93110b956bd1a，匹配 ELF beda9134196d2148ba1d60c86658f313f3ddd2dd4b2024401e1fe93afb32e70f。已编译，待真机验证。唯一行为改动：串流中静止不再回退 16 ms 轮询，固定 5 ms（暂停 30 ms 与 100 ms 保活不变）。沿用两份密钥与 rx-age-off.flag，回退 9026/9025。以下为历史状态。
+
+- 2026-12-29 历史首选 9026-socket-budget，v0.4.9026 / 993daf8，Build ID b29fc255a31a6e0ebb9bf8d89a5f2be754125b4e。9026 真机已验证游玩时长/消耗恢复显示，串流暂停监听与回大厅恢复监听生效；默认 1020 MHz 仍有链路/收包瓶颈丢包，切 1581 MHz 后干净。以下为历史状态。
 
 - 2026-12-29 历史首选 9025-age-depth3，v0.4.9025 / e7c0b2a，Build ID 5d620482899fe5e2ad282fb6cc67f6aa22c708de。9025 真机已测：1080P 30 Mbps 干净窗 fresh 59.32、qwait 10.6–17.2 ms，帧龄 depth≥3 有效；本次链路丢包重（gap 747/91 包，7 broken），且 consumeData 仍 curl=7 socket 失败（见 9025 回写）。以下为历史状态。
 
@@ -189,3 +191,14 @@
 - 9026 指纹：分支 `fix/rx-9026-socket-budget`，本地 tag v0.4.9026 / 993daf8（基线 ad25c9a），ON Build ID b29fc255a31a6e0ebb9bf8d89a5f2be754125b4e、NACP 0.4.9026、NRO 8782021 B、SHA-256 2de6dd59…、ELF 0045db71…；OFF Build ID 97e4db59fa08b68f9f1e9f520b6ccf6902c6a7c2、NACP 0.4.25、无 LogHttp/lan_update 符号、wrappers clean 2；ON 独有 probeTcpSockets/probeErrno/suspended while streaming 字符串，OFF 无；`build/check_elf.py ON` 输出 `LogHttp symbols OK, wrappers clean 3`。
 - 判定：9025 的 depth≥3 修复已验证有效（干净窗 fresh 59.32 vs 9024 56.03，qwait 约 10–17 ms）；但本次链路丢包造成 7 broken 与 1.12 s 最长间隔，整体未达验收。9026 待真机验证 `--` 是否随监听释放恢复，并观察探针；若仍失败，按 probeErrno/bsdErrno 判断 newlib fd 还是 bsd 缓冲/套接字上限。回退 9025/9024。
 - 包路径 `Switch/dist/rx-test/9026-socket-budget/LevelUp-NX-v0.4.9026.nro`，符号 `symbols-v0.4.9026/Moonlight.elf`。串流中用 PC 访问 18080 会连接被拒，属预期；退出串流回大厅恢复监听后再取整局日志。未验收 5 分钟动态与 15 分钟热稳定。
+
+
+## 2026-12-29 · 9026 真机回写（-- 恢复）与 9027 输入固定 5 ms
+
+- 证据（本机，不入 Git/PR/Release）：`E:\AICode\lianzidashi\levelup\handoff-9003\20261229-210748-801925-live-levelup.log`（72993 B，618 行，SHA-256 0190de29d9e891435d1ef8676291192a177f97521d7c03d8983feb320038482e）；同名 `.csv`（25236 B，305 行，SHA-256 57f623b844aacee95782fd149347c1c393c15d5ef9e49670fe4f62387ca2ad1c）。BOOT 0.4.9026，`[LOGHTTP] suspended while streaming` 21:00:42.941、`resumed after stream` 21:06:44.159；全程 `eager-age`，无 consumeData/Dial/stopGame 失败行（20:36 的失败消失），玩家确认游玩时长与消耗恢复显示。
+- 单局 21:00:42–21:06:43，1080P profile=3、tier=1、约 29 Mbps；71 draw 窗，全段 fresh 58.34（加权 58.43），broken=9，maxGap 2366566 µs。默认 1020/307/1331（42 窗）：fresh 58.47（前 36 窗无丢包 59.44）、recvAvg 215 µs（加权）、util 60.1%、RTT 中位 25/p90 43/max 197 ms；21:03:48–21:04:24 出现 gap 3/92/1/1/126/853/259/222 包，NACK 36 次，audio plc 19/trim 161，4 个低窗（49.6/39.6/49.8/22.8 fps，maxGap 至 2.37 s）。21:04:23 切到 1581/307/1331（28 窗）：fresh 59.42、无低窗、recvAvg 157.5 µs、util 48.2%、RTT 中位 19/p90 28/max 42 ms；切换后仅 21:05:38 gap 1 包与 5 次 NACK，其余干净。GPU 307/EMC 1331 两段相同，仅 CPU 1020→1581，recvAvg 约按频率比下降（215→158 µs）→ 默认频率下丢包来自客户端收包吞吐余量不足（util 60–76%、recvMax 最高 46 ms），不是 SRTP（fail=0）或链路本身；与超频消除丢包一致。
+- 9026 呈现：Perf qwaitUs 14.7–26.8 ms（早期 15.6/19.2/14.8/14.8/26.8/16.5/14.7/20.8/22.6/19.8/25.6），drop 16→211、empty 16→586、ovf 0、hold 0；input poll 4.99 ms（暂停菜单 29.8 ms）；手柄正常。
+- 9026 探针未触发 socket 失败路径（consumeData 成功）；说明释放 1 个监听套接字已足够或串流套接字预算不再被顶满。
+- 9027 唯一行为改动：`switch_input_bridge.cpp` 去掉静止 3 s 后 16 ms 分支，固定 5 ms 轮询（暂停 30 ms、100 ms 保活不变）；帧率、接收、OFF 不变。ON Build ID 6e2fc7531a31c7c94bed1bea4a79357e63c92269、NACP 0.4.9027、NRO 8782021 B、SHA-256 e689ca62…、ELF beda9134…；OFF Build ID cb1b57cf881597a7e6334f8dabd374a5a32a8fdf、NACP 0.4.25、无 LogHttp/lan_update、wrappers clean 2；`build/check_elf.py ON` 输出 `LogHttp symbols OK, wrappers clean 3`。
+- 下一轮计划：先测 9027 静止后首按与连续输入；随后针对 1020 MHz 收包余量做单变量（如增大 bsd UDP recv 缓冲/隔离收包线程核），再进入 P3 低延迟 VSync/呈现测量（当前 `viGetDisplayVsyncEvent failed (0xe72)` 使低延迟 VSync 一直关闭）。回退 9026。
+- 9027 包路径 `Switch/dist/rx-test/9027-input-fixed5/LevelUp-NX-v0.4.9027.nro`，符号 `symbols-v0.4.9027/Moonlight.elf`。

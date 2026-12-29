@@ -50,7 +50,8 @@
 | 9022 按帧龄跳过旧帧可降低 qwaitUs 且不损害流畅度 | 已证伪（9024 真机 1080P） | qwaitUs 5.1–12.8 ms（中位 10.2），但 fresh 55.75/56.03 fps、pskip=drop 1739、empty 1801；深度 2 时 16667 µs 几乎恒真，等于取消 1 帧储备。9018 同型 56.01 |
 | 9025 depth≥3 帧龄修剪可保留 1 帧储备 | 已证实（9025 真机干净窗） | 干净窗 59.32 fps（9024 同条件 56.03），整体 58.48 被两段链路丢包（37.0/35.2 fps 窗）拉低；qwaitUs 10.6–17.2 ms（中位约 16），pskip 增速从 9024 的约 20/5s 降到约 4/5s |
 | 9025 RTT 不稳由 SRTP/接收饱和/应用停顿导致 | 已证伪（本次） | SRTP fail=0/resets=0；recvAvg 175–296 µs、util 62–66%、无 UI draw stall、input poll 4.99 ms（单窗 max 20.3 ms）。20:37:26 gap 747 包、20:39:23 gap 91 包，7 broken、NACK 1134、RTT 84/261/130 ms；更可能是链路/Wi-Fi/边缘丢包 |
-| 菜单“--”是 9025 解析或 UI 问题 | 已证伪 | 新增诊断 `curl=7 osErrno=0 ip= dnsMs=1/33 connMs=0 totalMs=0`：DNS 走 sfdnsres 成功、TCP connect 0 ms 且无 IP，符合 libcurl Curl_socket 失败（socket() 返回 -1 不写 os_errno）；待 9026 探针给出 errno 并验证释放日志监听是否恢复 |
+| 菜单“--”是 9025 解析或 UI 问题 | 已证伪 | 9025 诊断 `curl=7 osErrno=0 ip= dnsMs=1/33 connMs=0 totalMs=0` 符合 libcurl Curl_socket 的 socket() 失败；9026 串流暂停日志监听释放套接字后 consumeData/Dial/stopGame 全部成功，玩家确认时长/消耗恢复显示（已证实：监听套接字释放即恢复） |
+| 9026 默认 1020 MHz 丢包来自链路而非客户端余量 | 已证伪（本次） | 同局 1020：recvAvg 215 µs、util 60%（瞬时窗最高约 76%）、RTT p90 43、gap 3/92/126/853/259/222、4 低窗；切 1581/307/1331 后 recvAvg 157.5 µs、util 48.2%、RTT p90 28、无低窗仅 1 包 gap。GPU/EMC 相同，仅 CPU 变化；客户端收包吞吐余量在 1020 不足 |
 | 9021 在本次设备上可直接读取 | 已证伪（仅本次尝试） | 有线直连 TCP 拒绝，未获得 HTTP 响应，尚无法区分密钥、监听初始化、运行版本及网络原因 |
 | 9021 取日志对串流无影响 | 未证实 | 需同包比较无密钥、启动后空闲、每两秒增量读取三种状态 |
 | Switch 比安卓慢的主因是解码后排队 | 未证实 | 历史 9017 的 9 个 qwaitUs 平滑采样中位数为 31.38 ms；9024 已把 qwait 降到 5–13 ms 仍缺双端按键到上屏测量 |
@@ -90,7 +91,8 @@
 
 | 版本 | 分支及实验 | 状态 |
 |---|---|---|
-| 9026 | 串流期间暂停 LAN 日志监听释放套接字；RX 追加 curl errorbuffer 与 TCP socket 探针 | 主机构建通过，待真机验证 |
+| 9027 | 串流输入固定 5 ms（取消静止 3 s 后 16 ms） | 主机构建通过，待真机验证 |
+| 9026 | 串流暂停 LAN 日志监听释放套接字；RX curl errorbuffer 与 TCP socket 探针 | 真机：-- 恢复显示，监听 suspend/resume 生效；默认 1020 仍有收包余量丢包，1581 干净；探针未触发 |
 | 9025 | Eager 帧龄跳过仅 depth ≥3；RX curl 失败细节 | 真机：干净窗 fresh 59.32、qwait 10.6–17.2 ms，帧龄修复有效；整体 58.48，两段链路丢包 747/91 包 7 broken；consumeData 仍 curl=7（socket() 失败），待 9026 |
 | 9024 | 复用活动日志流，分块读取后恢复写入位置；真机 1080P 两局 | 日志读取（退出后）证实；1080P 30 Mbps fresh 55.75/56.03、qwait 5–13 ms，eager-age 不达 58；RTT 中位 33/p90 40，两段丢包尖峰；consumeData 等流中 curl connect 失败 |
 | 9023 | 连接接收及阶段提示，不改呈现 | 主机联测通过，待真机验证 |
@@ -174,3 +176,12 @@
 - 本次链路质量显著变差：20:37:26 gap 747 包、20:39:23 gap 91 包，7 次 reference broken，NACK 1134，RTT 84/261/130 ms，lost 0→2055；两个 5 s 窗 fresh 37.0/35.2 fps，maxGap 550/667 ms。接收 util 62–66%、recvAvg 175–296 µs、无 UI draw stall、input poll max 20.3 ms，SRTP fail=0/resets=0；排除接收饱和与应用停顿，更可能链路/Wi-Fi/边缘丢包。
 - `--` 诊断：`curl=7 osErrno=0 ip= dnsMs=1/33 connMs=0 totalMs=0`；DNS 由 sfdnsres 服务完成，libcurl Curl_socket 失败返回 CURLE_COULDNT_CONNECT 且不设 os_errno、无 IP、0 连接时间，判断为 socket() 创建失败。9026 在串流前暂停日志监听（释放监听 fd/套接字），退出回大厅恢复；同时探针记录 `probeTcpSockets/probeErrno/bsdErrno/bsdRes`。串流中 18080 不可用是预期，日志在回大厅后取。
 - 9026 待真机：若菜单时 consumeData 成功且日志无失败，则 `--` 由套接字预算解决；若仍失败，按 probeErrno（EMFILE/ENFILE/ENOMEM 等）及 bsdErrno/bsdRes 定位是 newlib fd 表还是 bsd 服务缓冲/套接字上限。回退 9025/9024。
+
+
+## 9026 的真机判读（2026-12-29，-- 已恢复）
+
+- 9026 真机 `[LOGHTTP] suspended while streaming` / `resumed after stream`，无 consumeData/Dial/stopGame 失败；玩家确认游玩时长与消耗恢复显示。释放监听套接字解决 `--` 的假设已证实（至少 1 个套接字余量足够）。
+- 同局 1080P profile=3 约 29 Mbps 共 71 draw 窗，全段 fresh 58.34（加权 58.43），broken=9，maxGap 2366566 µs；qwait 14.7–26.8 ms，drop 16→211、empty 16→586、ovf 0。
+- 默认 1020/307/1331（前 42 窗）：fresh 58.47（无丢包前 36 窗 59.44）、recvAvg 加权 215 µs、util 60.1%、RTT 中位 25/p90 43/max 197 ms；21:03:48–21:04:24 gap 3/92/1/1/126/853/259/222，4 低窗（49.6/39.6/49.8/22.8 fps，maxGap 2.37 s），audio plc 19/trim 161。
+- 切到 1581/307/1331（后 28 窗，GPU 307/EMC 1331 不变）：fresh 59.42、无低窗、recvAvg 157.5 µs（按频率比下降）、util 48.2%、RTT 中位 19/p90 28/max 42；仅 1 包 gap。默认频率丢包来自客户端收包余量不足（本地 recvfrom 成本随 CPU），超频消除丢包与玩家观察一致。
+- 下一轮方向：9027 输入固定 5 ms（P2 第一轮）；之后针对 1020 收包余量做接收缓冲/线程隔离单变量，再进入 P3 低延迟 VSync 失败（0xe72）与呈现延迟测量。
