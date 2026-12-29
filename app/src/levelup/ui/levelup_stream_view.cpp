@@ -2194,7 +2194,7 @@ void LevelUpStreamView::showLowBalanceNotice(int64_t remainSeconds) {
     m_lowBalanceTotalSec = remainSeconds;
     m_lowBalanceShownSec = remainSeconds;
     m_lowBalanceShownAt = now;
-    const int64_t visibleSeconds = std::min<int64_t>(60, remainSeconds);
+    const int64_t visibleSeconds = std::min<int64_t>(180, remainSeconds);
     m_lowBalanceHideAt = now + std::chrono::seconds(visibleSeconds);
     m_lowBalanceBPressActive = false;
     if (m_lowBalanceRemainLabel) {
