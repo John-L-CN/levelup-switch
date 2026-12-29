@@ -1708,8 +1708,42 @@ bool RtcSession::start(int timeoutMs, std::string* errOut, const std::atomic<boo
                     if (!impl2->mediaRecvThreadTuned.load(std::memory_order_relaxed) &&
                         !impl2->mediaRecvThreadTuned.exchange(true, std::memory_order_acq_rel)) {
                         const Result prioRc = svcSetThreadPriority(CUR_THREAD_HANDLE, 0x22);
+#ifdef LEVELUP_RX_PROFILE
+                        s32 preferredCore = -1;
+                        u64 affinityMask = 0;
+                        s32 targetCore = -1;
+                        if (R_SUCCEEDED(svcGetThreadCoreMask(&preferredCore, &affinityMask,
+                                                             CUR_THREAD_HANDLE))) {
+                            int ordinal = 1; // Core 1: shared only with light HID polling, isolated from UI/deko3d (core 0) and decode (core 2)
+                            s32 lastAllowed = -1;
+                            for (s32 core = 0; core < 64; ++core) {
+                                if ((affinityMask & (1ULL << core)) == 0) continue;
+                                lastAllowed = core;
+                                if (ordinal == 0) {
+                                    targetCore = core;
+                                    break;
+                                }
+                                ordinal--;
+                            }
+                            if (targetCore < 0) targetCore = lastAllowed;
+                            if (targetCore >= 0) {
+                                const Result pinRc = svcSetThreadCoreMask(
+                                    CUR_THREAD_HANDLE, targetCore,
+                                    static_cast<u32>(1ULL << targetCore));
+                                if (R_FAILED(pinRc)) {
+                                    svcSetThreadCoreMask(CUR_THREAD_HANDLE, targetCore,
+                                                         static_cast<u32>(affinityMask));
+                                }
+                            }
+                        }
+                        logInfo("[RTC] media recv thread priority tuned: prio=0x22 rc=0x" +
+                                std::to_string(static_cast<unsigned>(prioRc)) +
+                                " core=" + std::to_string(targetCore) +
+                                " oldPreferred=" + std::to_string(preferredCore));
+#else
                         logInfo("[RTC] media recv thread priority tuned: prio=0x22 rc=0x" +
                                 std::to_string(static_cast<unsigned>(prioRc)));
+#endif
                     }
 #endif
                     levelup::video::ParsedRtpPacket rtp;
