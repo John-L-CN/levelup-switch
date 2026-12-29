@@ -2,7 +2,9 @@
 
 ## 0. 当前状态速览
 
-- 2026-12-29 首选日志诊断包 9024-live-log，v0.4.9024 / 9091b87，Build ID 29415d15e3d304a3eca42dd0d36e3e7f8f1ba8d3。9023 真机已接收并校验新包，待启动验证。沿用 rx-age-off.flag 和两份密钥，回退 9023。以下为历史记录。
+- 2026-12-29 首选测试包 9025-age-depth3，v0.4.9025 / e7c0b2a，Build ID 5d620482899fe5e2ad282fb6cc67f6aa22c708de，NACP 0.4.9025，8773829 B，NRO SHA-256 37063849207dfdb58f02a27d5943f610c9a1a72e096d9a6520203f04dd2417ec，匹配 ELF eff1fd919ca8a3061a976f54884e57024b088d2dbd68b69451804a63ac482f27。已编译，待真机验证。唯一行为变量：Eager 帧龄跳过仅在队列深度 ≥3 时触发，保留 2 帧队列的 1 帧储备；RX 另加 curl 失败细节日志（code/OS errno/IP/DNS/connect/total）。沿用 rx-age-off.flag 与两份密钥，回退 9024。以下为历史状态。
+
+- 2026-12-29 历史首选 9024-live-log，v0.4.9024 / 9091b87，Build ID 29415d15e3d304a3eca42dd0d36e3e7f8f1ba8d3。9024 真机已取整局日志并完成 1080P 30 Mbps 对照；本轮只作为历史与回退包。以下为历史记录。
 
 - 2026-12-29 首选诊断包 9023-lan-accept，本地 v0.4.9023 / 3eb3e94，Build ID 19f22cc68f29b97fc7591aec4ece8f10b104cc54。已编译，待真机验证。沿用 rx-age-off.flag 和两份密钥，回退 9022。以下为历史状态。
 
@@ -154,3 +156,20 @@
 - 9023 真机已证实能接收 HTTP，匿名 401、带正确密钥 503。排除认证头错误导致 503。二次打开与 fstat 检查均可能返回 503，不能据此区分具体原因，未取得原始日志与 CSV。
 - 本轮只调整日志读取。RX 复用同一读写流，记录快照长度，每次加锁读取至多 8 KiB，恢复末尾位置并解锁才发网络数据。MSYS2 主机联测原文 `Live FILE: 101000 lines, concurrent append, frozen snapshot, Range 206/416 PASS`、`SD writer byte equality PASS`。
 - 保留两份密钥、eager-age 与 rx-age-off.flag，回退 9023。不改串流或手柄。9023 真机在间歇重置后恢复，匿名 GET 401，随后 PUT /update 对 8773829 字节的 9024 返回 201，已证实真机校验落盘，不自动重启。9024 已编译，待真机验证日志读取。读取成功以完整 GET 200、追加后 206 及内容连续为准。尚未验收 5 分钟动态与 15 分钟热稳定。
+
+
+## 2026-12-29 · 9024 真机整局回写与 9025 帧龄储备修复
+
+- 证据持久化（本机，不入 Git/PR/Release）：`E:\AICode\lianzidashi\levelup\handoff-9003\20261229-200748-546913-live-levelup.log`（128136 B，1062 行，SHA-256 6d503febd2667f2ed999664782eb56b3946cce406f204bbd7655dbd42c6b1e2a）；`20261229-200748-546913-live-levelup.log.csv`（46472 B，567 行，SHA-256 470992b425911fc2e4c21a6b45136c7e0870d7e1a87e146bfe9925073aaaf8ae）。BOOT `version=0.4.9024 launchPath=sdmc:/switch/LevelUp-NX-v0.4.9024.nro`；`[RX] pacing mode=eager-age`、`[RX] srtp probe=1 autoReset=1`，无旧 pacing flag 命中；全程 1020/307/1331。
+- 9024 日志通道补记：大厅首次完整 GET 200（3388 B，37 行，内容止于 BOOT/大厅）、`Range: bytes=3388-` 返回 416 `bytes */3388`、随后 TCP 10054；游戏进行中（约 20:04–20:05 设备时间）多次连接被重置，未取得游戏中增量；退出串流回大厅后（约 20:06:53）完整 GET 200 取到含两局的整份日志（内容止于 20:06:31）。因此“复用活动流可读到整局日志”已证实（退出后读取）；游戏中 TCP 重置根因仍未证实。
+- 两局（同一进程 19:54:18 启动，20:06:31 退出；本机 PC 时钟比设备时钟约快 55 s）：
+  - S1 19:54:48 launch `3jvez657`（pkg=53224，720P profile=1，tier=0，华北 Edge 116.136.46.152），首帧 19:54:53.890（2481 ms），19:58:55.386 退出；48 draw 窗，fresh 59.12 fps，broken=0，maxGap 66.7 ms；码率约 2.4–2.6 Mbps。RTT 中位 26 ms（21–35），无 NACK/lost。输入 `poll=15992us`（静止空闲 16 ms）→ 活动时 4996 µs，最大 30003 µs。qwaitUs 6566–14927。
+  - S2 19:59:15 launch `3f36y8jz`（pkg=48681，1080P 准原生 profile=3，tier=1 1.5x，同 Edge），首帧 19:59:20.024（2223 ms），20:06:30.519 退出；85 draw 窗，fresh 55.75 fps（剔除启动段后 78 窗 56.03），broken=6，maxGap 483341 µs（启动缺口）/283396 µs（中途丢包）。码率 26.3–30.0 Mbps（稳态约 29 Mbps）。
+  - S2 呈现：`mode=eager-age`。Perf 13 条 qwaitUs 5.1–12.8 ms（中位 10.2），drop 145→1739、empty 192→1801、pskip 145→1739、ovf 0、hold 0、sz 0–1。pskip≈empty 且每 5 s 增约 20 帧：阈值 16667 µs 在队列深度 2 时几乎恒真，等于每次都丢掉 1 帧储备，导致下个绘制窗 underflow，fresh 掉到 56，低于 58。与 9018 capped 的 56.01 同级；9016 1 帧储备同条件为 58.45。
+  - S2 网络/RTT：稳态（20:00 后，排除 20:03:40–57 丢包窗）74 个 RTC 样本中位 33 ms，p90 40 ms，max 47 ms，min 23 ms，stdev 5.4 ms；recvAvgUs 173–257（多数 176–194），util≈58–62%（2.85–3.1 s/5 s），稳态 NACK=0。两段丢包：19:59:39 gap 1+193 pkts、RTT 247 ms、NACK 186、recvMax 60.9 ms、echoMax 247 ms（draw 46.25 fps，maxGap 483 ms）；20:03:45 gap 8 与 20:03:51 gap 9、RTT 89 ms、NACK +40、recvMax 111 ms、UI draw stall 69 ms、同窗 input poll max 71433 µs（draw 53.0/54.7 fps，maxGap 283 ms）；20:04:52 FU-A frame dropped 后 IDR 恢复。SRTP 全程 fail=0/rtcpFail=0/resets=0。
+  - S2 音频：aud dec 2863→41853，drop=0，plc 2→4，trim 28→42，lat=40 ms（plc/trim 仅在中途丢包窗 +2/+14）。
+  - S2 手柄：pad(count=1 id=1) changes 2→182、pressedPkts 2→94；帧率与输入无回退。
+  - “游戏内菜单时长/消耗显示 --”：日志确认每次 `[StreamView] consumeData failed: Couldn't connect to server`（19:59:49.777、20:06:27.410），同时 `[Dial] fetch dialpoints failed`、退出时 `stopGame failed: Couldn't connect to server (kept pending marker)` 与 `union release failed: ... Couldn't connect to server`。api_client 解析/构造与 9016 相同（本轮未改），9016 日志也有流中 Dial/Updater connect 失败，9011 有 consumeData resolve 失败；故非 9024 呈现或 UI 新改动引入，根因是串流期间 app 内 HTTPS/TCP 连接失败，具体 errno 未证实。9025 在 RX 中为 curl 失败附加 `[curl= osErrno= ip= dnsMs= connMs= totalMs=]`，不改请求行为。
+- 9025 唯一行为改动：`av_pacing.hpp` `dropAged` 由 `depth >= 2` 改为 `depth >= 3`（阈值仍 16667 µs）。主机原文 `test_rx_9017: ALL PASSED`、`test_rx_9022` 退出 0（`RUN2OK`）。`python build/check_elf.py ON` 原文 `Build ID 5d620482899fe5e2ad282fb6cc67f6aa22c708de NACP b'0.4.9025'`、`LogHttp symbols OK, wrappers clean 3`；OFF `Build ID 2b592502b3f40406c7d13b9d667cfc8306a55aa2 NACP b'0.4.25'`、无 LogHttp/lan_update 符号、wrappers clean 2；与 NRO 头一致，ON 独有 osErrno/dnsMs 字符串、OFF 无。NRO 8773829 B。分支 `feat/rx-9025-age-depth3`，本地 tag v0.4.9025（e7c0b2a，基线 fbe8296），沿用 Switch-log 的 build/deps/switch 与 switch-ffmpeg-min。未推送远端 tag/OTA、未动正式版本。
+- 判定：`eager-age` 的“降 qwait 且不损害 fresh”已证伪（9024 真机 56.0 vs 目标 58，qwait 5–13 ms）；`dropAged` 深度 2 消耗储备是直接机制。9025 待真机验证：期望 fresh 回到 58+，qwait 约 8–17 ms，pskip/empty 增速下降到仅深积压时；同时取得 consumeData 失败 errno 细节以定位 --。回退 9024。未达 5 分钟动态与 15 分钟热稳定，不提前宣布修复。
+- 9025 包路径 `Switch/dist/rx-test/9025-age-depth3/LevelUp-NX-v0.4.9025.nro`，符号 `symbols-v0.4.9025/Moonlight.elf`。可直接 `python -B tools/push_switch_update.py 192.168.1.50 <绝对路径>`，201 后由用户从 `/switch/` 手动启动 9025；保留 9024 作为回退。
