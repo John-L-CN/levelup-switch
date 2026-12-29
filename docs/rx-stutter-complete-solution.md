@@ -64,6 +64,9 @@
 | 9030 平坦默认 1020 仍有足够收包余量 | 已证伪（9030 真机全程 1020） | recvfrom 占窗中位 72.5%、p90 86.1%、max 97.0%，recvAvg 228 µs；打开插件控制菜单/叠加层时单核 90% 且严重卡顿，1020 无余量 |
 | 9030 心跳 RTT 尖峰由 CPU 饱和引起 | 已证伪（本次） | 尖峰 339/154/194/160/159/101/258 ms 均与 reference broken gap（10/84/71/17/13 包）同窗，PLI/NACK 同步激增；非风暴窗 RTT 22–51 ms、nackCalls 中位 0；9029 切 1581 后 gap 288 时同样 317 ms |
 | 9030 2 图造成明显整体掉帧 | 部分成立（干净窗略降，大掉帧来自链路） | 整体 fresh 56.60 主要来自两段链路风暴窗（29.1/38.0 fps）；clean 窗 33 个均值 58.59（9029 59.44、9028 59.35），7/33 <58；broken=16 由 gap 引起 |
+| 720p 准原生 3 局流媒体侧稳定 | 已证实（9031 真机） | 720p 三局：fresh 59.82/59.53/59.94，RTT 17–25 ms，recvAvg 164–222 µs，util 中位 11.8–23.8%/max 46.1%，仅 3 次单包 gap 各造成 0.2–0.3 s IDR 恢复窗 |
+| 如龙0 CG 撕裂/抖动由流媒体侧丢帧或收包饱和导致 | 已证伪（对应当局日志） | 720p 如龙0 30 窗 fresh 59.82（min 57.20 仅 gap1 恢复窗）、RTT 17–23 ms、util 23.8%、qwait 15.9–17.6 ms、workEma 50 µs、audio plc=1/trim=7；CG 时段无 broken 聚集/低窗，更像游戏 CG 帧节奏或 2 图呈现差异（可用 rx-swap3.flag A/B） |
+| 9031 1080p 准原生一局仍受链路单次 gap 影响 | 已证实 | S1 1080P 25 窗 fresh 58.57，22:42:55 gap 14 包 → 单窗 51.63 fps/maxGap 716.7 ms，broken=1；RTT 中位 25/max 196，util 中位 70.4%/max 87.3%；其后恢复稳定 |
 | 9021 在本次设备上可直接读取 | 已证伪（仅本次尝试） | 有线直连 TCP 拒绝，未获得 HTTP 响应，尚无法区分密钥、监听初始化、运行版本及网络原因 |
 | 9021 取日志对串流无影响 | 未证实 | 需同包比较无密钥、启动后空闲、每两秒增量读取三种状态 |
 | Switch 比安卓慢的主因是解码后排队 | 未证实 | 历史 9017 的 9 个 qwaitUs 平滑采样中位数为 31.38 ms；9024 已把 qwait 降到 5–13 ms 仍缺双端按键到上屏测量 |
@@ -104,7 +107,8 @@
 | 版本 | 分支及实验 | 状态 |
 |---|---|---|
 | 9029 | RX：首包时把 libdatachannel 媒体线程固定 core1（prio 0x22）；日志 core/oldPreferred | 2026-12-29 22:08 用户误启动 9029 实测：`core=1 oldPreferred=-1` 确认 RX 分支运行；默认 1020 RTT 中位 46/p90 63/max 346、recvAvg 241 µs、util 79.4%；同局 1581 RTT 常规 31–41、recvAvg 159 µs、util 52%；链路风暴切频后仍 gap 288。该 pin 与 libjuice 既有 core1 固定重复，基本无新行为 |
-| 9031 | UI：设置页画质下方 + 1080p 准原生确认弹窗提示默认 1020 建议 CPU 超频 1580 MHz；串流同 9030 | 已编译并落盘 SD（PUT 201），待真机验证提示显示；回退 9030/9028 |
+| 9032 | 低余额续费通知横幅显示 1 分钟→3 分钟；其余同 9031 | 已编译并落盘 SD（PUT 201），待真机验证横幅时长；回退 9031/9030 |
+| 9031 | UI：设置页画质下方 + 1080p 准原生确认弹窗提示默认 1020 建议 CPU 超频 1580 MHz；串流同 9030 | 真机（22:41–22:53）：BOOT 0.4.9031 + `[Swap] images=2`；4 局：1080p准原生 fresh 58.57（1 次 gap14 单窗 51.63），720p 三局 59.82/59.53/59.94、RTT 17–25 ms、util 11.8–23.8%，用户满意；CG 撕裂在流媒体侧无对应异常 |
 | 9030 | RX：Deko3D swapchain 默认 2 图（rx-swap3.flag 回3）；日志 [Swap] images | 真机（22:25–22:30，全程 1020，华北 Edge）：`[Swap] images=2` 生效；用户按键跟手明显改善；clean 窗 fresh 58.59、整体 56.60（含风暴窗）、broken 16；recvfrom 占窗中位 72.5%/max 97%；RTT 中位 36/p90 101/max 339（尖峰与 gap 同窗），nackCalls 中位 0（链路干净） |
 | 9029 | RX：首包时把 libdatachannel 媒体线程固定 core1（prio 0x22）；日志 core/oldPreferred | 已合并 PR #61；用户新局仍在 9028 进程（BOOT 0.4.9028），未取得真机数据；libjuice 已由 SWITCH-RX-SCHED 固定 core1，该 pin 重复 |
 | 9028 | 串流活跃输入 2 ms；RX [Draw] 追加 workEmaUs/workMaxUs | 真机同局：poll 1989 µs 生效；1581 段 util 52.8%/RTT 32；1020 风暴 util 89.7–95.1%/RTT 215–259/maxPollGap 139.5/30 broken；workEmaUs 43–78 µs |
@@ -243,3 +247,11 @@
 - 收包/RTT：recvAvg 228 µs、util 中位 72.5%/p90 86.1%/max 97.0%、recvMax 中位 14.6 ms、hbSendUs 中位 2.96/max 17.5 ms；RTC 心跳 RTT 中位 36/p90 101/max 339（非风暴 22–51 ms、48/58 ≤60 ms）；nackCalls 中位 0（仅风暴窗 70/5s，总 NACK 3469）。尖峰均由 gap/reference broken 触发，非 CPU 饱和；issue“超频=无丢包”仍不成立。
 - 用户观察：打开插件控制菜单严重卡顿、CPU 7/16/4/90%（某核 90% 与 recvfrom 72.5–97% 吻合）；按键跟手明显改善（2 图省一帧显示队列延迟）。
 - 9031：仅 UI 改动，设置页画质下方与 1080p 准原生确认弹窗加入提示「默认 1020 MHz 可能出现按键延迟/RTT 波动，极致跟手建议 sys-clk CPU 1580 MHz」；串流同 9030（RX 2 图 + rx-swap3.flag）。ON Build ID dcb3bbdd…、NACP 0.4.9031、NRO SHA-256 ee959bdc…、wrappers clean 3；OFF Build ID 89643846…、NACP 0.4.25、NRO SHA-256 674a57a0…、无 LogHttp/lan_update/[Swap] 字符串、wrappers clean 2；两边均含提示文字。已 LAN PUT 201，包 dist/rx-test/9031-cpu-hint。
+
+
+## 9031 真机回写与 9032 续费通知时长（2026-12-29）
+
+- 日志 20261229-225440-live-levelup.log（161784 B，1429 行，SHA-256 95f17a7d…；CSV 42391 B，SHA-256 649a8449…）BOOT `0.4.9031`、`[Swap] images=2`（22:41:48）；无 consumeData/Dial/stopGame 失败。
+- 四局：S1 1080P准原生（`3f36y8jz`，2m14s）25 窗 fresh 58.57、broken1（22:42:55 gap14→单窗 51.63/maxGap 716.7 ms）、RTT 中位 25/max 196、util 70.4%/max 87.3%；S2 720P准原生（`3f36y8jz`，2m36s）30 窗 fresh 59.82（min 57.20 单 gap1 恢复）、RTT 17–23、recvAvg 164、util 23.8%、audio plc1/trim7；S3 720P同游戏 53 s 9 窗 fresh 59.53（首窗启动 56.11/335 ms）、broken2；S4 720P 另一游戏 `kkqeveus` 4m50s 57 窗 fresh 59.94（min 58.61）、RTT 中位 18/p90 24/max 87、util 11.8%、audio drop0/plc0。720p 负载收包余量充足；链路单包 gap 仅造成孤立 0.2–0.3 s IDR 恢复窗。
+- 如龙0 CG 撕裂：S2 流媒体侧全程 60 fps（每 5 s 300–301 新帧），CG 时段无 broken 聚集/解码异常/网络低窗，用户其他游戏 720p 59.94 fps 正常 → 更像游戏 CG 自身帧节奏/服务端编码呈现，若持续可在 9032 上用 `rx-swap3.flag` 同包回 3 图排除显示队列因素。
+- 9032：`showLowBalanceNotice()` `visibleSeconds` 由 `min(60, remainSeconds)` 改 `min(180, remainSeconds)`（低余额续费横幅最长 3 分钟，剩余不足 3 分钟按实际时间）。ON Build ID 63cada51…、NACP 0.4.9032、NRO SHA-256 e2e8a1b6…、ELF b9862c25…、wrappers clean 3；OFF Build ID 508366b2…、NACP 0.4.25、NRO SHA-256 214963b0…、wrappers clean 2；已 LAN PUT 201，包 dist/rx-test/9032-balance-3min。
