@@ -524,8 +524,13 @@ namespace {
 
 std::atomic<int> g_sessionRumbleActive{0};
 std::atomic<int> g_sessionOverlayOpen{0};
+std::atomic<bool> g_uiDualPadAuto{true};
 
 } // namespace
+
+void setUiDualPadAuto(bool enabled) {
+    g_uiDualPadAuto.store(enabled);
+}
 
 #if defined(__SWITCH__) && !defined(LEVELUP_HOST_TEST)
 namespace {
@@ -584,6 +589,17 @@ u32 resolveWirelessUiStyleTag(u32 styleSet) {
 void sendToActiveUiControllers(const HidVibrationValue& val) {
     auto& cache = g_guardState.uiPads;
     const HidVibrationValue vals[2] = {val, val};
+    const HidVibrationValue zeros[2] = {zeroVibrationValue(), zeroVibrationValue()};
+    static constexpr HidNpadIdType kWirelessIds[4] = {
+        HidNpadIdType_No1, HidNpadIdType_No2, HidNpadIdType_No3, HidNpadIdType_No4
+    };
+    u32 tags[4]{};
+    unsigned connected = 0;
+    for (int i = 0; i < 4; ++i) {
+        tags[i] = resolveWirelessUiStyleTag(hidGetNpadStyleSet(kWirelessIds[i]));
+        if (tags[i]) connected |= 1u << i;
+    }
+    const auto targets = uiRumbleTargets(g_uiDualPadAuto.load(), connected);
 
     const u32 hhStyle = hidGetNpadStyleSet(HidNpadIdType_Handheld);
     const u32 desiredHhTag = (hhStyle & HidNpadStyleTag_NpadHandheld) ? HidNpadStyleTag_NpadHandheld : 0;
@@ -595,14 +611,11 @@ void sendToActiveUiControllers(const HidVibrationValue& val) {
         cache.handheldTag = desiredHhTag;
     }
     if (cache.handheldTag != 0) {
-        hidSendVibrationValues(cache.handheldHandles, vals, 2);
+        hidSendVibrationValues(cache.handheldHandles, targets.handheld ? vals : zeros, 2);
     }
 
-    static constexpr HidNpadIdType kWirelessIds[4] = {
-        HidNpadIdType_No1, HidNpadIdType_No2, HidNpadIdType_No3, HidNpadIdType_No4
-    };
     for (int i = 0; i < 4; ++i) {
-        const u32 desiredTag = resolveWirelessUiStyleTag(hidGetNpadStyleSet(kWirelessIds[i]));
+        const u32 desiredTag = tags[i];
         if (desiredTag != cache.wirelessTags[i]) {
             if (desiredTag != 0) {
                 const s32 count = (desiredTag == HidNpadStyleTag_NpadJoyLeft ||
@@ -619,7 +632,8 @@ void sendToActiveUiControllers(const HidVibrationValue& val) {
                                cache.wirelessTags[i] == HidNpadStyleTag_NpadJoyRight)
                                   ? 1
                                   : 2;
-            hidSendVibrationValues(cache.wirelessHandles[i], vals, count);
+            const bool selected = (targets.wirelessMask & (1u << i)) != 0;
+            hidSendVibrationValues(cache.wirelessHandles[i], selected ? vals : zeros, count);
         }
     }
 }

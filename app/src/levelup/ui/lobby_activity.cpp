@@ -439,6 +439,7 @@ LevelUpLobbyActivity::~LevelUpLobbyActivity() {
 brls::View* LevelUpLobbyActivity::createContentView() {
     m_store.ensureDirectories();
     m_cfg = m_store.loadConfig();
+    input::setUiDualPadAuto(m_cfg.dualPadAuto);
     levelup::feedback::applyConfig(
         m_cfg.uiSoundEnabled, m_cfg.uiHapticEnabled, m_cfg.rumbleEnabled, m_cfg.rumbleStrength);
     brls::Application::setSwapInputKeys(isUiXboxAbxy(m_cfg.abxyLayoutMode));
@@ -2477,6 +2478,7 @@ void LevelUpLobbyActivity::launchGame(const GameEntry& game) {
         m_store,
         [this](const AppConfig& updated) {
             m_cfg = updated;
+            input::setUiDualPadAuto(m_cfg.dualPadAuto);
             levelup::feedback::applyConfig(
                 m_cfg.uiSoundEnabled, m_cfg.uiHapticEnabled, m_cfg.rumbleEnabled, m_cfg.rumbleStrength);
         });
