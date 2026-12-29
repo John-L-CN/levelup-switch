@@ -11,6 +11,7 @@
 //   * GET snapshots the active log stream without reopening the SD file.
 #include "log_http.hpp"
 #include "lan_update.hpp"
+#include "levelup/log.hpp"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -780,7 +781,14 @@ int createListener(const char*& stage) {
 
 // --------------------------------------------------------------- LogHttp
 
-LogHttp::~LogHttp() { stop(); }
+namespace {
+LogHttp* g_controlInstance = nullptr;
+}
+
+LogHttp::~LogHttp() {
+    stop();
+    if (g_controlInstance == this) g_controlInstance = nullptr;
+}
 
 #ifdef LEVELUP_RX_PROFILE
 const char* LogHttp::takeFailure() {
@@ -821,8 +829,39 @@ bool LogHttp::start(FILE* log, const char* keyPath) {
         return false;
     }
     started_ = true;
+    suspended_ = false;
+    resumeLog_ = log;
+    keyPath_ = keyPath ? keyPath : "";
+    g_controlInstance = this;
     status_ = "listening :18080";
     return true;
+}
+
+void LogHttp::suspendForStream() {
+    if (!started_ || suspended_) return;
+    stop();
+    suspended_ = true;
+    logInfo("[LOGHTTP] suspended while streaming");
+}
+
+bool LogHttp::resumeAfterStream() {
+    if (!suspended_) return started_;
+    suspended_ = false;
+    const bool ok = start(resumeLog_, keyPath_.c_str());
+    if (ok) {
+        logInfo("[LOGHTTP] resumed after stream");
+    } else {
+        logWarn("[LOGHTTP] resume failed: " + std::string(status_));
+    }
+    return ok;
+}
+
+void suspendLogHttpForStream() {
+    if (g_controlInstance) g_controlInstance->suspendForStream();
+}
+
+void resumeLogHttpAfterStream() {
+    if (g_controlInstance) g_controlInstance->resumeAfterStream();
 }
 
 void LogHttp::stop() {

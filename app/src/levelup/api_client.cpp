@@ -10,6 +10,14 @@
 #include <optional>
 #include <vector>
 
+#if defined(__SWITCH__)
+#include <errno.h>
+#include <switch.h>
+#include <switch/services/bsd.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
+
 #ifndef LEVELUP_NO_CURL
 #include <curl/curl.h>
 #endif
@@ -191,6 +199,10 @@ bool performCurlRequest(const std::string& url,
         curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
         curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L);
     }
+#ifdef LEVELUP_RX_PROFILE
+    char curlErrorBuf[CURL_ERROR_SIZE] = {0};
+    curl_easy_setopt(curl, CURLOPT_ERRORBUFFER, curlErrorBuf);
+#endif
 
     outCurlCode = curl_easy_perform(curl);
     outHttpCode = 0;
@@ -216,7 +228,38 @@ bool performCurlRequest(const std::string& url,
                    " ip=" + (primaryIp ? std::string(primaryIp) : std::string("-")) +
                    " dnsMs=" + std::to_string(static_cast<long>(nameLookupSec * 1000.0)) +
                    " connMs=" + std::to_string(static_cast<long>(connectSec * 1000.0)) +
-                   " totalMs=" + std::to_string(static_cast<long>(totalSec * 1000.0)) + "]";
+                   " totalMs=" + std::to_string(static_cast<long>(totalSec * 1000.0));
+        if (curlErrorBuf[0] != '\0') {
+            message += " msg=" + std::string(curlErrorBuf);
+        }
+#if defined(__SWITCH__)
+        int probeFds[8];
+        int probeOpen = 0;
+        int probeErrno = 0;
+        int probeBsdErrno = 0;
+        long long probeBsdResult = 0;
+        for (int i = 0; i < 8; ++i) {
+            errno = 0;
+            const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+            if (fd < 0) {
+                probeErrno = errno;
+                probeBsdErrno = g_bsdErrno;
+                probeBsdResult = static_cast<long long>(g_bsdResult);
+                break;
+            }
+            probeFds[probeOpen++] = fd;
+        }
+        for (int i = 0; i < probeOpen; ++i) {
+            ::close(probeFds[i]);
+        }
+        message += " probeTcpSockets=" + std::to_string(probeOpen);
+        if (probeOpen < 8) {
+            message += " probeErrno=" + std::to_string(probeErrno) +
+                       " bsdErrno=" + std::to_string(probeBsdErrno) +
+                       " bsdRes=" + std::to_string(probeBsdResult);
+        }
+#endif
+        message += "]";
 #endif
         *errOut = std::move(message);
     }

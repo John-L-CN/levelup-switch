@@ -39,6 +39,11 @@ public:
     // Stops the server and joins the worker thread.  Idempotent.
     void stop();
 
+    // Frees the listening socket while a stream owns the client's limited
+    // socket buffers, then restores the same listener afterwards.
+    void suspendForStream();
+    bool resumeAfterStream();
+
     bool running() const { return running_.load(std::memory_order_acquire); }
 #ifdef LEVELUP_RX_PROFILE
     const char* takeFailure();
@@ -56,6 +61,12 @@ private:
     char key_[kKeyLen + 1] = {0};  // normalized lowercase hex, never logged
     std::atomic<bool> running_{false};
     bool started_ = false;         // touched by the control thread only
+    bool suspended_ = false;
+    FILE* resumeLog_ = nullptr;
+    std::string keyPath_;
 };
+
+void suspendLogHttpForStream();
+void resumeLogHttpAfterStream();
 
 }  // namespace levelup
