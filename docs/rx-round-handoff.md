@@ -2,7 +2,9 @@
 
 ## 0. 当前状态速览
 
-- 2026-12-29 首选测试包 9025-age-depth3，v0.4.9025 / e7c0b2a，Build ID 5d620482899fe5e2ad282fb6cc67f6aa22c708de，NACP 0.4.9025，8773829 B，NRO SHA-256 37063849207dfdb58f02a27d5943f610c9a1a72e096d9a6520203f04dd2417ec，匹配 ELF eff1fd919ca8a3061a976f54884e57024b088d2dbd68b69451804a63ac482f27。已编译，待真机验证。唯一行为变量：Eager 帧龄跳过仅在队列深度 ≥3 时触发，保留 2 帧队列的 1 帧储备；RX 另加 curl 失败细节日志（code/OS errno/IP/DNS/connect/total）。沿用 rx-age-off.flag 与两份密钥，回退 9024。以下为历史状态。
+- 2026-12-29 首选测试包 9026-socket-budget，v0.4.9026 / 993daf8，Build ID b29fc255a31a6e0ebb9bf8d89a5f2be754125b4e，NACP 0.4.9026，8782021 B，NRO SHA-256 2de6dd590df50fc08ff231b52b17189ba776755db65af2d83bbfc42c28f96bff，匹配 ELF 0045db71ac665f5361dfd3da2cdc821bb1d7bdd61ad493c8f682227c452cd3ba。已编译，待真机验证。行为变量：串流期间暂停 LAN 日志监听（退出回大厅恢复）以释放套接字；RX curl 失败新增 error buffer 与 8 个 TCP socket 探针（errno/bsdErrno/bsdRes）。沿用两份密钥与 rx-age-off.flag，回退 9025 或 9024。以下为历史状态。
+
+- 2026-12-29 历史首选 9025-age-depth3，v0.4.9025 / e7c0b2a，Build ID 5d620482899fe5e2ad282fb6cc67f6aa22c708de。9025 真机已测：1080P 30 Mbps 干净窗 fresh 59.32、qwait 10.6–17.2 ms，帧龄 depth≥3 有效；本次链路丢包重（gap 747/91 包，7 broken），且 consumeData 仍 curl=7 socket 失败（见 9025 回写）。以下为历史状态。
 
 - 2026-12-29 历史首选 9024-live-log，v0.4.9024 / 9091b87，Build ID 29415d15e3d304a3eca42dd0d36e3e7f8f1ba8d3。9024 真机已取整局日志并完成 1080P 30 Mbps 对照；本轮只作为历史与回退包。以下为历史记录。
 
@@ -173,3 +175,17 @@
 - 9025 唯一行为改动：`av_pacing.hpp` `dropAged` 由 `depth >= 2` 改为 `depth >= 3`（阈值仍 16667 µs）。主机原文 `test_rx_9017: ALL PASSED`、`test_rx_9022` 退出 0（`RUN2OK`）。`python build/check_elf.py ON` 原文 `Build ID 5d620482899fe5e2ad282fb6cc67f6aa22c708de NACP b'0.4.9025'`、`LogHttp symbols OK, wrappers clean 3`；OFF `Build ID 2b592502b3f40406c7d13b9d667cfc8306a55aa2 NACP b'0.4.25'`、无 LogHttp/lan_update 符号、wrappers clean 2；与 NRO 头一致，ON 独有 osErrno/dnsMs 字符串、OFF 无。NRO 8773829 B。分支 `feat/rx-9025-age-depth3`，本地 tag v0.4.9025（e7c0b2a，基线 fbe8296），沿用 Switch-log 的 build/deps/switch 与 switch-ffmpeg-min。未推送远端 tag/OTA、未动正式版本。
 - 判定：`eager-age` 的“降 qwait 且不损害 fresh”已证伪（9024 真机 56.0 vs 目标 58，qwait 5–13 ms）；`dropAged` 深度 2 消耗储备是直接机制。9025 待真机验证：期望 fresh 回到 58+，qwait 约 8–17 ms，pskip/empty 增速下降到仅深积压时；同时取得 consumeData 失败 errno 细节以定位 --。回退 9024。未达 5 分钟动态与 15 分钟热稳定，不提前宣布修复。
 - 9025 包路径 `Switch/dist/rx-test/9025-age-depth3/LevelUp-NX-v0.4.9025.nro`，符号 `symbols-v0.4.9025/Moonlight.elf`。可直接 `python -B tools/push_switch_update.py 192.168.1.50 <绝对路径>`，201 后由用户从 `/switch/` 手动启动 9025；保留 9024 作为回退。
+
+
+## 2026-12-29 · 9025 真机回写与 9026 套接字预算修复
+
+- 证据（本机，不入 Git/PR/Release）：`E:\AICode\lianzidashi\levelup\handoff-9003\20261229-204229-983432-live-levelup.log`（66242 B，561 行，SHA-256 fa5973392861933212694501e327ba1525cdc5c38db8fa1d0dcfc2ee87ff91b4）；同名 `.csv`（22299 B，269 行，SHA-256 d2d750b30c2ce119a86d41ae5eb91be0797433a2160f05c57cf67c53694381b4）。BOOT `version=0.4.9025`，`[RX] pacing mode=eager-age`、srtp probe=1 autoReset=1，全程 1020/307/1331。
+- 单局 20:36:19–20:41:38（约 5 分 20 秒），1080P 准原生 profile=3、tier=1、pkg=48681、华北 Edge 116.136.46.153，约 29 Mbps；62 draw 窗，broken=7，fresh 58.48（全段）/59.32（剔除 2 个丢包窗，60 窗），maxGap 1116673 µs。
+- 呈现：qwaitUs 10.6–17.2 ms（早期 12.6/18.2/31.4），drop 28→227、empty 29→470、ovf 0→12、pskip 28→215、hold=0——depth≥3 后 2 帧队列不再砍储备，pskip/empty 增速远低于 9024。两个丢包窗 20:37:29 fresh 37.0 fps/maxGap 550 ms、20:39:24 fresh 35.2 fps/maxGap 667 ms；其余窗 55–60。
+- 网络/RTT：稳态 RTT 中位 23 ms、p90 36 ms、min 17、max 84（63 样本）；尖峰 84 ms（20:39:05）、261 ms（20:39:25）、130 ms（20:41:01）。两段重丢包：20:37:25 gap1、20:37:26 gap1、20:37:26.883 gap 747 包（lost 0→721、NACK 62、echoMax 299 ms）；20:39:02 gap1、20:39:17 gap2、20:39:21 gap1、20:39:23.935 gap 91 包（lost→2055、NACK 1134、recvMax 35.4 ms、echoMax 868 ms）。另有 20:39:05/20:39:20 小 gap 1–2 包。接收 recvAvg 175–296 µs（多数 190–240）、util≈62–66%（3.1–3.3 s/5 s），无 UI draw stall，input poll 4.99 ms（单窗 max 20.3 ms）→ 未饱和、非 SRTP（fail=0/resets=0），本次丢包更可能在链路/Wi-Fi/边缘。
+- 音频：drop=0，plc 0→15、trim 0→140、lat=40 ms；与 20:37/20:39 丢包同步上升。手柄 changes 2→?（日志显示 pkts 143→5672），输入正常。
+- “菜单时长/消耗 --”仍复现：`consumeData failed: Couldn't connect to server [curl=7 osErrno=0 ip= dnsMs=1 connMs=0 totalMs=0]`（20:36:31）、`[curl=7 osErrno=0 ip= dnsMs=33 connMs=0 totalMs=33]`（20:41:36）；`Dial`、`stopGame` 同样失败。结合 libcurl 7.69 `Curl_socket` 失败路径不写 os_errno、DNS 走 sfdnsres 服务成功（dnsMs 1/33）、TCP connect 耗时 0 且无 primary IP：确认为 `socket()` 创建失败，疑串流期 bsd 套接字/缓冲预算被现有监听与串流套接字占满；具体 errno 待 9026 探针。
+- 9026 行为改动：`LogHttp` 在 `startSession()` 前暂停（关闭监听并释放 fd/bsd 套接字），`exitStream()` 完全释放 RTC 后恢复监听；大厅日志读取不受影响，串流中 18080 主动关闭。RX 诊断：curl `CURLOPT_ERRORBUFFER` + 出错时创建/关闭最多 8 个 AF_INET SOCK_STREAM 探针并记录 `probeErrno/bsdErrno/bsdRes`。未改帧率策略、输入、接收或 OFF 行为。
+- 9026 指纹：分支 `fix/rx-9026-socket-budget`，本地 tag v0.4.9026 / 993daf8（基线 ad25c9a），ON Build ID b29fc255a31a6e0ebb9bf8d89a5f2be754125b4e、NACP 0.4.9026、NRO 8782021 B、SHA-256 2de6dd59…、ELF 0045db71…；OFF Build ID 97e4db59fa08b68f9f1e9f520b6ccf6902c6a7c2、NACP 0.4.25、无 LogHttp/lan_update 符号、wrappers clean 2；ON 独有 probeTcpSockets/probeErrno/suspended while streaming 字符串，OFF 无；`build/check_elf.py ON` 输出 `LogHttp symbols OK, wrappers clean 3`。
+- 判定：9025 的 depth≥3 修复已验证有效（干净窗 fresh 59.32 vs 9024 56.03，qwait 约 10–17 ms）；但本次链路丢包造成 7 broken 与 1.12 s 最长间隔，整体未达验收。9026 待真机验证 `--` 是否随监听释放恢复，并观察探针；若仍失败，按 probeErrno/bsdErrno 判断 newlib fd 还是 bsd 缓冲/套接字上限。回退 9025/9024。
+- 包路径 `Switch/dist/rx-test/9026-socket-budget/LevelUp-NX-v0.4.9026.nro`，符号 `symbols-v0.4.9026/Moonlight.elf`。串流中用 PC 访问 18080 会连接被拒，属预期；退出串流回大厅恢复监听后再取整局日志。未验收 5 分钟动态与 15 分钟热稳定。

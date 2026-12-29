@@ -4,6 +4,9 @@
 #include "levelup/crypto_util.hpp"
 #include "levelup/exit_guard.hpp"
 #include "levelup/log.hpp"
+#if defined(__SWITCH__) && defined(LEVELUP_RX_PROFILE)
+#include "levelup/log_http.hpp"
+#endif
 #include "levelup/rumble_switch.hpp"
 #include "levelup/ui/image_utils.hpp"
 #include "levelup/ui/lobby_theme.hpp"
@@ -739,6 +742,9 @@ void LevelUpStreamView::startSession() {
 
 #ifdef LEVELUP_RX_PROFILE
     m_drawWindow = {};
+#endif
+#if defined(__SWITCH__) && defined(LEVELUP_RX_PROFILE)
+    levelup::suspendLogHttpForStream();
 #endif
     m_orchestrator.start(lcfg);
 }
@@ -2690,6 +2696,10 @@ void LevelUpStreamView::exitStream() {
         m_renderer.reset();
     }
     AVFrameHolder::instance().cleanup();
+#endif
+
+#if defined(__SWITCH__) && defined(LEVELUP_RX_PROFILE)
+    levelup::resumeLogHttpAfterStream();
 #endif
 
     logInfo("[StreamView] exitStream: popping StreamActivity");
