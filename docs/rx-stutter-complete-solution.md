@@ -60,6 +60,10 @@
 | 9029 真机默认 1020 心跳 RTT 常态 30–63 ms、1581 常态 31–41 ms | 已证实（2026-12-29 同局同链路） | 9029 误启动日志：1020 48 样本中位 46/p90 63/max 346（切频前风暴起 105–346）；1581 常规 10 样本 31–41 中位 34，仅 22:13:20 链路风暴 gap 288 时 317 |
 | 1020 心跳 RTT 抬升来自 libjuice 收包线程接近饱和 | 已证实（相关性，2026-12-29 同局） | 同局 1020→1581：recvAvg 241→159 µs（0.66 倍≈频率比）、recvfrom 占窗中位 79.4%→52.0%、hbSendUs max 15.5→2.5 ms（除切频首窗）、nackUs 260.6→197.9 ms/5 s；CPU 频率直接缩放逐包 recvfrom 墙钟并放大排队延迟 |
 | 超频可消除链路丢包风暴 | 已证伪（9029 同局） | 切频前 22:12:32–22:13:00 连续 reference broken（gap 4/1/1/15/8/25/24/98，NACK 5 s 增量最高 927）；切 1581 后 22:13:19.950 仍 gap 288（PLI 20→24、NACK 增量 430） |
+| 9030 2 图交换链改善按键跟手 | 已证实（主观 + 机制一致；代价见下） | 用户 9030 真机反馈“按键跟手了很多”；2 图把显示队列提前量从 2 帧压到 1 帧，约省一帧（~16 ms）等待；clean 窗 fresh 58.59（9029 3 图 59.44），帧节奏代价约 -0.85 fps |
+| 9030 平坦默认 1020 仍有足够收包余量 | 已证伪（9030 真机全程 1020） | recvfrom 占窗中位 72.5%、p90 86.1%、max 97.0%，recvAvg 228 µs；打开插件控制菜单/叠加层时单核 90% 且严重卡顿，1020 无余量 |
+| 9030 心跳 RTT 尖峰由 CPU 饱和引起 | 已证伪（本次） | 尖峰 339/154/194/160/159/101/258 ms 均与 reference broken gap（10/84/71/17/13 包）同窗，PLI/NACK 同步激增；非风暴窗 RTT 22–51 ms、nackCalls 中位 0；9029 切 1581 后 gap 288 时同样 317 ms |
+| 9030 2 图造成明显整体掉帧 | 部分成立（干净窗略降，大掉帧来自链路） | 整体 fresh 56.60 主要来自两段链路风暴窗（29.1/38.0 fps）；clean 窗 33 个均值 58.59（9029 59.44、9028 59.35），7/33 <58；broken=16 由 gap 引起 |
 | 9021 在本次设备上可直接读取 | 已证伪（仅本次尝试） | 有线直连 TCP 拒绝，未获得 HTTP 响应，尚无法区分密钥、监听初始化、运行版本及网络原因 |
 | 9021 取日志对串流无影响 | 未证实 | 需同包比较无密钥、启动后空闲、每两秒增量读取三种状态 |
 | Switch 比安卓慢的主因是解码后排队 | 未证实 | 历史 9017 的 9 个 qwaitUs 平滑采样中位数为 31.38 ms；9024 已把 qwait 降到 5–13 ms 仍缺双端按键到上屏测量 |
@@ -100,7 +104,8 @@
 | 版本 | 分支及实验 | 状态 |
 |---|---|---|
 | 9029 | RX：首包时把 libdatachannel 媒体线程固定 core1（prio 0x22）；日志 core/oldPreferred | 2026-12-29 22:08 用户误启动 9029 实测：`core=1 oldPreferred=-1` 确认 RX 分支运行；默认 1020 RTT 中位 46/p90 63/max 346、recvAvg 241 µs、util 79.4%；同局 1581 RTT 常规 31–41、recvAvg 159 µs、util 52%；链路风暴切频后仍 gap 288。该 pin 与 libjuice 既有 core1 固定重复，基本无新行为 |
-| 9030 | RX：Deko3D swapchain 默认 2 图（rx-swap3.flag 回3）；日志 [Swap] images | 主机构建通过，NRO 已在 SD；**尚未真机启动**（22:08 日志为 9029 误启动）；待用户选 `LevelUp-NX-v0.4.9030.nro` 验证 |
+| 9031 | UI：设置页画质下方 + 1080p 准原生确认弹窗提示默认 1020 建议 CPU 超频 1580 MHz；串流同 9030 | 已编译并落盘 SD（PUT 201），待真机验证提示显示；回退 9030/9028 |
+| 9030 | RX：Deko3D swapchain 默认 2 图（rx-swap3.flag 回3）；日志 [Swap] images | 真机（22:25–22:30，全程 1020，华北 Edge）：`[Swap] images=2` 生效；用户按键跟手明显改善；clean 窗 fresh 58.59、整体 56.60（含风暴窗）、broken 16；recvfrom 占窗中位 72.5%/max 97%；RTT 中位 36/p90 101/max 339（尖峰与 gap 同窗），nackCalls 中位 0（链路干净） |
 | 9029 | RX：首包时把 libdatachannel 媒体线程固定 core1（prio 0x22）；日志 core/oldPreferred | 已合并 PR #61；用户新局仍在 9028 进程（BOOT 0.4.9028），未取得真机数据；libjuice 已由 SWITCH-RX-SCHED 固定 core1，该 pin 重复 |
 | 9028 | 串流活跃输入 2 ms；RX [Draw] 追加 workEmaUs/workMaxUs | 真机同局：poll 1989 µs 生效；1581 段 util 52.8%/RTT 32；1020 风暴 util 89.7–95.1%/RTT 215–259/maxPollGap 139.5/30 broken；workEmaUs 43–78 µs |
 | 9027 | 串流输入固定 5 ms（取消静止 3 s 后 16 ms） | 真机短局：poll 4992us/max 5009us 证实策略；1581+华东 Edge 仍 gap 717 包、oob 20.7%，超频不等于无丢包 |
@@ -229,3 +234,12 @@
 - 同局 1581/307/1331（切频时刻 22:13:05，11 窗）：RTC 心跳 RTT 10 个常规样本 31–41 ms（中位 34/p90 41），仅 22:13:20 应激 317 ms（同刻 gap 288 包）；recvAvg 中位 159 µs（0.66 倍≈1020/1581）、util 中位 52.0%、recvMax 中位 6.7 ms、nackCalls 仍≈300/5 s、nackUs 中位 197.9 ms/5 s（0.76 倍）。Draw fresh 中位 60.00、min 50.64（gap288 窗）、maxGap 0.57 s。
 - 结论：默认 1020 下 libjuice 收包线程约 80% 墙钟耗在 `recvfrom`，加上解密/RTP 回调后接近饱和；CPU 超频 1.55 倍把 recvAvg 与 RTT 常态按比例降下来（RTT 典型差值 ~12 ms，抖动 30–63→31–41）。链路风暴来自边缘/Wi-Fi，超频只能降低放大不能消除。用户主观“按键灵敏一些”非 swap2 收益（本轮未跑 9030）。
 - 9030 尚未验证：需退出旧客户端，从相册选 `LevelUp-NX-v0.4.9030.nro`（SD 已有，重复 PUT 返回 409），核对 BOOT 0.4.9030 与 `[Swap] images=2`；若启动崩溃/黑屏，用 `rx-swap3.flag` 回退 3 图。9030 后再做 9031 单变量（首选把 parseRtp+pushRtp/depacketize 从 libjuice 线程卸载到独立工作线程；备选输入线程移出 core1 或 NACK 冷却调优）。
+
+
+## 9030 双缓冲真机结果与 9031 超频提示（2026-12-29）
+
+- 日志 20261229-223312-live-levelup.log（66509 B，566 行，SHA-256 ee492b32…；CSV 21521 B，SHA-256 50526bb2…）BOOT `0.4.9030`、`[Swap] images=2`（22:25:08）；单局约 4 分 56 秒全程 1020/307/1331（华北 Edge 116.136.46.152），无 consumeData 失败。
+- 呈现：58 个 Draw 窗整体 fresh 56.60；clean 窗（maxGap<50ms，33 窗）均值 58.59、中位 59.00、7/33 <58，对比 9029 3 图 clean 46 窗 59.44、9028 纯局 38 窗 59.35 → 2 图干净窗节奏约 -0.85 fps。两段链路风暴：22:28:23–29 gap 10/84（RTT 339/154、PLI 3→11、draw 29.1 fps/maxGap 1.017 s）；22:29:59–22:30:16 gap 3/1/71/17/13/1/2（RTT 194/160/159/101/258、PLI→26、draw 38.0/48.0/53.6 fps）。broken=16，gaps100ms=17。workEma 57 µs（workMax 常规 ≤252 µs，首窗 10.1 ms 初始化）。
+- 收包/RTT：recvAvg 228 µs、util 中位 72.5%/p90 86.1%/max 97.0%、recvMax 中位 14.6 ms、hbSendUs 中位 2.96/max 17.5 ms；RTC 心跳 RTT 中位 36/p90 101/max 339（非风暴 22–51 ms、48/58 ≤60 ms）；nackCalls 中位 0（仅风暴窗 70/5s，总 NACK 3469）。尖峰均由 gap/reference broken 触发，非 CPU 饱和；issue“超频=无丢包”仍不成立。
+- 用户观察：打开插件控制菜单严重卡顿、CPU 7/16/4/90%（某核 90% 与 recvfrom 72.5–97% 吻合）；按键跟手明显改善（2 图省一帧显示队列延迟）。
+- 9031：仅 UI 改动，设置页画质下方与 1080p 准原生确认弹窗加入提示「默认 1020 MHz 可能出现按键延迟/RTT 波动，极致跟手建议 sys-clk CPU 1580 MHz」；串流同 9030（RX 2 图 + rx-swap3.flag）。ON Build ID dcb3bbdd…、NACP 0.4.9031、NRO SHA-256 ee959bdc…、wrappers clean 3；OFF Build ID 89643846…、NACP 0.4.25、NRO SHA-256 674a57a0…、无 LogHttp/lan_update/[Swap] 字符串、wrappers clean 2；两边均含提示文字。已 LAN PUT 201，包 dist/rx-test/9031-cpu-hint。

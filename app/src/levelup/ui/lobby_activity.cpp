@@ -4028,6 +4028,16 @@ void LevelUpLobbyActivity::openSettingsModal() {
     *qualityCellHolder = qualityCell;
     list->addView(qualityCell);
 
+    auto* qualityHint = new brls::Label();
+    qualityHint->setText(
+        "提示：1080p 准原生在默认 CPU 频率（1020 MHz）下可能出现按键延迟与 RTT 波动；"
+        "如需极致跟手体验，建议用 sys-clk 将 CPU 超频至 1580 MHz。");
+    qualityHint->setFontSize(11.5f);
+    qualityHint->setSingleLine(false);
+    qualityHint->setTextColor(pal.inkTertiary);
+    qualityHint->setMargins(2.0f, 10.0f, 2.0f, 10.0f);
+    list->addView(qualityHint);
+
     auto* volCell = new AppleSliderRow(
         "串流音频音量",
         0,
@@ -4319,7 +4329,7 @@ void LevelUpLobbyActivity::openVideoProfileConfirmModal(int nextProfile,
     panel->setAlignItems(brls::AlignItems::STRETCH);
 
     auto* title = new brls::Label();
-    title->setText("1080p 准原生 · 计费提示");
+    title->setText("1080p 准原生 · 计费与性能提示");
     title->setFontSize(20.0f);
     title->setTextColor(pal.inkPrimary);
     title->setMarginBottom(10.0f);
@@ -4329,7 +4339,9 @@ void LevelUpLobbyActivity::openVideoProfileConfirmModal(int nextProfile,
     body->setText(
         "选择 1080p 准原生后，本账号将按 1.5 倍费率计费。\n"
         "其余三档均按 1 倍费率计费。\n"
-        "切换后作用于后续启动的云游戏，是否继续？");
+        "切换后作用于后续启动的云游戏，是否继续？\n\n"
+        "提示：默认 CPU 频率（1020 MHz）下，1080p 准原生可能出现按键延迟与 RTT 波动；\n"
+        "想要极致跟手体验，建议用 sys-clk 将 CPU 超频至 1580 MHz。");
     body->setFontSize(14.5f);
     body->setSingleLine(false);
     body->setTextColor(pal.inkSecondary);
