@@ -156,8 +156,9 @@ class RumbleSwitch {
     std::atomic<bool> m_overlayPaused{false};
     std::atomic<uint16_t> m_vpadId1{1};
     std::atomic<uint16_t> m_vpadId2{0};
-    std::atomic<bool> m_p1HasHandheld{true};
-    std::atomic<int> m_p1WirelessSlot{0};
+    std::atomic<bool> m_routingChanged{false};
+    std::atomic<bool> m_p1HasHandheld{false};
+    std::atomic<int> m_p1WirelessSlot{-1};
     std::atomic<int> m_p2WirelessSlot{-1};
     std::thread m_thread;
 

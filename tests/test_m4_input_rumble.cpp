@@ -622,10 +622,18 @@ int main() {
         // Handheld + 1 wireless: merged as 1P until P2 vPad is ready, then splits cleanly
         const bool w1[4] = {true, false, false, false};
         const auto hhPending = resolveDualPadRouting(true, w1, true, false);
+        assert(hhPending.p1RumblesHandheld());
+        const auto singlePro = resolveDualPadRouting(true, w1, false, false);
+        assert(singlePro.p1HasHandheld && singlePro.p1WirelessSlot == 0);
+        assert(!singlePro.p1RumblesHandheld() && !singlePro.p2Connected());
+        const bool disconnected[4] = {};
+        assert(resolveDualPadRouting(true, disconnected, false, false).p1RumblesHandheld());
+        assert(!resolveDualPadRouting(false, w1, false, false).p1RumblesHandheld());
         assert(hhPending.p1HasHandheld && hhPending.p1WirelessSlot == 0);
         assert(hhPending.p2WirelessSlot == -1 && hhPending.p2HardwarePresent);
 
         const auto hhReady = resolveDualPadRouting(true, w1, true, true);
+        assert(hhReady.p1RumblesHandheld());
         assert(hhReady.p1HasHandheld && hhReady.p1WirelessSlot == -1);
         assert(hhReady.p2WirelessSlot == 0 && hhReady.p2HardwarePresent && hhReady.p2Connected());
 

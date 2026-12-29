@@ -955,9 +955,14 @@ void RumbleSwitch::setPlayerVPadIds(uint16_t vpad1, uint16_t vpad2) {
 }
 
 void RumbleSwitch::setPadRouting(bool p1HasHandheld, int p1WirelessSlot, int p2WirelessSlot) {
+    std::lock_guard lock(m_hwMu);
+    if (m_p1HasHandheld == p1HasHandheld && m_p1WirelessSlot == p1WirelessSlot &&
+        m_p2WirelessSlot == p2WirelessSlot) return;
     m_p1HasHandheld.store(p1HasHandheld);
     m_p1WirelessSlot.store(p1WirelessSlot);
     m_p2WirelessSlot.store(p2WirelessSlot);
+    m_routingChanged.store(true);
+    m_cv.notify_one();
 }
 
 void RumbleSwitch::workerLoop() {
@@ -994,6 +999,14 @@ void RumbleSwitch::workerLoop() {
         }
 #endif
 
+        // 热插拔时先停止旧设备，再将持续中的震动交给新设备。
+        const bool reroute = m_routingChanged.exchange(false);
+#if defined(__SWITCH__) && !defined(LEVELUP_HOST_TEST)
+        if (reroute) {
+            std::lock_guard lock(m_hwMu);
+            hardZeroAll(static_cast<SwitchVibrationState*>(m_hwState));
+        }
+#endif
         float low[2] = {0.0f, 0.0f};
         float high[2] = {0.0f, 0.0f};
         bool shouldEmit[2] = {false, false};
@@ -1015,7 +1028,7 @@ void RumbleSwitch::workerLoop() {
                 m_lastResendMs[i] = nowAfterTick;
             } else if ((m_lastLowSent[i] > 0.0f || m_lastHighSent[i] > 0.0f) &&
                        m_lastResendMs[i] > 0 &&
-                       nowAfterTick - m_lastResendMs[i] >= 250) {
+                       (reroute || nowAfterTick - m_lastResendMs[i] >= 250)) {
                 // 仅在非零震动持续输出时每 250ms 重放保活；幅值为 0 时不再重复下发。
                 applyHardwareVibration(i, m_lastLowSent[i], m_lastHighSent[i]);
                 m_lastResendMs[i] = nowAfterTick;
@@ -1026,6 +1039,7 @@ void RumbleSwitch::workerLoop() {
 
         std::unique_lock lock(m_mu);
         if (!m_running.load()) break;
+        if (m_routingChanged.load()) continue;
         const int64_t nowMs = unixMillisNow();
         const int64_t waitMs = std::min(
             m_coalescers[0].nextWakeDelayMs(nowMs),

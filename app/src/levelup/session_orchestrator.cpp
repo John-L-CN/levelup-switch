@@ -1006,7 +1006,7 @@ void SessionOrchestrator::runLifecycle(SessionLaunchConfig cfg) {
     m_input.setGyroInvertX(cfg.gyroInvertX);
     m_input.setGyroInvertY(cfg.gyroInvertY);
     m_input.setRoutingChangedCallback([this](const input::DualPadRouting& routing) {
-        m_rumble.setPadRouting(routing.p1HasHandheld, routing.p1WirelessSlot, routing.p2WirelessSlot);
+        m_rumble.setPadRouting(routing.p1RumblesHandheld(), routing.p1WirelessSlot, routing.p2WirelessSlot);
     });
     m_input.setPlayer2PresenceCallback([this](bool connected) {
         logInfo(std::string("[Input] P2 controller ") + (connected ? "connected" : "disconnected"));
