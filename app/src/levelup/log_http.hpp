@@ -38,12 +38,14 @@ public:
     void stop();
 
     bool running() const { return running_.load(std::memory_order_acquire); }
+    const char* startStatus() const { return started_ && !running() ? "listener stopped" : status_; }
 
 private:
     static void* threadEntry(void* self);
     void serve();
 
     pthread_t thread_{};
+    const char* status_ = "levelup.log unavailable";
     std::string logPath_;
     int listenFd_ = -1;
     char key_[kKeyLen + 1] = {0};  // normalized lowercase hex, never logged

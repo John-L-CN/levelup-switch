@@ -331,6 +331,11 @@ int main(int argc, char* argv[]) {
     // Create and push the main activity to the stack if cannot run game from arguments
 #ifdef LEVELUP_ENABLE_WEBRTC
     brls::Application::pushActivity(new levelup::ui::LevelUpLobbyActivity());
+#if defined(__SWITCH__) && defined(LEVELUP_RX_PROFILE)
+    const std::string httpStatus = std::string("HTTP ") + logHttp.startStatus();
+    brls::Logger::info("[LOGHTTP] {}", httpStatus);
+    brls::Application::notify(httpStatus);
+#endif
     brls::Logger::info("[BOOT] 6. pushActivity ok");
     brls::Application::enableDebuggingView(false);
 #else

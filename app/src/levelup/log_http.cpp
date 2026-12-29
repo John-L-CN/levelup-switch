@@ -11,6 +11,7 @@
 //   * The request never selects a file: the only object served is the log file
 //     path given to start().
 #include "log_http.hpp"
+#include "lan_update.hpp"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -23,6 +24,9 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
+#ifdef __SWITCH__
+#include <sys/ioctl.h>
+#endif
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <time.h>
@@ -109,6 +113,10 @@ bool equalsLiteral(const char* text, size_t len, const char* literal) {
 }
 
 bool setNonBlocking(int fd) {
+#ifdef __SWITCH__
+    int enable = 1;
+    if (::ioctl(fd, FIONBIO, &enable) == 0) return true;
+#endif
     const int flags = ::fcntl(fd, F_GETFL, 0);
     if (flags < 0) return false;
     return ::fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0;
@@ -253,6 +261,10 @@ void closeGracefully(int fd) {
 // ------------------------------------------------------------ request parsing
 
 struct RequestInfo {
+#if defined(LEVELUP_RX_PROFILE) || defined(LEVELUP_LAN_TEST)
+    bool isUpload = false;
+    UploadHeaders upload;
+#endif
     bool authSeen = false;
     bool authOk = false;
     bool rangeSeen = false;
@@ -329,6 +341,10 @@ bool parseRequestLine(const char* line, size_t len, RequestInfo* out) {
     if (versionLen != 8 || !equalsLiteral(version, versionLen, "http/1.1")) return false;
 
     out->methodIsGet = equalsLiteral(line, sp1, "get");
+#if defined(LEVELUP_RX_PROFILE) || defined(LEVELUP_LAN_TEST)
+    constexpr char put[] = "PUT /update HTTP/1.1";
+    out->isUpload = len == sizeof(put) - 1 && ::memcmp(line, put, len) == 0;
+#endif
     const size_t logLen = sizeof(kLogTarget) - 1;
     out->pathIsLog = (targetLen == logLen) && (::memcmp(target, kLogTarget, logLen) == 0);
     return true;
@@ -387,6 +403,19 @@ int parseHead(const char* head, size_t headLen, const char* key, RequestInfo* ou
             if (out->rangeSeen) return 400;  // duplicated header
             out->rangeSeen = true;
             out->rangeBad = !parseRange(value, valueLen, &out->rangeStart);
+#if defined(LEVELUP_RX_PROFILE) || defined(LEVELUP_LAN_TEST)
+        } else if (out->isUpload) {
+            if (equalsLiteral(line, colon, "transfer-encoding")) return 400;
+            std::string* field = nullptr;
+            if (equalsLiteral(line, colon, "content-length")) field = &out->upload.length;
+            if (equalsLiteral(line, colon, "x-version")) field = &out->upload.version;
+            if (equalsLiteral(line, colon, "x-sha256")) field = &out->upload.sha;
+            if (equalsLiteral(line, colon, "x-signature")) field = &out->upload.signature;
+            if (field) {
+                if (!field->empty() || !valueLen) return 400;
+                field->assign(value, valueLen);
+            }
+#endif
         }
     }
     return 400;
@@ -459,6 +488,61 @@ void handleConnection(int fd, const char* logPath, const char* key,
                    sendDeadline, running);
         return;
     }
+#if defined(LEVELUP_RX_PROFILE) || defined(LEVELUP_LAN_TEST)
+    if (info.isUpload) {
+        if (info.rangeSeen) {
+            sendStatus(fd, 400, "Bad Request", "", sendDeadline, running);
+            return;
+        }
+        char updateKey[65] = {};
+        if (!loadKey("sdmc:/switch/levelup-nx/lan-update.key", updateKey) ||
+            ::strcmp(updateKey, key) == 0) {
+            secureZero(updateKey, sizeof(updateKey));
+            sendStatus(fd, 403, "Forbidden", "", sendDeadline, running);
+            return;
+        }
+        const size_t residualLen = used - headLen;
+        size_t residualPos = 0;
+        const int64_t totalDeadline = monotonicMs() + 90000;
+        int64_t idleDeadline = monotonicMs() + 5000;
+
+        levelup::Reader reader = [&](uint8_t* dst, size_t max) -> int {
+            if (max == 0) return 0;
+            for (;;) {
+                if (!running.load(std::memory_order_acquire)) return -1;
+                if (monotonicMs() >= totalDeadline || monotonicMs() >= idleDeadline) return -1;
+                if (residualPos < residualLen) {
+                    const size_t left = residualLen - residualPos;
+                    const size_t n = max < left ? max : left;
+                    memcpy(dst, io + headLen + residualPos, n);
+                    residualPos += n;
+                    idleDeadline = monotonicMs() + 5000;
+                    return static_cast<int>(n);
+                }
+                const ssize_t n = ::recv(fd, dst, max, 0);
+                if (n > 0) {
+                    idleDeadline = monotonicMs() + 5000;
+                    return static_cast<int>(n);
+                }
+                if (n == 0) return 0;
+                if (errno == EINTR) continue;
+                if (errno != EAGAIN && errno != EWOULDBLOCK) return -1;
+                const int64_t now = monotonicMs();
+                const int64_t deadline =
+                    totalDeadline < idleDeadline ? totalDeadline : idleDeadline;
+                if (now >= deadline) return -1;
+                if (!waitEvent(running, fd, POLLIN, deadline)) return -1;
+            }
+        };
+
+        int installStatus =
+            levelup::installLanUpdate(info.upload, updateKey, reader);
+        secureZero(updateKey, sizeof(updateKey));
+        sendStatus(fd, installStatus, installStatus == 201 ? "Created" : "Update rejected",
+                   "", monotonicMs() + kSendTimeoutMs, running);
+        return;
+    }
+#endif
     if (!info.methodIsGet) {
         sendStatus(fd, 405, "Method Not Allowed", "Allow: GET\r\n", sendDeadline, running);
         return;
@@ -561,7 +645,8 @@ void handleConnection(int fd, const char* logPath, const char* key,
     }
 }
 
-int createListener() {
+int createListener(const char*& stage) {
+    stage = "socket";
     const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0) return -1;
     const int one = 1;
@@ -576,12 +661,16 @@ int createListener() {
     addr.sin_port = htons(kPort);
     addr.sin_addr.s_addr = htonl(INADDR_ANY);
 
-    if (::bind(fd, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) != 0 ||
-        ::listen(fd, kListenBacklog) != 0 || !setNonBlocking(fd)) {
-        ::close(fd);
-        return -1;
+    stage = "bind :18080";
+    if (::bind(fd, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) == 0) {
+        stage = "listen";
+        if (::listen(fd, kListenBacklog) == 0) {
+            stage = "nonblocking";
+            if (setNonBlocking(fd)) return fd;
+        }
     }
-    return fd;
+    ::close(fd);
+    return -1;
 }
 
 }  // namespace
@@ -596,11 +685,12 @@ bool LogHttp::start(const char* logPath, const char* keyPath) {
 
     char key[kKeyLen + 1] = {0};
     if (!loadKey(keyPath, key)) {
+        status_ = "log-http.key missing or invalid";
         secureZero(key, sizeof(key));
         return false;
     }
 
-    const int fd = createListener();
+    const int fd = createListener(status_);
     if (fd < 0) {
         secureZero(key, sizeof(key));
         return false;
@@ -613,6 +703,7 @@ bool LogHttp::start(const char* logPath, const char* keyPath) {
     running_.store(true, std::memory_order_release);
 
     if (pthread_create(&thread_, nullptr, &LogHttp::threadEntry, this) != 0) {
+        status_ = "pthread_create";
         running_.store(false, std::memory_order_release);
         ::close(listenFd_);
         listenFd_ = -1;
@@ -621,6 +712,7 @@ bool LogHttp::start(const char* logPath, const char* keyPath) {
         return false;
     }
     started_ = true;
+    status_ = "listening :18080";
     return true;
 }
 
@@ -690,6 +782,7 @@ void LogHttp::serve() {
 
     ::close(listenFd_);
     listenFd_ = -1;
+    running_.store(false, std::memory_order_release);
 }
 
 }  // namespace levelup
