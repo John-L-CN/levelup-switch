@@ -28,6 +28,10 @@ struct DualPadRouting {
     bool p2HardwarePresent = false; // true when a 2nd controller exists and dualPadAuto is enabled
 
     bool p1Connected() const { return p1HasHandheld || p1WirelessSlot >= 0; }
+    // 自动双人等待 2P 就绪时仍保留原有震动分配。
+    bool p1RumblesHandheld() const {
+        return p1HasHandheld && (p1WirelessSlot < 0 || p2HardwarePresent);
+    }
     bool p2Connected() const { return p2WirelessSlot >= 0; }
     bool operator==(const DualPadRouting&) const = default;
 };
