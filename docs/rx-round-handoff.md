@@ -2,7 +2,9 @@
 
 ## 0. 当前状态速览
 
-- 2026-12-29 首选测试包 9027-input-fixed5，v0.4.9027 / 77af998，Build ID 6e2fc7531a31c7c94bed1bea4a79357e63c92269，NACP 0.4.9027，8782021 B，NRO SHA-256 e689ca62b558c0c5dc51f95cf6803bdc167a7eb8d9150728a7b93110b956bd1a，匹配 ELF beda9134196d2148ba1d60c86658f313f3ddd2dd4b2024401e1fe93afb32e70f。已编译，待真机验证。唯一行为改动：串流中静止不再回退 16 ms 轮询，固定 5 ms（暂停 30 ms 与 100 ms 保活不变）。沿用两份密钥与 rx-age-off.flag，回退 9026/9025。以下为历史状态。
+- 2026-12-29 首选测试包 9028-input-2ms，v0.4.9028 / ca5fdae，Build ID fd158d393bf84be82ca1e25e9dabed81d11ead04，NACP 0.4.9028，8782021 B，NRO SHA-256 05cfb531580a0683b6252e9132ced8fbf9f9623b4ea7add811341cbc69b80085，匹配 ELF 287ba078dbba7f17b773eae8acdac2c3a7de9804953d2b026295e9e10cae7f54。已编译，待真机验证。行为改动：串流活跃输入轮询 5 ms→2 ms（暂停 30 ms、无线扫描 100 ms、触摸约 14 ms 保持）；RX `[Draw]` 追加 workEmaUs/workMaxUs（AVFrame 取出+renderer draw 耗时）。沿用两份密钥与 rx-age-off.flag，回退 9027/9026。以下为历史状态。
+
+- 2026-12-29 历史首选 9027-input-fixed5，v0.4.9027 / 77af998，Build ID 6e2fc7531a31c7c94bed1bea4a79357e63c92269。9027 真机短局确认固定 5 ms（poll=4992us max=5009us），但本次为 1581 超频、华东 Edge，出现 gap 717 包与大量乱序/NACK；下一轮测试需在 1020 默认频率对照。以下为历史状态。
 
 - 2026-12-29 历史首选 9026-socket-budget，v0.4.9026 / 993daf8，Build ID b29fc255a31a6e0ebb9bf8d89a5f2be754125b4e。9026 真机已验证游玩时长/消耗恢复显示，串流暂停监听与回大厅恢复监听生效；默认 1020 MHz 仍有链路/收包瓶颈丢包，切 1581 MHz 后干净。以下为历史状态。
 
@@ -202,3 +204,14 @@
 - 9027 唯一行为改动：`switch_input_bridge.cpp` 去掉静止 3 s 后 16 ms 分支，固定 5 ms 轮询（暂停 30 ms、100 ms 保活不变）；帧率、接收、OFF 不变。ON Build ID 6e2fc7531a31c7c94bed1bea4a79357e63c92269、NACP 0.4.9027、NRO 8782021 B、SHA-256 e689ca62…、ELF beda9134…；OFF Build ID cb1b57cf881597a7e6334f8dabd374a5a32a8fdf、NACP 0.4.25、无 LogHttp/lan_update、wrappers clean 2；`build/check_elf.py ON` 输出 `LogHttp symbols OK, wrappers clean 3`。
 - 下一轮计划：先测 9027 静止后首按与连续输入；随后针对 1020 MHz 收包余量做单变量（如增大 bsd UDP recv 缓冲/隔离收包线程核），再进入 P3 低延迟 VSync/呈现测量（当前 `viGetDisplayVsyncEvent failed (0xe72)` 使低延迟 VSync 一直关闭）。回退 9026。
 - 9027 包路径 `Switch/dist/rx-test/9027-input-fixed5/LevelUp-NX-v0.4.9027.nro`，符号 `symbols-v0.4.9027/Moonlight.elf`。
+
+
+## 2026-12-29 · 9027 真机短局回写与 9028 输入 2 ms + 绘制耗时探针
+
+- 证据（本机，不入 Git/PR/Release）：`E:\AICode\lianzidashi\levelup\handoff-9003\20261229-211929-749457-live-levelup.log`（30838 B，303 行，SHA-256 1f89d8807e170e45ecfcb76a2088b50bd6e970b93905aa8c5aaf9b4c06903bd9）；同名 `.csv`（5176 B，60 行，SHA-256 be92cdc7d71ff187a68680269d48c9cc2ad01549b8cf983eeebc7ab769e199ae）。BOOT 0.4.9027；`[LOGHTTP] suspended while streaming` 21:17:08.358 / `resumed after stream` 21:18:23.682；无 consumeData 失败。
+- 单局 21:17:08–21:18:23（约 75 s），1080P profile=3、约 25 Mbps、Edge 华东 27.222.10.170；**全程 1581/307/1331**（非默认 1020）。14 draw 窗：fresh 59.28，13 窗 59.6–60.2 fps；21:18:19 gap 717 包 → 最后窗 269/5 s（53.8 fps，maxGap 100063 µs，broken 1）。RttPath：oob 19194/rtp 92577（约 20.7% 乱序），nackCalls 约 300/5 s，RTC alive nack 累计 6144，lost 0；RTT 21–33 ms 除末窗 76 ms；audio drop=1/plc=0/trim=0。1581 仍出现 717 包缺口，证明“超频即无丢包”不成立，链路/边缘乱序与丢包独立存在。
+- 输入：`in(poll=4992us max=5005us)` 与 `in(poll=4992us max=5009us)`，空闲时不再 16 ms；changes 8→53、pressedPkts 11→54，5 ms 固定轮询已证实（静止后首按主观未量化）。qwaitUs 12.1/19.9 ms。
+- 9028 行为改动：串流活跃轮询 5 ms→2 ms（500 Hz），暂停菜单 30 ms / 100 ms 保活不变；静态无线扫描 divisor 20→50、触摸扫描 3→7，保持约 100 ms / 14 ms 墙钟节奏，避免额外 HID IPC。RX 诊断：`[Draw]` 追加 `workEmaUs/workMaxUs`，测量 AVFrame 取出 + renderer draw 墙钟，用于 P3 拆分队列等待与绘制/present 剩余；不改呈现与接收。
+- 9028 指纹：分支 `feat/rx-9028-input-2ms-probe`，本地 tag v0.4.9028 / ca5fdae（基线 d91aabf），ON Build ID fd158d393bf84be82ca1e25e9dabed81d11ead04、NACP 0.4.9028、NRO 8782021 B、SHA-256 05cfb531…、ELF 287ba078…；OFF Build ID 29ad513bffe98a058e7288ee6b7da0c566dcd7a2、NACP 0.4.25、无 LogHttp/lan_update、wrappers clean 2；`build/check_elf.py ON` → `LogHttp symbols OK, wrappers clean 3`；ON 含 workEmaUs 字符串。
+- 下一步：9028 需在默认 1020 测试并观察 `poll≈2000us`、maxPollGapUs、send、丢包与 workEmaUs。若 2 ms 未增丢包且主观改善，保留；若 workMax 接近 16 ms 或 present 余量低，进入 P3 低延迟 VSync/呈现修复。默认频率丢包仍需单变量测试（UDP 缓冲/收包线程隔离）并区分链路乱序。
+- 包路径 `Switch/dist/rx-test/9028-input-2ms/LevelUp-NX-v0.4.9028.nro`，符号 `symbols-v0.4.9028/Moonlight.elf`。
