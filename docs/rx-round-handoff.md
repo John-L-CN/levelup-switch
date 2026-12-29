@@ -2,6 +2,8 @@
 
 ## 0. 当前状态速览
 
+- 2026-12-29 首选日志诊断包 9024-live-log，v0.4.9024 / 9091b87，Build ID 29415d15e3d304a3eca42dd0d36e3e7f8f1ba8d3。9023 真机已接收并校验新包，待启动验证。沿用 rx-age-off.flag 和两份密钥，回退 9023。以下为历史记录。
+
 - 2026-12-29 首选诊断包 9023-lan-accept，本地 v0.4.9023 / 3eb3e94，Build ID 19f22cc68f29b97fc7591aec4ece8f10b104cc54。已编译，待真机验证。沿用 rx-age-off.flag 和两份密钥，回退 9022。以下为历史状态。
 
 - 2026-12-29 首选测试包 9022-lan-age，本地 v0.4.9022 / 3aab9f7，Build ID 51045a1f003f9db8a436f5daf6985607638ae4e5。已编译，待真机验证。默认 eager-age，rx-age-off.flag 回退 eager，整包回退 9021 或正式 v0.4.25。以下为历史状态。
@@ -144,3 +146,11 @@
 - 唯一实验变量是连接处理。接入后复核异常对端、先 poll 再读头、按次非阻塞收发，RX 在 UI 报告失败阶段。沿用 9022 的 input、eager-age、rx-age-off.flag 和双密钥，回退 9022。主机 MSYS2 原文 `client + follow + truncate PASS`、`HTTP PASS stop ms 121`、`fragmented GET 0.4 401`、`fragmented GET 1 200`、`signed upload byte equality PASS`。
 - 已编译，待真机验证。只需将新版 NRO 拷到 SD /switch/ 并启动，保留原 log-http.key 与 lan-update.key。先看大厅提示，区分 peer、poll、recv、send 及无提示重置，再验证认证 GET 与增量读取。尚无画面延迟、5 分钟动态和 15 分钟热稳定结论。
 - aea0674 配置隔离复测：OFF 链接清单不含两个模块，ELF 与 NRO 无服务符号及密钥路径。ON 验证用重编 Build ID bdddb578ca33e8714693f9d214c76a136c8aaa99，仅在 Switch-log/build/ON，不交付，不与上面已归档的测试包混用。
+
+## 2026-12-29 · 9024 复用写入中的日志流（PR #56）
+
+- 基线 main 7ccd83d，fix/lan-live-log，独立工作树 Switch-log，沿用 build/deps/switch 和 switch-ffmpeg-min（d15 独立副本，无依赖变更），本地 v0.4.9024 / 9091b87。
+- dist/rx-test/9024-live-log/ 下 LevelUp-NX-v0.4.9024.nro SHA-256 533a436146f883917b385994b45cba88c03ac35314f220c68d82f0c63ea1ac8e，symbols-v0.4.9024/Moonlight.elf SHA-256 87e42270914c938eeaf540259239119bff62f3a21b949ed42b5448a5804e3584。ON 0.4.9024 Build ID 29415d15e3d304a3eca42dd0d36e3e7f8f1ba8d3，OFF 0.4.25 Build ID afae204fdf2778cc7c1b57bdf4b68ad7fa1490e1。readelf 与 NRO 一致，objdump 检查 ON/OFF 的 3/2 个 __wrap_* 无 TPIDR_EL0。OFF 无 HTTP 及局域网升级模块。
+- 9023 真机已证实能接收 HTTP，匿名 401、带正确密钥 503。排除认证头错误导致 503。二次打开与 fstat 检查均可能返回 503，不能据此区分具体原因，未取得原始日志与 CSV。
+- 本轮只调整日志读取。RX 复用同一读写流，记录快照长度，每次加锁读取至多 8 KiB，恢复末尾位置并解锁才发网络数据。MSYS2 主机联测原文 `Live FILE: 101000 lines, concurrent append, frozen snapshot, Range 206/416 PASS`、`SD writer byte equality PASS`。
+- 保留两份密钥、eager-age 与 rx-age-off.flag，回退 9023。不改串流或手柄。9023 真机在间歇重置后恢复，匿名 GET 401，随后 PUT /update 对 8773829 字节的 9024 返回 201，已证实真机校验落盘，不自动重启。9024 已编译，待真机验证日志读取。读取成功以完整 GET 200、追加后 206 及内容连续为准。尚未验收 5 分钟动态与 15 分钟热稳定。

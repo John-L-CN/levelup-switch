@@ -6,6 +6,7 @@
 #pragma once
 
 #include <pthread.h>
+#include <cstdio>
 
 #include <atomic>
 #include <cstddef>
@@ -32,7 +33,8 @@ public:
     //   * the worker thread cannot be created.
     // Meant to be called from the control thread; never call start() and stop()
     // concurrently.
-    bool start(const char* logPath, const char* keyPath);
+    // Borrow the writer's update stream until stop() has joined the worker.
+    bool start(FILE* log, const char* keyPath);
 
     // Stops the server and joins the worker thread.  Idempotent.
     void stop();
@@ -49,7 +51,7 @@ private:
 
     pthread_t thread_{};
     const char* status_ = "levelup.log unavailable";
-    std::string logPath_;
+    FILE* log_ = nullptr;
     int listenFd_ = -1;
     char key_[kKeyLen + 1] = {0};  // normalized lowercase hex, never logged
     std::atomic<bool> running_{false};

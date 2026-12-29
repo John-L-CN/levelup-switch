@@ -8,13 +8,13 @@
 //     per-thread SIGPIPE block).
 //   * The bearer key is read once in start(), compared in constant time and
 //     never written to any log or output.
-//   * The request never selects a file: the only object served is the log file
-//     path given to start().
+//   * GET snapshots the active log stream without reopening the SD file.
 #include "log_http.hpp"
 #include "lan_update.hpp"
 
 #include <arpa/inet.h>
 #include <errno.h>
+#include <limits.h>
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -26,6 +26,7 @@
 #include <sys/socket.h>
 #ifdef __SWITCH__
 #include <sys/ioctl.h>
+#include <sys/lock.h>
 #endif
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -452,7 +453,91 @@ size_t findHeadEnd(const char* buf, size_t used) {
 
 // --------------------------------------------------------------- connection
 
-void handleConnection(int fd, const char* logPath, const char* key,
+struct LiveLogLock {
+    FILE* f;
+    explicit LiveLogLock(FILE* p) : f(p) {
+#ifdef __SWITCH__
+        // devkitA64 newlib exposes the recursive stdio lock but no flockfile symbol.
+        __lock_acquire_recursive(f->_lock);
+#else
+        flockfile(f);
+#endif
+    }
+    ~LiveLogLock() {
+#ifdef __SWITCH__
+        __lock_release_recursive(f->_lock);
+#else
+        funlockfile(f);
+#endif
+    }
+    LiveLogLock(const LiveLogLock&) = delete;
+    LiveLogLock& operator=(const LiveLogLock&) = delete;
+};
+
+bool liveLogSize(FILE* log, uint64_t& size) {
+    if (log == nullptr) return false;
+    LiveLogLock lock(log);
+
+    if (fflush(log) != 0) {
+        clearerr(log);
+        return false;
+    }
+    if (fseek(log, 0, SEEK_END) != 0) {
+        clearerr(log);
+        return false;
+    }
+
+    const long pos = ftell(log);
+    if (pos < 0) {
+        clearerr(log);
+        return false;
+    }
+
+    size = static_cast<uint64_t>(pos);
+    return true;
+}
+
+ssize_t readLiveLog(FILE* log, uint64_t offset, char* dst, size_t count) {
+    if (log == nullptr) return -1;
+    if (count == 0) return 0;
+    if (dst == nullptr) return -1;
+    if (count > kIoChunk) return -1;
+
+    LiveLogLock lock(log);
+
+    if (offset > static_cast<uint64_t>(LONG_MAX)) {
+        clearerr(log);
+        return -1;
+    }
+
+    if (fflush(log) != 0) {
+        clearerr(log);
+        return -1;
+    }
+
+    if (fseek(log, static_cast<long>(offset), SEEK_SET) != 0) {
+        (void)fseek(log, 0, SEEK_END);
+        clearerr(log);
+        return -1;
+    }
+
+    const size_t got = fread(dst, 1, count, log);
+    const bool read_failed = (ferror(log) != 0);
+    if (read_failed) clearerr(log);
+
+    if (fseek(log, 0, SEEK_END) != 0) {
+        clearerr(log);
+        return -1;
+    }
+    if (read_failed) {
+        clearerr(log);
+        return -1;
+    }
+
+    return static_cast<ssize_t>(got);
+}
+
+void handleConnection(int fd, FILE* log, const char* key,
                       const std::atomic<bool>& running) {
 #ifndef MSG_DONTWAIT
     if (!setNonBlocking(fd)) {
@@ -581,19 +666,12 @@ void handleConnection(int fd, const char* logPath, const char* key,
     }
 
     // Fixed snapshot of the log file; the request never chooses the path.
-    const int fileFd = ::open(logPath, kOpenReadFlags);
-    if (fileFd < 0) {
-        noteHttpFailure("open log");
+    uint64_t total = 0;
+    if (!liveLogSize(log, total)) {
+        noteHttpFailure("log size");
         sendStatus(fd, 503, "Service Unavailable", "", sendDeadline, running);
         return;
     }
-    struct stat st;
-    if (::fstat(fileFd, &st) != 0 || !S_ISREG(st.st_mode)) {
-        ::close(fileFd);
-        sendStatus(fd, 503, "Service Unavailable", "", sendDeadline, running);
-        return;
-    }
-    const uint64_t total = (st.st_size > 0) ? static_cast<uint64_t>(st.st_size) : 0;
 
     uint64_t start = 0;
     bool partial = false;
@@ -602,7 +680,6 @@ void handleConnection(int fd, const char* logPath, const char* key,
             char extra[64];
             const int n = ::snprintf(extra, sizeof(extra), "Content-Range: bytes */%llu\r\n",
                                      static_cast<unsigned long long>(total));
-            ::close(fileFd);
             sendStatus(fd, 416, "Range Not Satisfiable",
                        (n > 0 && static_cast<size_t>(n) < sizeof(extra)) ? extra : "",
                        sendDeadline, running);
@@ -643,9 +720,7 @@ void handleConnection(int fd, const char* logPath, const char* key,
     }
 
     if (hn <= 0 || static_cast<size_t>(hn) >= sizeof(header) ||
-        ::lseek(fileFd, static_cast<off_t>(start), SEEK_SET) < 0 ||
         !sendAll(fd, header, static_cast<size_t>(hn), sendDeadline, running)) {
-        ::close(fileFd);
         return;
     }
 
@@ -654,9 +729,9 @@ void handleConnection(int fd, const char* logPath, const char* key,
     while (ok && remaining > 0) {
         const size_t want =
             (remaining < sizeof(io)) ? static_cast<size_t>(remaining) : sizeof(io);
-        const ssize_t r = ::read(fileFd, io, want);
+        const ssize_t r = readLiveLog(log, total - remaining, io, want);
         if (r < 0) {
-            if (errno == EINTR) continue;
+            noteHttpFailure("log read");
             ok = false;
             break;
         }
@@ -667,7 +742,6 @@ void handleConnection(int fd, const char* logPath, const char* key,
         ok = sendChunk(fd, io, static_cast<size_t>(r), sendDeadline, running);
         remaining -= static_cast<uint64_t>(r);
     }
-    ::close(fileFd);
     if (ok) {
         sendAll(fd, "0\r\n\r\n", 5, sendDeadline, running);
         closeGracefully(fd);
@@ -714,9 +788,9 @@ const char* LogHttp::takeFailure() {
 }
 #endif
 
-bool LogHttp::start(const char* logPath, const char* keyPath) {
+bool LogHttp::start(FILE* log, const char* keyPath) {
     if (started_) return false;
-    if (logPath == nullptr || logPath[0] == '\0') return false;
+    if (!log) return false;
 
     char key[kKeyLen + 1] = {0};
     if (!loadKey(keyPath, key)) {
@@ -731,7 +805,7 @@ bool LogHttp::start(const char* logPath, const char* keyPath) {
         return false;
     }
 
-    logPath_ = logPath;
+    log_ = log;
     ::memcpy(key_, key, sizeof(key));
     secureZero(key, sizeof(key));
     listenFd_ = fd;
@@ -742,7 +816,7 @@ bool LogHttp::start(const char* logPath, const char* keyPath) {
         running_.store(false, std::memory_order_release);
         ::close(listenFd_);
         listenFd_ = -1;
-        logPath_.clear();
+        log_ = nullptr;
         secureZero(key_, sizeof(key_));
         return false;
     }
@@ -756,7 +830,7 @@ void LogHttp::stop() {
     running_.store(false, std::memory_order_release);
     pthread_join(thread_, nullptr);
     started_ = false;
-    logPath_.clear();
+    log_ = nullptr;
     secureZero(key_, sizeof(key_));
 }
 
@@ -828,7 +902,7 @@ void LogHttp::serve() {
                     continue;
                 }
             }
-            handleConnection(client, logPath_.c_str(), key_, running_);
+            handleConnection(client, log_, key_, running_);
             ::close(client);
         }
     }
