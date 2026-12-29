@@ -1274,7 +1274,7 @@ void SwitchInputBridge::workerLoop() {
         prevLoopStart = loopStart;
 
         padUpdate(&padHandheld);
-        const bool scanIdleWireless = ((wirelessScanDiv++ % 20) == 0);
+        const bool scanIdleWireless = ((wirelessScanDiv++ % 50) == 0);
         bool wirelessConn[4] = {false, false, false, false};
         for (int i = 0; i < 4; ++i) {
             if (i == 0 || padWireless[i].style_set != 0 || scanIdleWireless) {
@@ -1650,7 +1650,7 @@ void SwitchInputBridge::workerLoop() {
             touchProc.setMode(touchMode, nowMs, sendPkt, seqFn);
 
             if (touchMode != TouchMouseMode::Locked || cachedOverlayVisible) {
-                if (anyTouchDown || ((touchScanDiv++ % 3) == 0)) {
+                if (anyTouchDown || ((touchScanDiv++ % 7) == 0)) {
                     HidTouchScreenState touchState{};
                     TouchPoint pts[2]{};
                     size_t ptCount = 0;
@@ -1689,12 +1689,11 @@ void SwitchInputBridge::workerLoop() {
             maxGapWindowUs = 0;
         }
 
-        // 200Hz (5ms) high-frequency HID polling aligned with Switch IMU native 200Hz cadence;
-        // keep 5ms even when idle so the first press after a still period is not delayed by up
-        // to 16ms. 30ms only while pause overlay / virtual keyboard is open.
+        // 500Hz (2ms) HID polling while streaming to shorten detection delay after a controller
+        // report lands; keep 30ms only while pause overlay / virtual keyboard is open.
         const bool pausedNow = m_paused.load();
         const auto step = pausedNow ? std::chrono::milliseconds(30)
-                                    : std::chrono::milliseconds(5);
+                                    : std::chrono::milliseconds(2);
         nextTick += step;
         const auto nowSteady = std::chrono::steady_clock::now();
         if (nextTick + std::chrono::milliseconds(16) < nowSteady) {

@@ -953,6 +953,10 @@ void LevelUpStreamView::draw(NVGcontext* vg,
     const int surfaceWidth = m_videoSurfaceW;
     const int surfaceHeight = m_videoSurfaceH;
     bool freshFrame = false;
+#ifdef LEVELUP_RX_PROFILE
+    const int64_t workStartUs = std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+#endif
     AVFrameHolder::instance().get([this, vg, surfaceWidth, surfaceHeight](AVFrame* frame) {
         if (frame && frame->width > 0 && frame->height > 0) {
             m_lastVideoFrameW = frame->width;
@@ -965,12 +969,15 @@ void LevelUpStreamView::draw(NVGcontext* vg,
 #ifdef LEVELUP_RX_PROFILE
     const auto drawUs = std::chrono::duration_cast<std::chrono::microseconds>(
         std::chrono::steady_clock::now().time_since_epoch()).count();
-    if (m_drawWindow.record(drawUs, freshFrame)) {
+    const uint64_t workUs = static_cast<uint64_t>(std::max<int64_t>(0, drawUs - workStartUs));
+    if (m_drawWindow.record(drawUs, freshFrame, workUs)) {
         logInfo("[Draw] ms=" + std::to_string((drawUs - m_drawWindow.start) / 1000) +
                 " fresh=" + std::to_string(m_drawWindow.fresh) +
                 " draws=" + std::to_string(m_drawWindow.draws) +
                 " maxGapUs=" + std::to_string(m_drawWindow.maxGap) +
-                " gaps100ms=" + std::to_string(m_drawWindow.stalls));
+                " gaps100ms=" + std::to_string(m_drawWindow.stalls) +
+                " workEmaUs=" + std::to_string(m_drawWindow.workEmaUs) +
+                " workMaxUs=" + std::to_string(m_drawWindow.workMaxUs));
         m_drawWindow.advance(drawUs);
     }
 #endif
