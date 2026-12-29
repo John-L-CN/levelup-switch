@@ -96,7 +96,8 @@
 
 | 版本 | 分支及实验 | 状态 |
 |---|---|---|
-| 9029 | RX：首包时把 libdatachannel 媒体线程固定 core1（prio 0x22）；日志 core/oldPreferred | 主机构建通过，待真机验证 |
+| 9030 | RX：Deko3D swapchain 默认 2 图（rx-swap3.flag 回3）；日志 [Swap] images | 主机构建通过，待真机验证 |
+| 9029 | RX：首包时把 libdatachannel 媒体线程固定 core1（prio 0x22）；日志 core/oldPreferred | 已合并 PR #61；用户新局仍在 9028 进程（BOOT 0.4.9028），未取得真机数据；libjuice 已由 SWITCH-RX-SCHED 固定 core1，该 pin 重复 |
 | 9028 | 串流活跃输入 2 ms；RX [Draw] 追加 workEmaUs/workMaxUs | 真机同局：poll 1989 µs 生效；1581 段 util 52.8%/RTT 32；1020 风暴 util 89.7–95.1%/RTT 215–259/maxPollGap 139.5/30 broken；workEmaUs 43–78 µs |
 | 9027 | 串流输入固定 5 ms（取消静止 3 s 后 16 ms） | 真机短局：poll 4992us/max 5009us 证实策略；1581+华东 Edge 仍 gap 717 包、oob 20.7%，超频不等于无丢包 |
 | 9026 | 串流暂停 LAN 日志监听释放套接字；RX curl errorbuffer 与 TCP socket 探针 | 真机：-- 恢复显示，监听 suspend/resume 生效；默认 1020 仍有收包余量丢包，1581 干净；探针未触发 |
@@ -208,3 +209,10 @@
 - `workEmaUs` 43–78 µs、`workMaxUs` 82–250 µs（首窗初始化 6.5 ms）→ renderer draw + AVFrame get 几乎不占帧预算；剩余延迟在 qwait 与 present/VSync，低延迟 VSync 因 0xe72 仍关闭。
 - 9029 单变量：RX 在媒体首包回调线程 `svcSetThreadCoreMask` 固定 core1（允许序列第 2 核）、prio 0x22 不变，避开 core0 UI/deko3d 与 core2 解码；仅输入 0x1F 在其上短暂抢占。目标是降低 recvAvg 被抢占膨胀、压掉 90–95% util 风暴与输入 139 ms 卡顿。
 - 判读：若 1020 下 `[RTC] ... core=1` 且 util/<80%、RTT 稳定、maxPollGap<5 ms、broken 减少，则隔离有效；若 util 仍 >85%，下一单变量为 bsd UDP recv 缓冲或 bsdRecvMMsg 批收（9007 直接接口不同 POSIX 禁路），不改码率/画质/NACK。OFF 不含该 RX 分支。
+
+
+## 9028 默认频率回写、9029 未运行与 9030（2026-12-29）
+
+- 最新日志仍 BOOT `0.4.9028`（单进程两局）；9029 的 `core=/oldPreferred=` 日志未出现，证明 LAN 更新未重启客户端，9029 未上机。9029 新增 pin 与 libjuice `SWITCH-RX-SCHED` core1 重复。
+- 9028 新局全程 1020：RTT median 40 / p90 73 / max 302 ms；recvAvg 236.6 µs、util 65.6%、NACK≈300/5 s、oob 23%、broken 7、21:47:02 窗 32 fps（gap264）；qwait 7.3–24.5 ms；workEma 47–77 µs；input poll≈1.99 ms、maxPollGap 2–13 ms、send 0.8–2.3 ms。输入采样本地未见百毫秒卡顿，粘手感指向网络 RTT/重传与显示队列。
+- 9030 单变量（RX）：swapchain 3→2 张图片（`rx-swap3.flag` 同包回3，非 RX 保持3），检验低延迟呈现队列能否省约一帧（~16 ms）；启动日志 `[Swap] images=N`。需先退出旧进程，确认 BOOT 0.4.9030 后再测。

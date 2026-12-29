@@ -60,6 +60,21 @@ if (PLATFORM_SWITCH)
     else ()
         message(WARNING "borealis power hooks skipped: target files not found")
     endif ()
+
+    if (EXISTS "${_levelup_borealis_video_cpp}")
+        execute_process(
+            COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/patch_borealis_swap2.py"
+                    "${_levelup_borealis_video_cpp}"
+            RESULT_VARIABLE _levelup_borealis_swap2_rc
+            OUTPUT_VARIABLE _levelup_borealis_swap2_out
+            ERROR_VARIABLE _levelup_borealis_swap2_err)
+        string(STRIP "${_levelup_borealis_swap2_out}" _levelup_borealis_swap2_out)
+        if (_levelup_borealis_swap2_rc EQUAL 0)
+            message(STATUS "borealis RX swap2 hook: ${_levelup_borealis_swap2_out}${_levelup_borealis_swap2_err}")
+        else ()
+            message(WARNING "borealis RX swap2 hook failed (rc=${_levelup_borealis_swap2_rc}): ${_levelup_borealis_swap2_out}${_levelup_borealis_swap2_err}")
+        endif ()
+    endif ()
 endif ()
 
 add_subdirectory(borealis/library)
