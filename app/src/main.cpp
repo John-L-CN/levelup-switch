@@ -210,7 +210,12 @@ int main(int argc, char* argv[]) {
 #if defined(__SWITCH__) && defined(LEVELUP_ENABLE_WEBRTC)
     mkdir("sdmc:/switch", 0777);
     mkdir("sdmc:/switch/levelup-nx", 0777);
-    if (FILE* log = fopen("sdmc:/switch/levelup-nx/levelup.log", "w")) {
+#ifdef LEVELUP_RX_PROFILE
+    constexpr auto logMode = "w+b";
+#else
+    constexpr auto logMode = "w";
+#endif
+    if (FILE* log = fopen("sdmc:/switch/levelup-nx/levelup.log", logMode)) {
         // Line-buffered so the last completed log line survives a crash.
         setvbuf(log, nullptr, _IOLBF, 8192);
         g_levelupLogFile = log;
@@ -249,7 +254,7 @@ int main(int argc, char* argv[]) {
     // Local HTTP sidecar for the log file: started only when the log file exists.
     levelup::LogHttp logHttp;
     if (g_levelupLogFile &&
-        logHttp.start("sdmc:/switch/levelup-nx/levelup.log",
+        logHttp.start(g_levelupLogFile,
                       "sdmc:/switch/levelup-nx/log-http.key")) {
         brls::Logger::info("[LOGHTTP] serving levelup.log on port {}", 18080);
     }
