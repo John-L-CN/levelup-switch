@@ -38,6 +38,9 @@ public:
     void stop();
 
     bool running() const { return running_.load(std::memory_order_acquire); }
+#ifdef LEVELUP_RX_PROFILE
+    const char* takeFailure();
+#endif
     const char* startStatus() const { return started_ && !running() ? "listener stopped" : status_; }
 
 private:
