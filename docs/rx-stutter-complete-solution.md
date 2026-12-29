@@ -54,6 +54,9 @@
 | 9026 默认 1020 MHz 丢包来自链路而非客户端余量 | 已证伪（本次） | 同局 1020：recvAvg 215 µs、util 60%（瞬时窗最高约 76%）、RTT p90 43、gap 3/92/126/853/259/222、4 低窗；切 1581/307/1331 后 recvAvg 157.5 µs、util 48.2%、RTT p90 28、无低窗仅 1 包 gap。GPU/EMC 相同，仅 CPU 变化；客户端收包吞吐余量在 1020 不足 |
 | 超频 1581 即可消除丢包 | 已证伪（9027 短局） | 9027 全程 1581/307/1331，华东 Edge 27.222.10.170：oob 19194/92577（20.7% 乱序）、NACK 累计 6144、21:18:19 gap 717 包→末窗 53.8 fps。乱序/丢包与边缘链路相关，非频率单一因素 |
 | 9027 固定 5 ms 消除静止后 16 ms 回退 | 已证实（策略日志） | 9027 两次 Perf `poll=4992us max=5005/5009us`，空闲期间无 16 ms 样本；changes 8→53、pressedPkts 11→54；静止后首按主观收益未量化 |
+| 9028 1020 MHz RTT 风暴/输入卡顿是纯网络原因 | 已证伪（同局对照） | 同局 1020 风暴段 recv util 89.7–95.1%、recvAvg 294–300 µs、RTT 中位 215–218 ms、maxPollGap 49.8/139.5 ms；1581 段 util 52.8%、recvAvg 163 µs、RTT 中位 32 ms、maxPollGap 2.0 ms。华东 Edge 乱序/NACK 负荷叠加 1020 收包饱和 |
+| 9028 绘制端占满 16.7 ms 帧预算 | 已证伪（walk probe） | workEmaUs 43–78 µs、workMaxUs<250 µs（首窗初始化 6.5 ms）；帧预算余量在 qwait/present/VSync |
+| 9028 输入 2 ms 轮询生效 | 已证实 | Perf `in(poll=1989us ...)` 恒定；1020 风暴窗 maxPollGap 49.8/139.5 ms 属系统拖住输入线程，非轮询间隔本身 |
 | 9021 在本次设备上可直接读取 | 已证伪（仅本次尝试） | 有线直连 TCP 拒绝，未获得 HTTP 响应，尚无法区分密钥、监听初始化、运行版本及网络原因 |
 | 9021 取日志对串流无影响 | 未证实 | 需同包比较无密钥、启动后空闲、每两秒增量读取三种状态 |
 | Switch 比安卓慢的主因是解码后排队 | 未证实 | 历史 9017 的 9 个 qwaitUs 平滑采样中位数为 31.38 ms；9024 已把 qwait 降到 5–13 ms 仍缺双端按键到上屏测量 |
@@ -93,7 +96,8 @@
 
 | 版本 | 分支及实验 | 状态 |
 |---|---|---|
-| 9028 | 串流活跃输入 2 ms（无线/触摸子扫描保持墙钟节奏）；RX [Draw] 追加 workEmaUs/workMaxUs | 主机构建通过，待真机验证 |
+| 9029 | RX：首包时把 libdatachannel 媒体线程固定 core1（prio 0x22）；日志 core/oldPreferred | 主机构建通过，待真机验证 |
+| 9028 | 串流活跃输入 2 ms；RX [Draw] 追加 workEmaUs/workMaxUs | 真机同局：poll 1989 µs 生效；1581 段 util 52.8%/RTT 32；1020 风暴 util 89.7–95.1%/RTT 215–259/maxPollGap 139.5/30 broken；workEmaUs 43–78 µs |
 | 9027 | 串流输入固定 5 ms（取消静止 3 s 后 16 ms） | 真机短局：poll 4992us/max 5009us 证实策略；1581+华东 Edge 仍 gap 717 包、oob 20.7%，超频不等于无丢包 |
 | 9026 | 串流暂停 LAN 日志监听释放套接字；RX curl errorbuffer 与 TCP socket 探针 | 真机：-- 恢复显示，监听 suspend/resume 生效；默认 1020 仍有收包余量丢包，1581 干净；探针未触发 |
 | 9025 | Eager 帧龄跳过仅 depth ≥3；RX curl 失败细节 | 真机：干净窗 fresh 59.32、qwait 10.6–17.2 ms，帧龄修复有效；整体 58.48，两段链路丢包 747/91 包 7 broken；consumeData 仍 curl=7（socket() 失败），待 9026 |
@@ -196,3 +200,11 @@
 - 输入策略已证实：两次 Perf `in(poll=4992us max=5005/5009us)`，空闲无 16 ms；changes 8→53、pressedPkts 11→54。静止后首按主观延迟未用相机量化。
 - 9028 单变量行为：活跃轮询 5→2 ms（500 Hz），无线扫描/触摸扫描 divisor 同步调整保持 100 ms / 14 ms 墙钟节奏，避免 HID IPC 过载。RX `[Draw]` 追加 `workEmaUs/workMaxUs`（AVFrame get + renderer draw 墙钟），与 16.7 ms 帧周期/`qwaitUs` 对照用于 P3 拆解 present 与绘制余量。
 - 下一步：9028 优先在默认 1020 下实测 `poll≈2000us`、maxPollGapUs 与丢包是否回退；若 workMax 接近或超过 16 ms，先查 renderer draw/present；默认频率丢包另做单一变量（UDP 接收缓冲/收包线程核隔离），不改画质/码率/NACK。
+
+
+## 9028 的真机判读与 9029（2026-12-29）
+
+- 9028 单局同场切换 sys-clk：1020 正常段 util 54.3%、RTT 中位 40；风暴段（21:32:04–34、21:34:14+）recvAvg 295–300 µs、util 89.7–95.1%、RTT 中位 215–218/max 253–259 ms，30 broken、draw 28–43 fps、maxPollGap 49.8/139.5 ms。1581 段 util 52.8%、recvAvg 163 µs、RTT 中位 32/max 41、draw 59–60、maxPollGap 2 ms。华东 Edge 乱序 oob≈20–22%、NACK≈300 calls/5s 持续两段；乱序/NACK 开销叠加 1020 收包饱和是风暴触发链。
+- `workEmaUs` 43–78 µs、`workMaxUs` 82–250 µs（首窗初始化 6.5 ms）→ renderer draw + AVFrame get 几乎不占帧预算；剩余延迟在 qwait 与 present/VSync，低延迟 VSync 因 0xe72 仍关闭。
+- 9029 单变量：RX 在媒体首包回调线程 `svcSetThreadCoreMask` 固定 core1（允许序列第 2 核）、prio 0x22 不变，避开 core0 UI/deko3d 与 core2 解码；仅输入 0x1F 在其上短暂抢占。目标是降低 recvAvg 被抢占膨胀、压掉 90–95% util 风暴与输入 139 ms 卡顿。
+- 判读：若 1020 下 `[RTC] ... core=1` 且 util/<80%、RTT 稳定、maxPollGap<5 ms、broken 减少，则隔离有效；若 util 仍 >85%，下一单变量为 bsd UDP recv 缓冲或 bsdRecvMMsg 批收（9007 直接接口不同 POSIX 禁路），不改码率/画质/NACK。OFF 不含该 RX 分支。

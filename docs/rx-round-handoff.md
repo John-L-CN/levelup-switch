@@ -2,7 +2,9 @@
 
 ## 0. 当前状态速览
 
-- 2026-12-29 首选测试包 9028-input-2ms，v0.4.9028 / ca5fdae，Build ID fd158d393bf84be82ca1e25e9dabed81d11ead04，NACP 0.4.9028，8782021 B，NRO SHA-256 05cfb531580a0683b6252e9132ced8fbf9f9623b4ea7add811341cbc69b80085，匹配 ELF 287ba078dbba7f17b773eae8acdac2c3a7de9804953d2b026295e9e10cae7f54。已编译，待真机验证。行为改动：串流活跃输入轮询 5 ms→2 ms（暂停 30 ms、无线扫描 100 ms、触摸约 14 ms 保持）；RX `[Draw]` 追加 workEmaUs/workMaxUs（AVFrame 取出+renderer draw 耗时）。沿用两份密钥与 rx-age-off.flag，回退 9027/9026。以下为历史状态。
+- 2026-12-29 首选测试包 9029-pin-recv-core1，v0.4.9029 / a35f90b，Build ID d0b5b32104efc75259f602e514aed0882b036222，NACP 0.4.9029，8786117 B，NRO SHA-256 88463b26ac5010a60a1c4c783b70d40a8f7886dffc841546f11160903f3eb806，匹配 ELF b2a95fd6eca6c8b373e72482a276f50351f2f294ed36a71c3a864e0b71872e66。已编译，待真机验证。唯一行为改动（RX）：在首包到达时把 libdatachannel 媒体/track 线程固定到 core 1（prio 维持 0x22，低于输入 0x1F），与 UI/deko3d core0、解码 core2 隔离，并记录 core/oldPreferred。沿用两份密钥与 rx-age-off.flag，回退 9028。以下为历史状态。
+
+- 2026-12-29 历史首选 9028-input-2ms，v0.4.9028 / ca5fdae，Build ID fd158d393bf84be82ca1e25e9dabed81d11ead04。9028 真机（华东 Edge 27.222.10.176）：2 ms 轮询生效（poll≈1989 µs），1581 段 RTT 30–41 ms、recv util 52.8%、input maxPollGap 2 ms；1020 段 RTT 风暴 215–253 ms、recv util 89.7–95.1%、input maxPollGap 最高 139.5 ms、30 broken；draw workEmaUs 43–78 µs、workMaxUs<250 µs。以下为历史状态。
 
 - 2026-12-29 历史首选 9027-input-fixed5，v0.4.9027 / 77af998，Build ID 6e2fc7531a31c7c94bed1bea4a79357e63c92269。9027 真机短局确认固定 5 ms（poll=4992us max=5009us），但本次为 1581 超频、华东 Edge，出现 gap 717 包与大量乱序/NACK；下一轮测试需在 1020 默认频率对照。以下为历史状态。
 
@@ -215,3 +217,20 @@
 - 9028 指纹：分支 `feat/rx-9028-input-2ms-probe`，本地 tag v0.4.9028 / ca5fdae（基线 d91aabf），ON Build ID fd158d393bf84be82ca1e25e9dabed81d11ead04、NACP 0.4.9028、NRO 8782021 B、SHA-256 05cfb531…、ELF 287ba078…；OFF Build ID 29ad513bffe98a058e7288ee6b7da0c566dcd7a2、NACP 0.4.25、无 LogHttp/lan_update、wrappers clean 2；`build/check_elf.py ON` → `LogHttp symbols OK, wrappers clean 3`；ON 含 workEmaUs 字符串。
 - 下一步：9028 需在默认 1020 测试并观察 `poll≈2000us`、maxPollGapUs、send、丢包与 workEmaUs。若 2 ms 未增丢包且主观改善，保留；若 workMax 接近 16 ms 或 present 余量低，进入 P3 低延迟 VSync/呈现修复。默认频率丢包仍需单变量测试（UDP 缓冲/收包线程隔离）并区分链路乱序。
 - 包路径 `Switch/dist/rx-test/9028-input-2ms/LevelUp-NX-v0.4.9028.nro`，符号 `symbols-v0.4.9028/Moonlight.elf`。
+
+
+## 2026-12-29 · 9028 真机同局 1020/1581 对照与 9029 收包线程核隔离
+
+- 证据（本机，不入 Git/PR/Release）：`E:\AICode\lianzidashi\levelup\handoff-9003\20261229-213529-048445-live-levelup.log`（71107 B，625 行，SHA-256 6efaf6cddefd74571c9f2ab9b33182e0c5e44044e1e2e8bca177c028615db6e0）；同名 `.csv`（21393 B，259 行，SHA-256 1d34670f82f14dad6e2fa5ce242a402a2cb2a5e699f067f95b609cde1906b01c）。BOOT 0.4.9028，LOGHTTP suspend/resume 正常、无 consumeData 失败；`eager-age`。
+- 单局 21:29:59–21:34:39（约 4 分 40 秒），1080P profile=3、约 29 Mbps、华东 Edge 27.222.10.176；用户同局切换 sys-clk 对照：1581 21:32:39–21:33:14 共 8 窗；1020 21:30:20–21:32:04（20 窗）、21:33:20–21:34:15（10 窗）及两段风暴窗。54 draw 窗 fresh 55.40、broken 30、maxGap 1033352 µs（全含 1020 丢包风暴与切频停顿）。
+- 对照结果（按 RttPath 加权）：
+  - 1020 正常段：recvAvg 227 µs、util 54.3%、RTT 中位 40/max 60 ms；
+  - 1020 风暴段 21:32:04–32:34 与 21:34:14–35：recvAvg 300.5/294.5 µs、**util 95.1%/89.7%**、RTT 中位 218/215 ms（max 253/259 ms）；21:33:20–34:15 段 util 也达 82.9%、RTT 中位 46/max 352；期间 30 次 broken（gap 11/62/20/162/53/370/192/423 等），draw 低窗 40/43/28/37 fps，音频 plc 62/trim 532；
+  - 1581 段 21:32:39–33:14：recvAvg 163.1 µs、util 52.8%、RTT 中位 32/max 41 ms、无 broken、draw 59–60 fps。
+- 输入 2 ms 生效：`in(poll=1989us ...)` 恒定；但 1020 风暴窗 `maxPollGapUs` 达 49.8 ms / 139.5 ms（1581 段 max=2008 µs），说明同核/锁竞争在 1020 会把输入线程也拖住。send EMA 0.6–8.4 ms。
+- P3 探针首证：`workEmaUs` 43–78 µs、`workMaxUs` 82–250 µs（首窗初始化 6.5 ms），AVFrame 取出+renderer draw 几乎不占 16.7 ms 帧预算；余量在 qwait 与 present/VSync（低延迟 VSync 仍因 `viGetDisplayVsyncEvent 0xe72` 关闭）。
+- 链路侧：本次华东 Edge 全程 oob 约 20–22%（最终 152656/681425）、nackCalls≈300/5s（NACK 累计 6144 级），1581 下也有 300 NACK/窗但 RTT 仍 32 ms；乱序/NACK 负担叠加 1020 收包饱和后引发 RTT/输入卡顿与丢包风暴。
+- 9029 唯一行为改动（RX）：在媒体首包回调首次执行时把该 libdatachannel 线程 `svcSetThreadCoreMask` 固定到允许序列第 2 个核（core 1），优先级维持 0x22；core1 仅有输入 0x1F（2 ms 轮询）和 borealis 低优先任务，避开 core0 的 UI/deko3d 与 core2 的解码。日志改动为 `[RTC] media recv thread priority tuned: prio=0x22 rc=... core=1 oldPreferred=...`。OFF 不含新增分支（无 oldPreferred 字符串）。
+- 9029 指纹：分支 `perf/rx-9029-pin-recv-core1`，本地 tag v0.4.9029 / a35f90b（基线 19bd84e），ON Build ID d0b5b32104efc75259f602e514aed0882b036222、NACP 0.4.9029、NRO 8786117 B、SHA-256 88463b26…、ELF b2a95fd6…；OFF Build ID c4cbb2032f17d31ea43ce1fb8660c79caaf86ee6、NACP 0.4.25、无 LogHttp/lan_update、wrappers clean 2；`build/check_elf.py ON` → `LogHttp symbols OK, wrappers clean 3`。
+- 下一步验证：在默认 1020 同局跑 5 分钟，查看 `[RTC] media recv thread priority tuned ... core=` 是否显示 core=1、recv util 是否从 90–95% 降到 <80%、RTT 风暴与 maxPollGapUs 是否消失、broken/音频是否改善。若仍饱和，下一步单变量试 bsd UDP 接收缓冲扩大或进一步解耦 SCTP 锁；若改善，再进入 P3 present/VSync（workUs 已证明绘制端余量充足）。回退 9028。
+- 包路径 `Switch/dist/rx-test/9029-pin-recv-core1/LevelUp-NX-v0.4.9029.nro`，符号 `symbols-v0.4.9029/Moonlight.elf`。
