@@ -2,6 +2,8 @@
 
 ## 0. 当前状态速览
 
+- 2026-12-29 首选诊断包 9023-lan-accept，本地 v0.4.9023 / 3eb3e94，Build ID 19f22cc68f29b97fc7591aec4ece8f10b104cc54。已编译，待真机验证。沿用 rx-age-off.flag 和两份密钥，回退 9022。以下为历史状态。
+
 - 2026-12-29 首选测试包 9022-lan-age，本地 v0.4.9022 / 3aab9f7，Build ID 51045a1f003f9db8a436f5daf6985607638ae4e5。已编译，待真机验证。默认 eager-age，rx-age-off.flag 回退 eager，整包回退 9021 或正式 v0.4.25。以下为历史状态。
 
 - 2026-12-29 日志诊断首选 9021-log-http（本地 v0.4.9021 / 62fc732，Build ID 8cefcc1235e1ed483eb8649e8462d3a60a16d06c），已编译，待真机验证。用 log-http.key 启停，回退正式 v0.4.25。以下 9016 为历史记录。
@@ -133,3 +135,12 @@
 - 独立诊断工具在 RX 增加 PUT /update。首次手动放置 NRO 到 sdmc:/switch/ 和 log-http.key、lan-update.key 到 sdmc:/switch/levelup-nx/。电脑使用 python tools/push_switch_update.py --init 创建独立升级密钥，后续 python tools/push_switch_update.py SWITCH_IP NRO_PATH。只用可信局域网，HTTP 明文。只新增版本更高的文件，不覆盖运行文件，不自动重启。日志用 python tools/fetch_switch_log.py SWITCH_IP --follow。测试过程中不传包。
 - MSYS2 临时 SD 目录与主机版本 0.4.9020 联测。原文 `test_rx_9017: ALL PASSED`、`age policy PASS`、`client + follow + truncate PASS`、`stop during signed PUT cleaned staging PASS`、`LAN PASS auth, signature, version, traversal, duplicate, bad hash, invalid NRO, real 201, conflict, byte equality`。
 - 9021 直连 TCP 拒绝，无日志与 CSV。9022 已编译，待真机验证。先确认大厅 HTTP 提示及 GET，再固定 1020/307/1331、profile=3、约 30 Mbps 对比同包开关，记录 qwaitUs、fresh、pskip、drop、ovf、reference broken、最长呈现间隔及手感。未验证 5 分钟高动态和 15 分钟热稳定，未证实延迟改善。
+
+## 2026-12-29 · 9023 HTTP 连接诊断（PR #55）
+
+- 基线 main 935faac，分支 fix/lan-accept，独立工作树 Switch-log，沿用隔离的 build/deps/switch 与 switch-ffmpeg-min（d15 副本），不改依赖。测试包本地 tag v0.4.9023 / 3eb3e94。后续按用户要求单独排除正式版中的日志服务和升级模块，不发 OTA。
+- dist/rx-test/9023-lan-accept/ 下 LevelUp-NX-v0.4.9023.nro SHA-256 21d231354156662b80bc8a4690993009dae23c6c7a076488687ec0360d217cba，symbols-v0.4.9023/Moonlight.elf SHA-256 5cbda437354ccb633f8f03303f9284a9d5abfdaf2b04f3994d57a2afb152df90。ON 0.4.9023 Build ID 19f22cc68f29b97fc7591aec4ece8f10b104cc54，OFF 0.4.25 Build ID 9d83b71b251cf4816ef156def1d8e0d5623ef576。readelf 与 NRO 一致，objdump 检查 ON/OFF 的 3/2 个 __wrap_* 无 TPIDR_EL0。
+- 9022 真机从电脑连接成功后，即使未发送 HTTP 字节也立即收到重置，未获得日志或 CSV。已证伪本次重置由 HTTP 认证头错误导致，网络路径及 Switch 端具体原因未证实。
+- 唯一实验变量是连接处理。接入后复核异常对端、先 poll 再读头、按次非阻塞收发，RX 在 UI 报告失败阶段。沿用 9022 的 input、eager-age、rx-age-off.flag 和双密钥，回退 9022。主机 MSYS2 原文 `client + follow + truncate PASS`、`HTTP PASS stop ms 121`、`fragmented GET 0.4 401`、`fragmented GET 1 200`、`signed upload byte equality PASS`。
+- 已编译，待真机验证。只需将新版 NRO 拷到 SD /switch/ 并启动，保留原 log-http.key 与 lan-update.key。先看大厅提示，区分 peer、poll、recv、send 及无提示重置，再验证认证 GET 与增量读取。尚无画面延迟、5 分钟动态和 15 分钟热稳定结论。
+- aea0674 配置隔离复测：OFF 链接清单不含两个模块，ELF 与 NRO 无服务符号及密钥路径。ON 验证用重编 Build ID bdddb578ca33e8714693f9d214c76a136c8aaa99，仅在 Switch-log/build/ON，不交付，不与上面已归档的测试包混用。
