@@ -57,6 +57,9 @@
 | 9028 1020 MHz RTT 风暴/输入卡顿是纯网络原因 | 已证伪（同局对照） | 同局 1020 风暴段 recv util 89.7–95.1%、recvAvg 294–300 µs、RTT 中位 215–218 ms、maxPollGap 49.8/139.5 ms；1581 段 util 52.8%、recvAvg 163 µs、RTT 中位 32 ms、maxPollGap 2.0 ms。华东 Edge 乱序/NACK 负荷叠加 1020 收包饱和 |
 | 9028 绘制端占满 16.7 ms 帧预算 | 已证伪（walk probe） | workEmaUs 43–78 µs、workMaxUs<250 µs（首窗初始化 6.5 ms）；帧预算余量在 qwait/present/VSync |
 | 9028 输入 2 ms 轮询生效 | 已证实 | Perf `in(poll=1989us ...)` 恒定；1020 风暴窗 maxPollGap 49.8/139.5 ms 属系统拖住输入线程，非轮询间隔本身 |
+| 9029 真机默认 1020 心跳 RTT 常态 30–63 ms、1581 常态 31–41 ms | 已证实（2026-12-29 同局同链路） | 9029 误启动日志：1020 48 样本中位 46/p90 63/max 346（切频前风暴起 105–346）；1581 常规 10 样本 31–41 中位 34，仅 22:13:20 链路风暴 gap 288 时 317 |
+| 1020 心跳 RTT 抬升来自 libjuice 收包线程接近饱和 | 已证实（相关性，2026-12-29 同局） | 同局 1020→1581：recvAvg 241→159 µs（0.66 倍≈频率比）、recvfrom 占窗中位 79.4%→52.0%、hbSendUs max 15.5→2.5 ms（除切频首窗）、nackUs 260.6→197.9 ms/5 s；CPU 频率直接缩放逐包 recvfrom 墙钟并放大排队延迟 |
+| 超频可消除链路丢包风暴 | 已证伪（9029 同局） | 切频前 22:12:32–22:13:00 连续 reference broken（gap 4/1/1/15/8/25/24/98，NACK 5 s 增量最高 927）；切 1581 后 22:13:19.950 仍 gap 288（PLI 20→24、NACK 增量 430） |
 | 9021 在本次设备上可直接读取 | 已证伪（仅本次尝试） | 有线直连 TCP 拒绝，未获得 HTTP 响应，尚无法区分密钥、监听初始化、运行版本及网络原因 |
 | 9021 取日志对串流无影响 | 未证实 | 需同包比较无密钥、启动后空闲、每两秒增量读取三种状态 |
 | Switch 比安卓慢的主因是解码后排队 | 未证实 | 历史 9017 的 9 个 qwaitUs 平滑采样中位数为 31.38 ms；9024 已把 qwait 降到 5–13 ms 仍缺双端按键到上屏测量 |
@@ -96,7 +99,8 @@
 
 | 版本 | 分支及实验 | 状态 |
 |---|---|---|
-| 9030 | RX：Deko3D swapchain 默认 2 图（rx-swap3.flag 回3）；日志 [Swap] images | 主机构建通过，待真机验证 |
+| 9029 | RX：首包时把 libdatachannel 媒体线程固定 core1（prio 0x22）；日志 core/oldPreferred | 2026-12-29 22:08 用户误启动 9029 实测：`core=1 oldPreferred=-1` 确认 RX 分支运行；默认 1020 RTT 中位 46/p90 63/max 346、recvAvg 241 µs、util 79.4%；同局 1581 RTT 常规 31–41、recvAvg 159 µs、util 52%；链路风暴切频后仍 gap 288。该 pin 与 libjuice 既有 core1 固定重复，基本无新行为 |
+| 9030 | RX：Deko3D swapchain 默认 2 图（rx-swap3.flag 回3）；日志 [Swap] images | 主机构建通过，NRO 已在 SD；**尚未真机启动**（22:08 日志为 9029 误启动）；待用户选 `LevelUp-NX-v0.4.9030.nro` 验证 |
 | 9029 | RX：首包时把 libdatachannel 媒体线程固定 core1（prio 0x22）；日志 core/oldPreferred | 已合并 PR #61；用户新局仍在 9028 进程（BOOT 0.4.9028），未取得真机数据；libjuice 已由 SWITCH-RX-SCHED 固定 core1，该 pin 重复 |
 | 9028 | 串流活跃输入 2 ms；RX [Draw] 追加 workEmaUs/workMaxUs | 真机同局：poll 1989 µs 生效；1581 段 util 52.8%/RTT 32；1020 风暴 util 89.7–95.1%/RTT 215–259/maxPollGap 139.5/30 broken；workEmaUs 43–78 µs |
 | 9027 | 串流输入固定 5 ms（取消静止 3 s 后 16 ms） | 真机短局：poll 4992us/max 5009us 证实策略；1581+华东 Edge 仍 gap 717 包、oob 20.7%，超频不等于无丢包 |
@@ -216,3 +220,12 @@
 - 最新日志仍 BOOT `0.4.9028`（单进程两局）；9029 的 `core=/oldPreferred=` 日志未出现，证明 LAN 更新未重启客户端，9029 未上机。9029 新增 pin 与 libjuice `SWITCH-RX-SCHED` core1 重复。
 - 9028 新局全程 1020：RTT median 40 / p90 73 / max 302 ms；recvAvg 236.6 µs、util 65.6%、NACK≈300/5 s、oob 23%、broken 7、21:47:02 窗 32 fps（gap264）；qwait 7.3–24.5 ms；workEma 47–77 µs；input poll≈1.99 ms、maxPollGap 2–13 ms、send 0.8–2.3 ms。输入采样本地未见百毫秒卡顿，粘手感指向网络 RTT/重传与显示队列。
 - 9030 单变量（RX）：swapchain 3→2 张图片（`rx-swap3.flag` 同包回3，非 RX 保持3），检验低延迟呈现队列能否省约一帧（~16 ms）；启动日志 `[Swap] images=N`。需先退出旧进程，确认 BOOT 0.4.9030 后再测。
+
+
+## 9029 误启动的判读与 9030 待验（2026-12-29）
+
+- 日志 20261229-221757-live-levelup.log（85505 B，763 行，SHA-256 47c32a15…；CSV 22284 B，SHA-256 a0a51dc0…）BOOT 为 `0.4.9029`，无 `[Swap] images=`；`[RTC] media recv thread priority tuned: prio=0x22 rc=0x0 core=1 oldPreferred=-1` 证实 9029 RX 分支运行。因此本轮数据归 9029，9030 双缓冲仍待真机。
+- 同局 1020/307/1331（49 窗）：RTC DataChannel 1537 心跳 RTT 中位 46/p90 63/max 346 ms；recvAvg 中位 241 µs、recvfrom 占窗中位 79.4%（稳态 76–88%，峰值 96.0%）、recvMax 中位 14.2 ms、nackCalls≈300/5 s、nackUs 中位 260.6 ms/5 s、hbSendUs 中位 3.5/max 15.5 ms。Draw fresh 中位 59.21、min 26.71、maxGap 1.63 s、gaps100ms=9。22:12:32–22:13:00 链路风暴：连续 reference broken（gap 4/1/1/15/8/25/24/98 包）、NACK 增量最高 927/5 s、PLI 4→13。
+- 同局 1581/307/1331（切频时刻 22:13:05，11 窗）：RTC 心跳 RTT 10 个常规样本 31–41 ms（中位 34/p90 41），仅 22:13:20 应激 317 ms（同刻 gap 288 包）；recvAvg 中位 159 µs（0.66 倍≈1020/1581）、util 中位 52.0%、recvMax 中位 6.7 ms、nackCalls 仍≈300/5 s、nackUs 中位 197.9 ms/5 s（0.76 倍）。Draw fresh 中位 60.00、min 50.64（gap288 窗）、maxGap 0.57 s。
+- 结论：默认 1020 下 libjuice 收包线程约 80% 墙钟耗在 `recvfrom`，加上解密/RTP 回调后接近饱和；CPU 超频 1.55 倍把 recvAvg 与 RTT 常态按比例降下来（RTT 典型差值 ~12 ms，抖动 30–63→31–41）。链路风暴来自边缘/Wi-Fi，超频只能降低放大不能消除。用户主观“按键灵敏一些”非 swap2 收益（本轮未跑 9030）。
+- 9030 尚未验证：需退出旧客户端，从相册选 `LevelUp-NX-v0.4.9030.nro`（SD 已有，重复 PUT 返回 409），核对 BOOT 0.4.9030 与 `[Swap] images=2`；若启动崩溃/黑屏，用 `rx-swap3.flag` 回退 3 图。9030 后再做 9031 单变量（首选把 parseRtp+pushRtp/depacketize 从 libjuice 线程卸载到独立工作线程；备选输入线程移出 core1 或 NACK 冷却调优）。
