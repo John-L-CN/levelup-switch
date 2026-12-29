@@ -50,6 +50,7 @@ unsigned int sceLibcHeapSize             = 24 * 1024 * 1024;
 #include <curl/curl.h>
 #include "forwarder_maker.hpp"
 #include "levelup/audren_hub.hpp"
+#include "levelup/log_http.hpp"
 #include "levelup/exit_guard.hpp"
 #include "levelup/rtc_session.hpp"
 #include "levelup/rumble_switch.hpp"
@@ -242,6 +243,15 @@ int main(int argc, char* argv[]) {
 #ifdef LEVELUP_ENABLE_WEBRTC
     brls::Logger::info("[BOOT] 3. brls::Application::init ok");
     levelup::logWebRtcBuildProbe();
+#ifdef __SWITCH__
+    // Local HTTP sidecar for the log file: started only when the log file exists.
+    levelup::LogHttp logHttp;
+    if (g_levelupLogFile &&
+        logHttp.start("sdmc:/switch/levelup-nx/levelup.log",
+                      "sdmc:/switch/levelup-nx/log-http.key")) {
+        brls::Logger::info("[LOGHTTP] serving levelup.log on port {}", 18080);
+    }
+#endif
     brls::Logger::info("[BOOT] 4. webrtc probe ok");
 #endif
 
@@ -363,6 +373,9 @@ int main(int argc, char* argv[]) {
 
 #ifdef LEVELUP_ENABLE_WEBRTC
     brls::Logger::info("[EXIT] main loop returned, tearing down");
+#ifdef __SWITCH__
+    logHttp.stop();
+#endif
     levelup::net::silenceRtcLoggingForExit();
     levelup::input::stopIdleVibrationGuard();
     levelup::feedback::shutdown();
