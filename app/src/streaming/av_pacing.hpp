@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 
 namespace levelup::av {
 
@@ -28,8 +29,14 @@ struct EagerDropPolicy {
     static constexpr size_t kDropThreshold = 4;
     static constexpr size_t kKeepBeforePop = 2;
 
+    bool ageEnabled = false;
+
     size_t excessToDrop(size_t queueSize) const {
         return queueSize >= kDropThreshold ? (queueSize - kKeepBeforePop) : 0;
+    }
+
+    bool dropAged(size_t depth, int64_t waitUs) const {
+        return ageEnabled && depth >= 2 && waitUs >= 16667;
     }
 };
 
