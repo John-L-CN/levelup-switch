@@ -1,4 +1,4 @@
-// Minimal read-only HTTP server for the LevelUp log file.
+// LevelUp log downloads and opt-in RX package uploads.
 //
 // Design notes:
 //   * Single background thread (pthread_create, no exceptions needed anywhere).
@@ -58,11 +58,28 @@ constexpr int kOpenReadFlags = O_RDONLY;
 constexpr int kOpenReadFlags = O_RDONLY | O_CLOEXEC;
 #endif
 
-#if defined(MSG_NOSIGNAL)
-constexpr int kSendFlags = MSG_NOSIGNAL;
+#ifdef MSG_DONTWAIT
+constexpr int kRecvFlags = MSG_DONTWAIT;
 #else
-constexpr int kSendFlags = 0;
+constexpr int kRecvFlags = 0;
 #endif
+#if defined(MSG_NOSIGNAL) && !defined(__SWITCH__)
+constexpr int kSendFlags = MSG_NOSIGNAL | kRecvFlags;
+#else
+constexpr int kSendFlags = kRecvFlags;
+#endif
+
+#ifdef LEVELUP_RX_PROFILE
+std::atomic<const char*> lastFailure{nullptr};
+#endif
+
+void noteHttpFailure(const char* stage) {
+#ifdef LEVELUP_RX_PROFILE
+    lastFailure.store(stage, std::memory_order_relaxed);
+#else
+    (void)stage;
+#endif
+}
 
 // ------------------------------------------------------------------ helpers
 
@@ -213,6 +230,7 @@ bool sendAll(int fd, const char* data, size_t len, int64_t deadlineMs,
             if (!waitEvent(running, fd, POLLOUT, deadlineMs)) return false;
             continue;
         }
+        noteHttpFailure("send");
         return false;  // peer gone or hard error
     }
     return true;
@@ -251,7 +269,7 @@ void closeGracefully(int fd) {
     ::shutdown(fd, SHUT_WR);
     char sink[256];
     for (int i = 0; i < 4; ++i) {
-        const ssize_t n = ::recv(fd, sink, sizeof(sink), 0);
+        const ssize_t n = ::recv(fd, sink, sizeof(sink), kRecvFlags);
         if (n > 0) continue;
         if (n < 0 && errno == EINTR) continue;
         break;  // EOF, EAGAIN (nothing pending) or error
@@ -436,7 +454,12 @@ size_t findHeadEnd(const char* buf, size_t used) {
 
 void handleConnection(int fd, const char* logPath, const char* key,
                       const std::atomic<bool>& running) {
-    if (!setNonBlocking(fd)) return;
+#ifndef MSG_DONTWAIT
+    if (!setNonBlocking(fd)) {
+        noteHttpFailure("nonblock");
+        return;
+    }
+#endif
 #if defined(SO_NOSIGPIPE)
     const int one = 1;
     ::setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
@@ -454,7 +477,11 @@ void handleConnection(int fd, const char* logPath, const char* key,
     while (used < kHeadCap) {
         if (!running.load(std::memory_order_acquire)) return;
         if (monotonicMs() >= requestDeadline) return;
-        const ssize_t n = ::recv(fd, io + used, kHeadCap - used, 0);
+        if (!waitEvent(running, fd, POLLIN, requestDeadline)) {
+            noteHttpFailure("poll");
+            return;
+        }
+        const ssize_t n = ::recv(fd, io + used, kHeadCap - used, kRecvFlags);
         if (n > 0) {
             used += static_cast<size_t>(n);
             headLen = findHeadEnd(io, used);
@@ -463,8 +490,9 @@ void handleConnection(int fd, const char* logPath, const char* key,
         }
         if (n == 0) return;  // client closed
         if (errno == EINTR) continue;
-        if (errno != EAGAIN && errno != EWOULDBLOCK) return;
-        if (!waitEvent(running, fd, POLLIN, requestDeadline)) return;
+        if (errno == EAGAIN || errno == EWOULDBLOCK) continue;
+        noteHttpFailure("recv");
+        return;
     }
 
     const int64_t sendDeadline = monotonicMs() + kSendTimeoutMs;
@@ -519,7 +547,7 @@ void handleConnection(int fd, const char* logPath, const char* key,
                     idleDeadline = monotonicMs() + 5000;
                     return static_cast<int>(n);
                 }
-                const ssize_t n = ::recv(fd, dst, max, 0);
+                const ssize_t n = ::recv(fd, dst, max, kRecvFlags);
                 if (n > 0) {
                     idleDeadline = monotonicMs() + 5000;
                     return static_cast<int>(n);
@@ -555,6 +583,7 @@ void handleConnection(int fd, const char* logPath, const char* key,
     // Fixed snapshot of the log file; the request never chooses the path.
     const int fileFd = ::open(logPath, kOpenReadFlags);
     if (fileFd < 0) {
+        noteHttpFailure("open log");
         sendStatus(fd, 503, "Service Unavailable", "", sendDeadline, running);
         return;
     }
@@ -679,6 +708,12 @@ int createListener(const char*& stage) {
 
 LogHttp::~LogHttp() { stop(); }
 
+#ifdef LEVELUP_RX_PROFILE
+const char* LogHttp::takeFailure() {
+    return lastFailure.exchange(nullptr, std::memory_order_relaxed);
+}
+#endif
+
 bool LogHttp::start(const char* logPath, const char* keyPath) {
     if (started_) return false;
     if (logPath == nullptr || logPath[0] == '\0') return false;
@@ -765,6 +800,7 @@ void LogHttp::serve() {
             if (client < 0) {
                 if (errno == EINTR) continue;
                 if (errno == EAGAIN || errno == EWOULDBLOCK) break;  // drained
+                noteHttpFailure("accept");
                 // Resource exhaustion (EMFILE/ENFILE/...): back off a little
                 // instead of spinning on the still pending connection.
                 struct timespec pause;
@@ -773,15 +809,33 @@ void LogHttp::serve() {
                 ::nanosleep(&pause, nullptr);
                 break;
             }
-            if (peer.sin_family == AF_INET && isPrivatePeer(peer)) {
-                handleConnection(client, logPath_.c_str(), key_, running_);
+            bool peerOk = peerLen == sizeof(peer) && peer.sin_family == AF_INET &&
+                          isPrivatePeer(peer);
+            if (!peerOk) {
+                ::memset(&peer, 0, sizeof(peer));
+                peerLen = sizeof(peer);
+                if (::getpeername(client, reinterpret_cast<struct sockaddr*>(&peer),
+                                  &peerLen) != 0) {
+                    noteHttpFailure("getpeername");
+                    ::close(client);
+                    continue;
+                }
+                peerOk = peerLen == sizeof(peer) && peer.sin_family == AF_INET &&
+                         isPrivatePeer(peer);
+                if (!peerOk) {
+                    noteHttpFailure("peer rejected");
+                    ::close(client);
+                    continue;
+                }
             }
+            handleConnection(client, logPath_.c_str(), key_, running_);
             ::close(client);
         }
     }
 
     ::close(listenFd_);
     listenFd_ = -1;
+    if (running_.load(std::memory_order_acquire)) noteHttpFailure("listener poll");
     running_.store(false, std::memory_order_release);
 }
 

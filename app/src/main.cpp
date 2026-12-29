@@ -353,6 +353,17 @@ int main(int argc, char* argv[]) {
     bool vitaHealthReported = false;
 #endif
     while (brls::Application::mainLoop()) {
+#if defined(__SWITCH__) && defined(LEVELUP_ENABLE_WEBRTC) && defined(LEVELUP_RX_PROFILE)
+        // Keep socket-thread diagnostics off the UI thread until the next frame.
+        static unsigned httpCooldown = 0;
+        if (httpCooldown) {
+            --httpCooldown;
+        } else if (const char* stage = logHttp.takeFailure()) {
+            brls::Logger::info("[LOGHTTP] failure: {}", stage);
+            brls::Application::notify(std::string("HTTP: ") + stage);
+            httpCooldown = 300;
+        }
+#endif
 #ifdef LEVELUP_ENABLE_WEBRTC
         static bool firstFrameLogged = false;
         if (!firstFrameLogged) {
