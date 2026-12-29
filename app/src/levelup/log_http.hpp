@@ -1,0 +1,54 @@
+// Read-only HTTP server that exposes a single log file to the local network.
+//
+// Only clients in private IPv4 ranges (10/8, 172.16/12, 192.168/16) or
+// loopback are served, and the server only starts when a dedicated key file
+// holds a 64 digit hex key.  See log_http.cpp for the full behaviour.
+#pragma once
+
+#include <pthread.h>
+
+#include <atomic>
+#include <cstddef>
+#include <string>
+
+namespace levelup {
+
+class LogHttp {
+public:
+    // Length of the hex key stored in the key file.
+    static constexpr size_t kKeyLen = 64;
+
+    LogHttp() = default;
+    ~LogHttp();
+
+    LogHttp(const LogHttp&) = delete;
+    LogHttp& operator=(const LogHttp&) = delete;
+
+    // Starts the background server on TCP 18080.
+    // Returns false and leaves the server stopped when:
+    //   * keyPath is missing or does not contain a 64 digit hex key
+    //     (one trailing "\n" / "\r\n" is tolerated),
+    //   * the listening socket cannot be created,
+    //   * the worker thread cannot be created.
+    // Meant to be called from the control thread; never call start() and stop()
+    // concurrently.
+    bool start(const char* logPath, const char* keyPath);
+
+    // Stops the server and joins the worker thread.  Idempotent.
+    void stop();
+
+    bool running() const { return running_.load(std::memory_order_acquire); }
+
+private:
+    static void* threadEntry(void* self);
+    void serve();
+
+    pthread_t thread_{};
+    std::string logPath_;
+    int listenFd_ = -1;
+    char key_[kKeyLen + 1] = {0};  // normalized lowercase hex, never logged
+    std::atomic<bool> running_{false};
+    bool started_ = false;         // touched by the control thread only
+};
+
+}  // namespace levelup
