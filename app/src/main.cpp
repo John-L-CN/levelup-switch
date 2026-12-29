@@ -50,7 +50,7 @@ unsigned int sceLibcHeapSize             = 24 * 1024 * 1024;
 #include <curl/curl.h>
 #include "forwarder_maker.hpp"
 #include "levelup/audren_hub.hpp"
-#if defined(__SWITCH__) && defined(LEVELUP_RX_PROFILE)
+#if defined(__SWITCH__) && (defined(LEVELUP_RX_PROFILE) || defined(LEVELUP_LAN_TEST))
 #include "levelup/log_http.hpp"
 #endif
 #include "levelup/exit_guard.hpp"
@@ -210,7 +210,7 @@ int main(int argc, char* argv[]) {
 #if defined(__SWITCH__) && defined(LEVELUP_ENABLE_WEBRTC)
     mkdir("sdmc:/switch", 0777);
     mkdir("sdmc:/switch/levelup-nx", 0777);
-#ifdef LEVELUP_RX_PROFILE
+#if defined(LEVELUP_RX_PROFILE) || defined(LEVELUP_LAN_TEST)
     constexpr auto logMode = "w+b";
 #else
     constexpr auto logMode = "w";
@@ -250,7 +250,7 @@ int main(int argc, char* argv[]) {
 #ifdef LEVELUP_ENABLE_WEBRTC
     brls::Logger::info("[BOOT] 3. brls::Application::init ok");
     levelup::logWebRtcBuildProbe();
-#if defined(__SWITCH__) && defined(LEVELUP_RX_PROFILE)
+#if defined(__SWITCH__) && (defined(LEVELUP_RX_PROFILE) || defined(LEVELUP_LAN_TEST))
     // Local HTTP sidecar for the log file: started only when the log file exists.
     levelup::LogHttp logHttp;
     if (g_levelupLogFile &&
@@ -338,10 +338,12 @@ int main(int argc, char* argv[]) {
     // Create and push the main activity to the stack if cannot run game from arguments
 #ifdef LEVELUP_ENABLE_WEBRTC
     brls::Application::pushActivity(new levelup::ui::LevelUpLobbyActivity());
-#if defined(__SWITCH__) && defined(LEVELUP_RX_PROFILE)
+#if defined(__SWITCH__) && (defined(LEVELUP_RX_PROFILE) || defined(LEVELUP_LAN_TEST))
     const std::string httpStatus = std::string("HTTP ") + logHttp.startStatus();
     brls::Logger::info("[LOGHTTP] {}", httpStatus);
+#if defined(LEVELUP_RX_PROFILE)
     brls::Application::notify(httpStatus);
+#endif
 #endif
     brls::Logger::info("[BOOT] 6. pushActivity ok");
     brls::Application::enableDebuggingView(false);
@@ -396,7 +398,7 @@ int main(int argc, char* argv[]) {
 
 #ifdef LEVELUP_ENABLE_WEBRTC
     brls::Logger::info("[EXIT] main loop returned, tearing down");
-#if defined(__SWITCH__) && defined(LEVELUP_RX_PROFILE)
+#if defined(__SWITCH__) && (defined(LEVELUP_RX_PROFILE) || defined(LEVELUP_LAN_TEST))
     logHttp.stop();
 #endif
     levelup::net::silenceRtcLoggingForExit();

@@ -441,9 +441,10 @@ void AVFrameQueue::configure(
     eagerPolicy.ageEnabled = !levelup::rx::flagExists("rx-age-off.flag");
 #else
     // Release builds use the same eager latest-wins pacing validated in the
-    // 9017 RX build. Legacy zero-buffer pacing is only reachable through the
-    // RX-only rx-pace-legacy.flag for A/B.
+    // 9017 RX build, including the depth>=3 age-based trim (9025). Legacy
+    // zero-buffer pacing is only reachable through the RX-only rx-pace-legacy.flag.
     llPacingMode = levelup::av::LlMode::Eager;
+    eagerPolicy.ageEnabled = true;
 #endif
     renderQueueWaitEmaUs = 0;
 }
