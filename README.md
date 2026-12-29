@@ -108,7 +108,17 @@ python scripts/ci/publish_update.py --tag v0.2.0 --nro dist/LevelUp-NX-v0.2.0.nr
 
 `publish_release.py` 的凭据取自 git 凭据管理器（`git credential fill`），不在任何文件里存 PAT；不带 `--apply` 时只做 dry-run；`--nro` 省略则自动取 `build/switch/` 下最新的 `LevelUp-NX*.nro`。打包逻辑有单测覆盖：`python -m unittest discover -s scripts/ci`。
 
+正式版构建保留局域网日志/更新 HTTP 开发者通道：配置时加 `-DLEVELUP_LAN_TEST=ON`（仅在 `sdmc:/switch/levelup-nx/log-http.key` 存在时监听 18080，串流期间自动暂停监听、回大厅恢复；更新需 `lan-update.key`）。
+
 ### 变更记录
+
+#### v0.5.0（2026-12-29，**正式版 / stable**）
+
+- **操作更跟手**：串流画面调度改为双缓冲，减少一帧显示排队延迟；活跃输入轮询提升到 2 ms。
+- **1080p 准原生体验提示**：设置页「画质」下方与选择 1080p 准原生时提示——默认 CPU 频率下可能出现按键延迟或 RTT 波动，追求极致跟手体验建议用 sys-clk 将 CPU 超频至 1580 MHz。
+- **修复游戏内菜单游玩时长/积分消耗显示 `--`**：串流期间释放本地日志监听端口，避免占用网络资源。
+- **低余额续费提示更久**：续费通知横幅显示时间由 1 分钟延长到 3 分钟。
+- **画面更稳**：保留一帧画面储备，只在积压较深时跳过旧帧，降低卡顿与画面排队。
 
 #### v0.4.25（2026-12-27，**正式版 / stable**）
 

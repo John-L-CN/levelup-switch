@@ -4,7 +4,7 @@
 #include "levelup/crypto_util.hpp"
 #include "levelup/exit_guard.hpp"
 #include "levelup/log.hpp"
-#if defined(__SWITCH__) && defined(LEVELUP_RX_PROFILE)
+#if defined(__SWITCH__) && (defined(LEVELUP_RX_PROFILE) || defined(LEVELUP_LAN_TEST))
 #include "levelup/log_http.hpp"
 #endif
 #include "levelup/rumble_switch.hpp"
@@ -743,7 +743,7 @@ void LevelUpStreamView::startSession() {
 #ifdef LEVELUP_RX_PROFILE
     m_drawWindow = {};
 #endif
-#if defined(__SWITCH__) && defined(LEVELUP_RX_PROFILE)
+#if defined(__SWITCH__) && (defined(LEVELUP_RX_PROFILE) || defined(LEVELUP_LAN_TEST))
     levelup::suspendLogHttpForStream();
 #endif
     m_orchestrator.start(lcfg);
@@ -2705,7 +2705,7 @@ void LevelUpStreamView::exitStream() {
     AVFrameHolder::instance().cleanup();
 #endif
 
-#if defined(__SWITCH__) && defined(LEVELUP_RX_PROFILE)
+#if defined(__SWITCH__) && (defined(LEVELUP_RX_PROFILE) || defined(LEVELUP_LAN_TEST))
     levelup::resumeLogHttpAfterStream();
 #endif
 

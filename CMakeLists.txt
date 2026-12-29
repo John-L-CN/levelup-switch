@@ -88,8 +88,9 @@ set(VERSION_MAJOR "1")
 set(VERSION_MINOR "6")
 set(VERSION_ALTER "0")
 set(VERSION_BUILD "1")
-set(LEVELUP_VERSION "0.4.25") # 必须与对外发布的 git tag（vX.Y.Z）一致
+set(LEVELUP_VERSION "0.5.0") # 必须与对外发布的 git tag（vX.Y.Z）一致
 option(LEVELUP_RX_PROFILE "Instrument the Switch 1 receive and heartbeat path" OFF)
+option(LEVELUP_LAN_TEST "Keep authenticated LAN log/update HTTP developer channel" OFF)
 if (LEVELUP_RX_PROFILE AND PLATFORM_SWITCH AND NOT PLATFORM_SWITCH2 AND LEVELUP_ENABLE_WEBRTC)
     execute_process(COMMAND git describe --tags --exact-match --match "v[0-9]*"
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" OUTPUT_VARIABLE _rx_tag
@@ -215,8 +216,8 @@ unset(_moonlight_vcpkg_triplet_dir)
 
 set(CMAKE_POLICY_DEFAULT_CMP0077 NEW)
 add_subdirectory(extern)
-if (TARGET borealis AND LEVELUP_RX_ACTIVE)
-    target_compile_definitions(borealis PRIVATE LEVELUP_RX_PROFILE=1)
+if (TARGET borealis AND PLATFORM_SWITCH AND NOT PLATFORM_SWITCH2)
+    target_compile_definitions(borealis PRIVATE LEVELUP_SWITCH_SWAP2=1)
 endif ()
 if ((PLATFORM_IOS OR PLATFORM_VISIONOS) AND TARGET borealis)
     get_target_property(_borealis_interface_options borealis INTERFACE_COMPILE_OPTIONS)
@@ -273,7 +274,7 @@ else ()
     endif ()
 endif ()
 
-if (NOT LEVELUP_RX_ACTIVE)
+if (NOT LEVELUP_RX_ACTIVE AND NOT LEVELUP_LAN_TEST)
     list(REMOVE_ITEM MAIN_SRC ${CMAKE_CURRENT_SOURCE_DIR}/app/src/levelup/log_http.cpp ${CMAKE_CURRENT_SOURCE_DIR}/app/src/levelup/lan_update.cpp)
 endif()
 
@@ -701,6 +702,9 @@ if (LEVELUP_ENABLE_WEBRTC)
     if (LEVELUP_RX_ACTIVE)
         target_compile_definitions(${PROJECT_NAME} PRIVATE LEVELUP_RX_PROFILE=1)
         target_link_options(${PROJECT_NAME} PRIVATE "-Wl,--wrap=recvfrom")
+    endif()
+    if (LEVELUP_LAN_TEST AND PLATFORM_SWITCH AND NOT PLATFORM_SWITCH2)
+        target_compile_definitions(${PROJECT_NAME} PRIVATE LEVELUP_LAN_TEST=1)
     endif()
     target_include_directories(${PROJECT_NAME} PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/app/src
