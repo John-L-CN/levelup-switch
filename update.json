@@ -1,30 +1,30 @@
 {
   "schema_version": 1,
-  "version": "0.5.0",
-  "tag": "v0.5.0",
-  "filename": "LevelUp-NX-v0.5.0.nro",
-  "size": 8769733,
-  "sha256": "dbd9d4805c13ac4153178b559613c9e7fd2ee823c5167edbc66dfd7d214178fc",
-  "published_at": "2026-12-29T15:12:29Z",
-  "changelog": "- 操作更跟手：串流画面调度改为双缓冲，减少一帧显示排队延迟；活跃输入轮询提升到 2 ms。\n- 1080p 准原生体验提示：设置页「画质」下方与选择 1080p 准原生时提示——默认 CPU 频率下可能出现按键延迟或 RTT 波动，追求极致跟手体验建议用 sys-clk 将 CPU 超频至 1580 MHz。\n- 修复游戏内菜单游玩时长/积分消耗显示 --：串流期间释放本地日志监听端口，避免占用网络资源。\n- 低余额续费提示更久：续费通知横幅显示时间由 1 分钟延长到 3 分钟。\n- 画面更稳：保留一帧画面储备，只在积压较深时跳过旧帧，降低卡顿与画面排队。",
+  "version": "0.5.3",
+  "tag": "v0.5.3",
+  "filename": "LevelUp-NX-v0.5.3.nro",
+  "size": 8773829,
+  "sha256": "84c256ee011d048a573c19ffcbeb7b49c014daed7bfd90e94b5cef769fd3b57d",
+  "published_at": "2026-12-29T15:57:56Z",
+  "changelog": "- 关闭双手柄自动模式后，使用 Pro 手柄时，机身上的 Joy-Con 不再跟着游戏、大厅和游戏内菜单一起震动。\n- 断开外接手柄后，震动自动切回机身上的 Joy-Con。",
   "mirrors": [
     {
       "name": "GitHub 加速节点 1 (gh-proxy · 压缩)",
-      "url": "https://gh-proxy.com/https://github.com/John-L-CN/levelup-switch/releases/download/v0.5.0/LevelUp-NX-v0.5.0.nro.zst",
+      "url": "https://gh-proxy.com/https://github.com/John-L-CN/levelup-switch/releases/download/v0.5.3/LevelUp-NX-v0.5.3.nro.zst",
       "encoding": "zstd",
-      "download_size": 3230147
+      "download_size": 3230530
     },
     {
       "name": "GitHub 加速节点 2 (ghproxy.net · 压缩)",
-      "url": "https://ghproxy.net/https://github.com/John-L-CN/levelup-switch/releases/download/v0.5.0/LevelUp-NX-v0.5.0.nro.zst",
+      "url": "https://ghproxy.net/https://github.com/John-L-CN/levelup-switch/releases/download/v0.5.3/LevelUp-NX-v0.5.3.nro.zst",
       "encoding": "zstd",
-      "download_size": 3230147
+      "download_size": 3230530
     },
     {
       "name": "GitHub 官方直连 (压缩)",
-      "url": "https://github.com/John-L-CN/levelup-switch/releases/download/v0.5.0/LevelUp-NX-v0.5.0.nro.zst",
+      "url": "https://github.com/John-L-CN/levelup-switch/releases/download/v0.5.3/LevelUp-NX-v0.5.3.nro.zst",
       "encoding": "zstd",
-      "download_size": 3230147
+      "download_size": 3230530
     }
   ]
 }
